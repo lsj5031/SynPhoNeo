@@ -1,0 +1,9 @@
+packages:
+  - gateway
+  - web
+  - tools
+
+# pnpm 11 blocks dependency build scripts by default; esbuild's postinstall is
+# the only one we rely on (vite / tsx dependency).
+allowBuilds:
+  esbuild: true

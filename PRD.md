@@ -625,6 +625,7 @@ facet 弹层、芯片、人物 / 相册 / 相机 / 镜头 / 标签 / 评分 / �
 | D13 | 缩略图并发限制在网关，不在前端 | HTTP/2 下浏览器无并发上限 |
 | D14 | 前端栈定为 React 19 + TypeScript 7（Vite 8 / Vitest 5）；§6 规则与 §1.1 预算不变 | 用户明确选择；§8.1 允许换栈 |
 | D15 | 不做 mock DSM：单元测试用实机抓取的响应 fixture，集成 / E2E 全部打实机 | 用户明确要求以实机为准 |
+| D16 | TypeScript 暂用 5.9.3，不用 7.0.2 | typescript-eslint 8.69 不支持 TS 7.0，`pnpm lint` 直接崩溃（报 "typescript-eslint does not support TS 7.0"）；按既定规则不与工具链对抗。等 typescript-eslint 支持 TS ≥7.1 的版本发布后整体升级 |
 
 ---
 

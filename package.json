@@ -1,0 +1,16 @@
+{
+  "name": "synphoneo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SynPhoNeo — read-only fast photo-browsing frontend for Synology Photos (PRD.md)",
+  "packageManager": "pnpm@11.1.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build"
+  }
+}

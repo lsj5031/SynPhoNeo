@@ -1,0 +1,20 @@
+{
+  "name": "synphoneo-tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SynPhoNeo tooling: M0 probe kit, fixture generator/uploader, TOTP helper",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "eslint": "^10.10.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.69.0",
+    "vitest": "5.0.0"
+  }
+}

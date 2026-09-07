@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest'
+import { loadConfig } from '../../src/config.js'
+import { buildApp } from '../../src/server.js'
+
+function testApp() {
+  return buildApp(loadConfig({ NAS_URL: 'https://localhost:5001', LOG_LEVEL: 'silent' }))
+}
+
+describe('app factory', () => {
+  it('GET /health returns 200 { ok: true } without auth', async () => {
+    const res = await testApp().inject({ method: 'GET', url: '/health' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ ok: true })
+  })
+
+  it('unknown routes return 404', async () => {
+    const res = await testApp().inject({ method: 'GET', url: '/nope' })
+    expect(res.statusCode).toBe(404)
+  })
+})
