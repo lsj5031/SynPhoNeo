@@ -13,6 +13,9 @@ importers:
       fastify:
         specifier: 5.12.3
         version: 5.12.3
+      undici:
+        specifier: ^8.10.2
+        version: 8.10.2
     devDependencies:
       '@types/node':
         specifier: ^22.18.0

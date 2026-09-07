@@ -1,18 +1,108 @@
-import Fastify from 'fastify'
+import { randomUUID } from 'node:crypto'
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify'
+import type { FastifyLoggerStreamDestination } from 'fastify/types/logger.js'
 import type { GatewayConfig } from './config.js'
+import { DsmClient, type DsmTransport } from './dsm/client.js'
+import { GatewayError, INTERNAL_COPY, NOT_FOUND_COPY } from './errors.js'
+import { redactOptions, sanitizeMessage } from './log.js'
+import authRoutes from './routes/auth.js'
+import { SessionStore } from './sessions.js'
+
+/** pino destination for captured log lines (tests). */
+export type LogStream = FastifyLoggerStreamDestination
 
 /**
  * Fastify app factory (architecture.md §2) — never listens itself.
  * Tests drive the returned instance with fastify.inject; src/main.ts is the
- * listening entry. Route groups land here in M0/M1 features.
+ * listening entry.
  */
-export function buildApp(config: GatewayConfig) {
-  const app = Fastify({
-    logger: { level: config.logLevel },
+
+export interface BuildAppOptions {
+  /** Injected DSM client (tests use a transport double — never a fake DSM). */
+  dsm?: DsmClient
+  /** Injected DSM transport only — the client then logs via the app logger. */
+  dsmTransport?: DsmTransport
+  /** Pino destination stream (tests capture log lines through it). */
+  logStream?: LogStream
+  /** Full Fastify logger options override (wins over logStream). */
+  logger?: FastifyServerOptions['logger']
+}
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    sessions: SessionStore
+    dsm: DsmClient
+  }
+}
+
+export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): FastifyInstance {
+  const logger: FastifyServerOptions['logger'] =
+    options.logger ??
+    ({
+      level: config.logLevel,
+      redact: redactOptions(),
+      ...(options.logStream !== undefined ? { stream: options.logStream } : {}),
+    } satisfies FastifyServerOptions['logger'])
+  const app = Fastify({ logger })
+
+  if (config.sessionSecret === undefined) {
+    app.log.warn(
+      'session secret auto-generated for this process; set SESSION_SECRET for sessions that survive restarts (required in production)',
+    )
+  }
+  const sessions = new SessionStore(config.sessionSecret ?? randomUUID())
+  const dsm =
+    options.dsm ??
+    new DsmClient({
+      config,
+      logger: app.log,
+      ...(options.dsmTransport !== undefined ? { transport: options.dsmTransport } : {}),
+    })
+  app.decorate('sessions', sessions)
+  app.decorate('dsm', dsm)
+
+  // PRD §6.4: JSON endpoints are never cached (thumbnails opt out later —
+  // their route serves `immutable` and must not be touched by this hook).
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (request.url.startsWith('/api/') && !request.url.startsWith('/api/thumb/')) {
+      reply.header('cache-control', 'no-store')
+    }
+    return payload
+  })
+
+  // Uniform error envelope: { code, message[, nasCode] } — no stack traces,
+  // no raw NAS payloads, no 未知错误 (VAL-AUTH-019 / VAL-GW-023/024).
+  app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (error instanceof GatewayError) {
+      const body: Record<string, unknown> = { code: error.status, message: error.message }
+      if (error.nasCode !== undefined && error.nasCode !== error.status) body.nasCode = error.nasCode
+      request.log.warn(
+        { event: 'gateway.error', code: error.status, errName: error.name },
+        'gateway.error',
+      )
+      void reply.status(error.status).send(body)
+      return
+    }
+    request.log.error(
+      {
+        event: 'gateway.error',
+        errName: error.name,
+        errCode: 'code' in error ? String(error.code) : undefined,
+        msg: sanitizeMessage(error.message),
+      },
+      'gateway.error',
+    )
+    void reply.status(500).send({ code: 500, message: INTERNAL_COPY })
+  })
+
+  app.setNotFoundHandler((_request, reply) => {
+    void reply.status(404).send({ code: 404, message: NOT_FOUND_COPY })
   })
 
   // Health probe for services.yaml — no auth.
   app.get('/health', async () => ({ ok: true }))
+
+  app.register(authRoutes)
 
   return app
 }
