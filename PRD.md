@@ -433,7 +433,7 @@ totalHeight = top[last] + height[last]
 
 默认栈（不想做选择就用这个）：
 
-- 前端：TypeScript + React 18 + Vite。不用 UI 库。虚拟列表自写（§6.2 只有几十行）。
+- 前端：TypeScript + React 19 + Vite。不用 UI 库。虚拟列表自写（§6.2 只有几十行）。
 - 网关：TypeScript + Node 20 + Fastify，undici 连接池。
 - 单 Dockerfile 多阶段构建，网关同时托管前端静态文件。
 
@@ -623,6 +623,8 @@ facet 弹层、芯片、人物 / 相册 / 相机 / 镜头 / 标签 / 评分 / �
 | D11 | 只有深色主题 | 体积与工期 |
 | D12 | 拍摄时间按 UTC 显示 | 官方时间字段是本地时间当 UTC 编码 |
 | D13 | 缩略图并发限制在网关，不在前端 | HTTP/2 下浏览器无并发上限 |
+| D14 | 前端栈定为 React 19 + TypeScript 7（Vite 8 / Vitest 5）；§6 规则与 §1.1 预算不变 | 用户明确选择；§8.1 允许换栈 |
+| D15 | 不做 mock DSM：单元测试用实机抓取的响应 fixture，集成 / E2E 全部打实机 | 用户明确要求以实机为准 |
 
 ---
 
