@@ -59,14 +59,14 @@ describe('api client', () => {
   it('login posts JSON and tolerates 204 with no body', async () => {
     const fetchDouble = stubFetch(async () => new Response(null, { status: 204 }))
     await expect(
-      login({ account: 'synphoneo_test', password: 'pw', otp: '123456', remember: true }),
+      login({ account: 'SynPhoNeo', password: 'pw', otp: '123456', remember: true }),
     ).resolves.toBeUndefined()
     expect(fetchDouble).toHaveBeenCalledTimes(1)
     const [url, init] = fetchDouble.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/login')
     expect(init.method).toBe('POST')
     expect(JSON.parse(String(init.body))).toEqual({
-      account: 'synphoneo_test',
+      account: 'SynPhoNeo',
       password: 'pw',
       otp: '123456',
       remember: true,

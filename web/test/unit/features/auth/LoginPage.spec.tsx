@@ -92,12 +92,12 @@ describe('LoginPage', () => {
       '/api/login': routeLogin(204, null),
     })
     render(<LoginPage />)
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw' } })
     await submit()
-    expect(loginBody).toEqual({ account: 'synphoneo_test', password: 'pw' })
+    expect(loginBody).toEqual({ account: 'SynPhoNeo', password: 'pw' })
     expect(appStore.getState().authenticated).toBe(true)
-    expect(appStore.getState().accountName).toBe('synphoneo_test')
+    expect(appStore.getState().accountName).toBe('SynPhoNeo')
     expect(localStorage.getItem('synphoneo.session')).toBe('1')
   })
 
@@ -107,11 +107,11 @@ describe('LoginPage', () => {
       '/api/login': routeLogin(204, null),
     })
     render(<LoginPage />)
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw' } })
     fireEvent.click(screen.getByLabelText('记住此设备'))
     await submit()
-    expect(loginBody).toEqual({ account: 'synphoneo_test', password: 'pw', remember: true })
+    expect(loginBody).toEqual({ account: 'SynPhoNeo', password: 'pw', remember: true })
   })
 
   it('shows 400 copy 账号或密码不对 verbatim and stays on the login page', async () => {
@@ -120,7 +120,7 @@ describe('LoginPage', () => {
       '/api/login': routeLogin(400, { code: 400, message: '账号或密码不对' }),
     })
     render(<LoginPage />)
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'wrong' } })
     await submit()
     expect(screen.getByText('账号或密码不对')).toBeTruthy()
@@ -135,7 +135,7 @@ describe('LoginPage', () => {
     })
     render(<LoginPage />)
     expect(screen.queryByLabelText('两步验证码')).toBeNull()
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw' } })
     await submit()
     expect(screen.getByText('需要两步验证码')).toBeTruthy()
@@ -160,14 +160,14 @@ describe('LoginPage', () => {
       },
     })
     render(<LoginPage />)
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw' } })
     await submit()
     responses[0] = { status: 404, message: '验证码不对' }
     fireEvent.change(screen.getByLabelText('两步验证码'), { target: { value: '000000' } })
     await submit()
     expect(loginBody).toEqual({
-      account: 'synphoneo_test',
+      account: 'SynPhoNeo',
       password: 'pw',
       otp: '000000',
     })
@@ -184,7 +184,7 @@ describe('LoginPage', () => {
       }),
     })
     render(<LoginPage />)
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw' } })
     await submit()
     expect(screen.getByText('连不上 NAS（http://192.0.2.1:5001），检查网关配置')).toBeTruthy()
@@ -200,7 +200,7 @@ describe('LoginPage', () => {
         }),
     })
     render(<LoginPage />)
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw' } })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '登录' }))
@@ -221,7 +221,7 @@ describe('LoginPage', () => {
       },
     })
     render(<LoginPage />)
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw' } })
     await submit()
     // The client maps fetch-level failures to a clean ApiError (never raw text).
@@ -237,7 +237,7 @@ describe('LoginPage', () => {
       },
     })
     render(<LoginPage />)
-    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'synphoneo_test' } })
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'SynPhoNeo' } })
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'pw' } })
     await submit()
     const error = screen.getByRole('alert')

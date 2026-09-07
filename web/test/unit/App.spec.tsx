@@ -141,27 +141,27 @@ describe('App shell', () => {
 
   describe('account menu', () => {
     it('shows the account name and a 退出 action when opened', () => {
-      appActions.setAccountName('synphoneo_test')
+      appActions.setAccountName('SynPhoNeo')
       renderShell()
-      fireEvent.click(screen.getByRole('button', { name: 'synphoneo_test' }))
+      fireEvent.click(screen.getByRole('button', { name: 'SynPhoNeo' }))
       const popoverName = document.querySelector('.account-popover-name')
-      expect(popoverName?.textContent).toBe('synphoneo_test')
+      expect(popoverName?.textContent).toBe('SynPhoNeo')
       expect(screen.getByRole('button', { name: '退出' })).toBeTruthy()
     })
 
     it('closes on Escape', () => {
-      appActions.setAccountName('synphoneo_test')
+      appActions.setAccountName('SynPhoNeo')
       renderShell()
-      fireEvent.click(screen.getByRole('button', { name: 'synphoneo_test' }))
+      fireEvent.click(screen.getByRole('button', { name: 'SynPhoNeo' }))
       expect(screen.getByRole('button', { name: '退出' })).toBeTruthy()
       fireEvent.keyDown(window, { key: 'Escape' })
       expect(screen.queryByRole('button', { name: '退出' })).toBeNull()
     })
 
     it('closes on click-outside', () => {
-      appActions.setAccountName('synphoneo_test')
+      appActions.setAccountName('SynPhoNeo')
       renderShell()
-      fireEvent.click(screen.getByRole('button', { name: 'synphoneo_test' }))
+      fireEvent.click(screen.getByRole('button', { name: 'SynPhoNeo' }))
       expect(screen.getByRole('button', { name: '退出' })).toBeTruthy()
       fireEvent.pointerDown(document.body)
       expect(screen.queryByRole('button', { name: '退出' })).toBeNull()

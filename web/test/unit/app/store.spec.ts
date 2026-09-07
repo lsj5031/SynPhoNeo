@@ -32,9 +32,9 @@ describe('app store', () => {
   })
 
   it('reads a persisted account name on init', async () => {
-    localStorage.setItem(ACCOUNT_STORAGE_KEY, 'synphoneo_test')
+    localStorage.setItem(ACCOUNT_STORAGE_KEY, 'SynPhoNeo')
     const { appStore } = await importStore()
-    expect(appStore.getState().accountName).toBe('synphoneo_test')
+    expect(appStore.getState().accountName).toBe('SynPhoNeo')
   })
 
   it('boots authenticated when the session hint is present (web-login)', async () => {
@@ -82,8 +82,8 @@ describe('app store', () => {
 
   it('persists the account name and removes it on null', async () => {
     const { appStore, appActions } = await importStore()
-    appActions.setAccountName('synphoneo_test')
-    expect(localStorage.getItem(ACCOUNT_STORAGE_KEY)).toBe('synphoneo_test')
+    appActions.setAccountName('SynPhoNeo')
+    expect(localStorage.getItem(ACCOUNT_STORAGE_KEY)).toBe('SynPhoNeo')
     appActions.setAccountName(null)
     expect(localStorage.getItem(ACCOUNT_STORAGE_KEY)).toBeNull()
     expect(appStore.getState().accountName).toBeNull()
@@ -91,7 +91,7 @@ describe('app store', () => {
 
   it('signOut clears session-scoped state but keeps the density preference', async () => {
     const { appStore, appActions } = await importStore()
-    appActions.setAccountName('synphoneo_test')
+    appActions.setAccountName('SynPhoNeo')
     appActions.setTotalCount(42)
     appActions.setKeywordDraft('kw')
     appActions.commitKeyword()
