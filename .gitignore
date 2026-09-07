@@ -21,3 +21,6 @@ logs/
 *.local
 .idea/
 .vscode/
+
+# mission runtime state (generated fixtures, upload ledger, NAS device token)
+.fixtures/

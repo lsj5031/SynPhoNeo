@@ -8,7 +8,13 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "totp": "node dist/totp.js",
+    "generate": "node dist/fixtures/generate.js",
+    "seed": "node dist/upload/uploader.js",
+    "verify-seed": "node dist/upload/verify.js",
+    "thumbnail-status": "node dist/thumbnailStatus.js",
+    "forwarder": "node dist/forwarder.js"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
@@ -16,5 +22,9 @@
     "typescript": "5.9.3",
     "typescript-eslint": "^8.69.0",
     "vitest": "5.0.0"
+  },
+  "dependencies": {
+    "otpauth": "^9.5.2",
+    "undici": "^8.10.2"
   }
 }

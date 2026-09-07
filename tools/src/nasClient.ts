@@ -1,0 +1,266 @@
+/**
+ * Minimal DSM client for tooling (login recipe per architecture §4 —
+ * live-verified). Read methods + FileStation.Upload only; every write target
+ * is path-confined to the test account's `/home` (paths.ts).
+ *
+ * Security rules baked in:
+ *  - login NEVER sends a `session` param (named sessions → 402 for this account)
+ *  - login sends `enable_device_token=yes`; the returned `did` is persisted
+ *    locally (gitignored) so later logins skip OTP entirely
+ *  - TOTP windows are tried in the order +1, 0, +2 (NAS clock ahead quirk)
+ *  - error messages never contain URLs, sid, password, OTP or did
+ */
+
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Agent, setGlobalDispatcher } from 'undici'
+
+import type { NasToolConfig } from './config.js'
+import { assertTestHomePath } from './upload/paths.js'
+import { TOTP_WINDOW_ORDER, totpCodeAt } from './totpCore.js'
+
+const DEVICE_NAME = 'SynPhoNeo'
+const AUTH_API = 'SYNO.API.Auth'
+const AUTH_VERSION = 6
+/**
+ * FileStation.Upload version — v2, deliberately. On this DSM build v3 breaks
+ * `overwrite=true` (error 414 even when the target exists); v2 honors it.
+ */
+const FILESTATION_UPLOAD_VERSION = 2
+
+/** Strips anything URL-shaped or credential-shaped from an error message. */
+export function sanitizeMessage(message: string): string {
+  return message
+    .replace(/https?:\/\/\S+/g, '<nas>')
+    .replace(/\b(sid|passwd|password|otp_code|device_id)=[^\s&]+/gi, '$1=<redacted>')
+}
+
+export class NasError extends Error {
+  constructor(
+    public readonly api: string,
+    public readonly method: string,
+    public readonly code: number,
+  ) {
+    super(`${api} ${method} failed (code ${code})`)
+    this.name = 'NasError'
+  }
+}
+
+export interface FolderEntry {
+  name: string
+  path: string
+}
+
+export interface DidState {
+  did: string
+  deviceName: string
+  updatedAt: string
+}
+
+export interface NasClientOptions {
+  /** Override for unit tests / custom state locations. */
+  didStateFile?: string
+  /** Pre-seeded device token (tests); skips the state file. */
+  did?: string
+  fetchImpl?: typeof fetch
+}
+
+export class NasClient {
+  private sid: string | null = null
+  private did: string | null
+  private readonly fetchImpl: typeof fetch
+  private readonly didStateFile: string
+
+  constructor(
+    private readonly config: NasToolConfig,
+    options: NasClientOptions = {},
+  ) {
+    this.did = options.did ?? null
+    this.didStateFile = options.didStateFile ?? join(import.meta.dirname, '..', '..', '.fixtures', 'nas-did.json')
+    this.fetchImpl = options.fetchImpl ?? fetch
+    if (config.tlsInsecure) {
+      // Global dispatcher (process-local): the package-installed undici fetch
+      // would otherwise not see per-request dispatchers — and global fetch +
+      // global FormData must stay in the same realm for multipart bodies.
+      setGlobalDispatcher(new Agent({ connect: { rejectUnauthorized: false } }))
+    }
+  }
+
+  // ---- did state (gitignored; never logged) --------------------------------
+
+  private readDidState(): string | null {
+    if (this.did) return this.did
+    try {
+      if (!existsSync(this.didStateFile)) return null
+      const parsed = JSON.parse(readFileSync(this.didStateFile, 'utf8')) as DidState
+      return typeof parsed.did === 'string' && parsed.did.length > 0 ? parsed.did : null
+    } catch {
+      return null
+    }
+  }
+
+  private saveDidState(did: string): void {
+    this.did = did
+    try {
+      mkdirSync(join(this.didStateFile, '..'), { recursive: true })
+      const state: DidState = { did, deviceName: DEVICE_NAME, updatedAt: new Date().toISOString() }
+      const tmp = `${this.didStateFile}.tmp`
+      writeFileSync(tmp, JSON.stringify(state, null, 2))
+      renameSync(tmp, this.didStateFile)
+    } catch {
+      // State persistence is best-effort — worst case the next login uses TOTP.
+      this.did = did
+    }
+  }
+
+  // ---- HTTP core -----------------------------------------------------------
+
+  private async post(params: URLSearchParams, body?: FormData, timeoutMs = 30_000): Promise<{ success: boolean; data?: unknown; error?: { code: number } }> {
+    const url = new URL('/webapi/entry.cgi', this.config.nasUrl)
+    // _sid always rides in the query string (works for form-encoded AND
+    // multipart bodies; the multipart path discards `params`).
+    if (this.sid) url.searchParams.set('_sid', this.sid)
+    try {
+      const response = await this.fetchImpl(url, {
+        method: 'POST',
+        body: body ?? params,
+        headers: body ? undefined : { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: AbortSignal.timeout(timeoutMs),
+      } as Parameters<typeof fetch>[1])
+      if (!response.ok) {
+        throw new Error(`NAS returned HTTP ${response.status}`)
+      }
+      return (await response.json()) as { success: boolean; data?: unknown; error?: { code: number } }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new Error(`NAS request failed: ${sanitizeMessage(msg)}`)
+    }
+  }
+
+  private async call(api: string, version: number, method: string, params: Record<string, string | number | boolean | undefined>): Promise<unknown> {
+    const search = new URLSearchParams({ api, version: String(version), method })
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) search.set(key, String(value))
+    }
+    const json = await this.post(search)
+    if (!json.success) {
+      throw new NasError(api, method, json.error?.code ?? -1)
+    }
+    return json.data
+  }
+
+  // ---- auth ------------------------------------------------------------------
+
+  private async authLogin(extra: Record<string, string>): Promise<{ sid: string; did?: string }> {
+    const data = (await this.call(AUTH_API, AUTH_VERSION, 'login', {
+      account: this.config.account,
+      passwd: this.config.password,
+      format: 'sid',
+      ...extra,
+      // NOTE: deliberately NO `session` parameter — named sessions 402.
+    })) as { sid?: string; did?: string }
+    if (!data?.sid) throw new Error('login response missing sid')
+    this.sid = data.sid
+    return { sid: data.sid, did: data.did }
+  }
+
+  /**
+   * Logs in per the verified recipe. Tries the saved device token first
+   * (OTP-free), falling back to TOTP windows +1 / 0 / +2. Bounded attempts —
+   * never brute-force (DSM auto-block risk).
+   */
+  async login(): Promise<{ usedDeviceToken: boolean }> {
+    const savedDid = this.readDidState()
+    if (savedDid) {
+      try {
+        await this.authLogin({ device_id: savedDid, device_name: DEVICE_NAME })
+        return { usedDeviceToken: true }
+      } catch (err) {
+        // Token rejected (revoked / account change) → exactly one TOTP fallback.
+        if (!(err instanceof NasError)) throw err
+        if (![400, 403, 404].includes(err.code)) throw err
+      }
+    }
+
+    let lastError: unknown
+    for (const offset of TOTP_WINDOW_ORDER) {
+      const otp = totpCodeAt(this.config.totpSecret, offset)
+      try {
+        const { did } = await this.authLogin({
+          otp_code: otp,
+          enable_device_token: 'yes',
+          device_name: DEVICE_NAME,
+        })
+        if (did) this.saveDidState(did)
+        return { usedDeviceToken: false }
+      } catch (err) {
+        // 404 = wrong OTP → try the next window; anything else is fatal.
+        if (err instanceof NasError && err.code === 404) {
+          lastError = err
+          continue
+        }
+        throw err
+      }
+    }
+    throw lastError ?? new Error('login failed: all TOTP windows rejected')
+  }
+
+  async logout(): Promise<void> {
+    if (!this.sid) return
+    try {
+      await this.call(AUTH_API, AUTH_VERSION, 'logout', {})
+    } finally {
+      this.sid = null
+    }
+  }
+
+  // ---- API.Info (read) -------------------------------------------------------
+
+  async apiInfo(query: string): Promise<unknown> {
+    return this.call('SYNO.API.Info', 1, 'query', { query })
+  }
+
+  // ---- FileStation (the ONLY write surface: Upload into the test home) -------
+
+  /** Uploads one file into `dir` (must be inside the test home). */
+  async uploadFile(dir: string, filename: string, bytes: Uint8Array, mtimeSec: number): Promise<void> {
+    assertTestHomePath(dir)
+    const form = new FormData()
+    form.set('api', 'SYNO.FileStation.Upload')
+    form.set('version', String(FILESTATION_UPLOAD_VERSION))
+    form.set('method', 'upload')
+    form.set('path', dir)
+    form.set('create_parents', 'true')
+    form.set('overwrite', 'true')
+    form.set('mtime', String(mtimeSec))
+    form.append('file', new Blob([bytes as BlobPart]), filename)
+    const json = await this.post(new URLSearchParams(), form, 120_000)
+    if (!json.success) {
+      throw new NasError('SYNO.FileStation.Upload', 'upload', json.error?.code ?? -1)
+    }
+  }
+
+  async listFolder(folderPath: string, offset = 0, limit = 1000): Promise<{ files: FolderEntry[]; total: number | null }> {
+    const data = (await this.call('SYNO.FileStation.List', 2, 'list', {
+      folder_path: folderPath,
+      offset,
+      limit,
+      pattern: '*',
+    })) as { files?: Array<{ name?: string; path?: string }>; total?: number }
+    const files = (data.files ?? [])
+      .filter((f): f is { name: string; path: string } => typeof f.name === 'string' && typeof f.path === 'string')
+      .map((f) => ({ name: f.name, path: f.path }))
+    return { files, total: typeof data.total === 'number' ? data.total : null }
+  }
+
+  // ---- SYNO.Foto reads (thumbnail-readiness monitor) --------------------------
+
+  /** `SYNO.Foto.Browse.Unit get_thumbnail_status` — candidate readiness check. */
+  async getThumbnailStatus(version: number, folderId: number): Promise<unknown> {
+    return this.call('SYNO.Foto.Browse.Unit', version, 'get_thumbnail_status', { id: folderId })
+  }
+
+  async listPhotoFolders(offset = 0, limit = 1000): Promise<unknown> {
+    return this.call('SYNO.Foto.Browse.Folder', 2, 'list', { id: 0, offset, limit })
+  }
+}

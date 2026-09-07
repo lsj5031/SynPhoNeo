@@ -1,0 +1,97 @@
+# synphoneo-tools
+
+Mission tooling: synthetic fixture library (generator + File Station
+uploader), TOTP/device-token login helper, thumbnail-readiness monitor, and a
+TCP forwarder for NAS-down validation. Normative fixture spec:
+`architecture.md` §6; what lives on the NAS: `library/fixtures.md` (mission
+dir).
+
+Build first (CLI entry points run from `dist/`):
+
+```bash
+pnpm --filter synphoneo-tools build
+```
+
+All NAS credentials come from the gitignored `/.env.nas` (loaded by
+`src/config.ts`) — no values are ever printed. All NAS writes are hard-confined
+to the test account's `/home` (`src/upload/paths.ts`, unit-tested); the only
+write API used is `SYNO.FileStation.Upload`.
+
+## TOTP / login helper
+
+```bash
+pnpm --filter synphoneo-tools totp          # codes       → print +1/0/+2 codes (+1 first)
+pnpm --filter synphoneo-tools totp login    # real login  → device token when saved,
+                                            #               else TOTP windows +1/0/+2
+```
+
+The first `login` performs the TOTP dance (NAS clock ~30–60 s ahead → `+1`
+window first) and persists the returned device token to
+`.fixtures/nas-did.json` (gitignored). Every later login — CLI, uploader,
+verifier, monitor — skips OTP via the device token. Never prints secrets.
+
+## Fixture generator
+
+```bash
+pnpm --filter synphoneo-tools generate -- [--out <dir>] [--seed 42] [--jobs 8]
+                                          [--photos-only] [--videos-only]
+```
+
+Renders the deterministic plan (`src/fixtures/plan.ts`) to
+`.fixtures/library/`: 20,000 JPEGs (640×480, 30–80 KB, solid colors + shapes,
+2018 deliberately solid) with spliced EXIF (Make/Model/LensModel +
+DateTimeOriginal, NO GPS), 60 10 s h264 MP4s, 3 live pairs (JPEG +
+same-basename MOV). Deterministic: same seed → same plan and bytes (magick
+gets an explicit `-seed`, ffmpeg an explicit creation_time). Re-runs skip
+existing files. `manifest.json` records counts.
+
+## Uploader (File Station, test home only)
+
+```bash
+pnpm --filter synphoneo-tools seed --                       # DRY-RUN: plan only
+pnpm --filter synphoneo-tools seed -- --execute             # real upload, resumable
+pnpm --filter synphoneo-tools seed -- --execute --limit 20  # smoke test
+```
+
+Batched, low concurrency (`--concurrency 1..8`, default 3), resumable via
+`.fixtures/upload-ledger.json` (re-runs skip completed files), bounded retries,
+119 → one re-login. Remote paths are computed from the plan and
+`assertTestHomePath`-checked — uploads can only land in `/home/Photo/YYYY/MM`.
+
+## Post-seed verification
+
+```bash
+pnpm --filter synphoneo-tools verify-seed
+```
+
+Lists every `/home/Photo/YYYY/MM` month folder via `SYNO.FileStation.List`
+(read-only) and compares per-year file counts against the plan
+(20,066 files = 20,063 Photos items — each live pair is one item).
+
+## Thumbnail-readiness monitor
+
+```bash
+pnpm --filter synphoneo-tools thumbnail-status [--watch <seconds>]
+```
+
+Reports the NAS background-indexing state via `SYNO.Foto.Browse.Unit
+get_thumbnail_status` (candidate check — API_MAP.md finalizes the shape).
+20k thumbnails take hours; PERF validation waits for `READY`.
+
+## TCP forwarder (NAS-down validation, case 13)
+
+```bash
+pnpm --filter synphoneo-tools forwarder -- [--listen 3150] [--target http://<host>:<port>]
+# default target: NAS_URL from .env.nas; listens on 127.0.0.1:3150
+```
+
+Raw TCP front-door used by user-testing: point a throwaway gateway's
+`NAS_URL` at `http://127.0.0.1:3150`, then kill the forwarder (by PID) to
+simulate a NAS outage mid-session. Never touch the real NAS.
+
+## Tests
+
+```bash
+pnpm --filter synphoneo-tools test -- --project unit         # pure logic (no NAS)
+pnpm --filter synphoneo-tools test -- --project integration  # real NAS, serial
+```
