@@ -174,6 +174,7 @@ export class NasClient {
     if (savedDid) {
       try {
         await this.authLogin({ device_id: savedDid, device_name: DEVICE_NAME })
+        this.did = savedDid // remember for currentDid() (output scrubbing)
         return { usedDeviceToken: true }
       } catch (err) {
         // Token rejected (revoked / account change) → exactly one TOTP fallback.
@@ -263,4 +264,158 @@ export class NasClient {
   async listPhotoFolders(offset = 0, limit = 1000): Promise<unknown> {
     return this.call('SYNO.Foto.Browse.Folder', 2, 'list', { id: 0, offset, limit })
   }
+
+  // ---- probe support (raw envelopes + binary endpoints) ----------------------
+  //
+  // The M0 probe kit needs the FULL response envelope (including success:false
+  // error codes), wall-clock timings, and binary endpoints (Thumbnail /
+  // Download / Streaming). Secrets never appear in any returned error text —
+  // sanitizeMessage() scrubs them — and callers must never log raw values.
+
+  /** Current session sid, for stale-session probes and output scrubbing ONLY. */
+  currentSid(): string | null {
+    return this.sid
+  }
+
+  /** Current device token, for output scrubbing ONLY (never logged). */
+  currentDid(): string | null {
+    return this.did
+  }
+
+  /**
+   * Probe call: returns the raw JSON envelope (success:false included) plus
+   * the elapsed time. Does NOT throw on API-level errors — the caller decides
+   * what an error code means. Transport failures still throw (sanitized).
+   *
+   * Scalar params are sent as-is; arrays/objects are JSON-encoded per the DSM
+   * convention (`sort_by="takentime"`, `rating=[1,2]`).
+   */
+  async callRaw(
+    api: string,
+    version: number,
+    method: string,
+    params: Record<string, string | number | boolean | object | null | undefined> = {},
+    options: { timeoutMs?: number } = {},
+  ): Promise<{ json: { success: boolean; data?: unknown; error?: { code: number } }; elapsedMs: number }> {
+    const search = new URLSearchParams({ api, version: String(version), method })
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined) continue
+      search.set(key, encodeParam(value))
+    }
+    const started = performance.now()
+    const json = await this.post(search, undefined, options.timeoutMs ?? 30_000)
+    return { json, elapsedMs: Math.round(performance.now() - started) }
+  }
+
+  /**
+   * Binary endpoint call (Thumbnail get / Download download / Streaming
+   * streaming): GETs entry.cgi with the given params (plus `_sid` in the URL —
+   * the exact pattern the gateway will use) and returns status, headers and
+   * the body bytes (capped). Never throws on HTTP error statuses — the probe
+   * records them.
+   */
+  async fetchRaw(
+    api: string,
+    version: number,
+    method: string,
+    params: Record<string, string | number | boolean | object | null | undefined> = {},
+    options: { timeoutMs?: number; maxBytes?: number } = {},
+  ): Promise<{ status: number; headers: Record<string, string>; bytes: Uint8Array; truncated: boolean; elapsedMs: number }> {
+    const url = new URL('/webapi/entry.cgi', this.config.nasUrl)
+    url.searchParams.set('api', api)
+    url.searchParams.set('version', String(version))
+    url.searchParams.set('method', method)
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined) continue
+      url.searchParams.set(key, encodeParam(value))
+    }
+    if (this.sid) url.searchParams.set('_sid', this.sid)
+
+    const maxBytes = options.maxBytes ?? 10 * 1024 * 1024
+    const started = performance.now()
+    try {
+      const response = await this.fetchImpl(url, {
+        method: 'GET',
+        signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
+      } as Parameters<typeof fetch>[1])
+      const headers: Record<string, string> = {}
+      response.headers.forEach((v, k) => {
+        headers[k] = v
+      })
+      const declared = Number(response.headers.get('content-length') ?? '0')
+      if (declared > maxBytes) {
+        // Body too large to capture — return headers only.
+        return { status: response.status, headers, bytes: new Uint8Array(0), truncated: true, elapsedMs: Math.round(performance.now() - started) }
+      }
+      const buf = new Uint8Array(await response.arrayBuffer())
+      return {
+        status: response.status,
+        headers,
+        bytes: buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf,
+        truncated: buf.length > maxBytes,
+        elapsedMs: Math.round(performance.now() - started),
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new Error(`NAS binary request failed: ${sanitizeMessage(msg)}`)
+    }
+  }
+
+  /**
+   * Probe-only: one raw call with an EXPLICIT sid (stale-session / 119
+   * probes). The client's own session state is untouched. The sid argument is
+   * a secret — callers must never record or log it.
+   */
+  async callWithSid(
+    sid: string,
+    api: string,
+    version: number,
+    method: string,
+    params: Record<string, string | number | boolean | object | null | undefined> = {},
+    timeoutMs?: number,
+  ): Promise<{ json: { success: boolean; data?: unknown; error?: { code: number } }; elapsedMs: number }> {
+    const previous = this.sid
+    this.sid = sid
+    try {
+      return await this.callRaw(api, version, method, params, { timeoutMs })
+    } finally {
+      this.sid = previous
+    }
+  }
+
+  /**
+   * `SYNO.FileStation.CreateFolder create` — the single non-Upload write the
+   * mission allows (empty-folder probe fixture). Path-confined like uploads.
+   * Returns the created paths on success; throws NasError otherwise.
+   */
+  async createFolder(folderPath: string, name: string): Promise<string[]> {
+    assertTestHomePath(folderPath === '/home' ? `${folderPath}/` : folderPath)
+    const created = `${folderPath}/${name}`
+    assertTestHomePath(created)
+    const json = (await this.call('SYNO.FileStation.CreateFolder', 2, 'create', {
+      folder_path: folderPath,
+      name,
+    })) as { paths?: string[] }
+    return json.paths ?? [created]
+  }
+
+  /**
+   * `SYNO.FileStation.Delete start` — cleanup of files/folders THIS tooling
+   * created (mission boundary: exact-path, test-home-confined, cleanup only).
+   */
+  async deletePathExact(remotePath: string): Promise<void> {
+    assertTestHomePath(remotePath)
+    await this.call('SYNO.FileStation.Delete', 2, 'start', { path: remotePath })
+  }
+}
+
+/**
+ * DSM parameter encoding: scalars plain, arrays/objects as JSON literals
+ * (`rating=[1,2]`, `sort_by="takentime"`). Canonical form per research §1.
+ */
+export function encodeParam(value: string | number | boolean | object | null): string {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value === null) {
+    return String(value)
+  }
+  return JSON.stringify(value)
 }

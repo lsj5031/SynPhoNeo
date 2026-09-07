@@ -14,7 +14,8 @@
     "seed": "node dist/upload/uploader.js",
     "verify-seed": "node dist/upload/verify.js",
     "thumbnail-status": "node dist/thumbnailStatus.js",
-    "forwarder": "node dist/forwarder.js"
+    "forwarder": "node dist/forwarder.js",
+    "probe": "node dist/probes/runner.js"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",

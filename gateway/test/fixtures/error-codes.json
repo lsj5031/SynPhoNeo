@@ -1,0 +1,32 @@
+{
+  "bogus_method": {
+    "success": false,
+    "code": 103
+  },
+  "bogus_version": {
+    "success": false,
+    "code": 104
+  },
+  "bogus_api": {
+    "success": false,
+    "code": 102
+  },
+  "bad_item_get": {
+    "success": true,
+    "code": null,
+    "rows": 0
+  },
+  "bad_item_get_exif": {
+    "success": true,
+    "code": null
+  },
+  "bad_folder_get": {
+    "success": false,
+    "code": 642
+  },
+  "bad_folder_count_with_filter": {
+    "success": true,
+    "code": null
+  },
+  "bad_thumbnail_http_status": 404
+}

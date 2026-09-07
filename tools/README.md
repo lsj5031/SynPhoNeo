@@ -1,10 +1,10 @@
 # synphoneo-tools
 
-Mission tooling: synthetic fixture library (generator + File Station
-uploader), TOTP/device-token login helper, thumbnail-readiness monitor, and a
-TCP forwarder for NAS-down validation. Normative fixture spec:
-`architecture.md` §6; what lives on the NAS: `library/fixtures.md` (mission
-dir).
+Mission tooling: M0 probe kit (→ `API_MAP.md`), synthetic fixture library
+(generator + File Station uploader), TOTP/device-token login helper,
+thumbnail-readiness monitor, and a TCP forwarder for NAS-down validation.
+Normative fixture spec: `architecture.md` §6; what lives on the NAS:
+`library/fixtures.md` (mission dir); probe results: repo-root `API_MAP.md`.
 
 Build first (CLI entry points run from `dist/`):
 
@@ -15,7 +15,24 @@ pnpm --filter synphoneo-tools build
 All NAS credentials come from the gitignored `/.env.nas` (loaded by
 `src/config.ts`) — no values are ever printed. All NAS writes are hard-confined
 to the test account's `/home` (`src/upload/paths.ts`, unit-tested); the only
-write API used is `SYNO.FileStation.Upload`.
+write APIs used are `SYNO.FileStation.Upload`, the CreateFolder empty-folder
+fixture, and exact-path Delete cleanup.
+
+## M0 probe kit (`src/probes/` → `API_MAP.md`)
+
+```bash
+pnpm --filter synphoneo-tools probe                     # full kit, serial, ~7 min
+pnpm --filter synphoneo-tools probe -- --only apiInfo,facets
+```
+
+Runs every PRD §9 + research §16 probe against the REAL NAS with the verified
+login recipe, records sanitized JSON fixtures into `gateway/test/fixtures/`
+(unit-test inputs) and a sanitized session log into
+`.fixtures/probe-runs/<ts>/`, then logs out. Read-only except the two
+mission-sanctioned FileStation writes (empty-folder fixture
+`/home/Photo/zz-probe-empty` — kept for validators — and one probe image that
+is deleted again). Output lines are the raw material for `API_MAP.md`; see its
+§9 table + PENDING-INDEX rows for what still needs a populated Photos index.
 
 ## TOTP / login helper
 

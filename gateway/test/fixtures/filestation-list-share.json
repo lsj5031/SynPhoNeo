@@ -1,0 +1,11 @@
+{
+  "offset": 0,
+  "shares": [
+    {
+      "isdir": true,
+      "name": "home",
+      "path": "/home"
+    }
+  ],
+  "total": 1
+}

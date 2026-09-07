@@ -15,6 +15,12 @@ export interface ExifFields {
   dateTimeOriginal: string
   /** LensModel tag 0xA434 — omitted entirely when absent (e.g. Google Pixel 5). */
   lensModel?: string
+  /**
+   * OffsetTimeOriginal tag 0x9010 (`+HH:MM`) — timezone offset of
+   * DateTimeOriginal. Omitted when the source camera stores none (probe kit
+   * uses it to test DSM's offset handling; architecture §6 libraries have none).
+   */
+  offsetTimeOriginal?: string
 }
 
 /** Formats plan date parts as the EXIF datetime string (`YYYY:MM:DD HH:MM:SS`). */
@@ -45,6 +51,7 @@ const TAG_ORIENTATION = 0x0112
 const TAG_DATETIME = 0x0132
 const TAG_EXIF_IFD_POINTER = 0x8769
 const TAG_DATE_TIME_ORIGINAL = 0x9003
+const TAG_OFFSET_TIME_ORIGINAL = 0x9010
 const TAG_LENS_MODEL = 0xa434
 
 export const EXIF_TAG_NAMES: Record<number, string> = {
@@ -54,6 +61,7 @@ export const EXIF_TAG_NAMES: Record<number, string> = {
   [TAG_DATETIME]: 'DateTime',
   [TAG_EXIF_IFD_POINTER]: 'ExifIFDPointer',
   [TAG_DATE_TIME_ORIGINAL]: 'DateTimeOriginal',
+  [TAG_OFFSET_TIME_ORIGINAL]: 'OffsetTimeOriginal',
   [TAG_LENS_MODEL]: 'LensModel',
 }
 
@@ -132,6 +140,7 @@ export function buildExifApp1(fields: ExifFields): Buffer {
   asciiEntry(ifd0, TAG_DATETIME, fields.dateTimeOriginal)
   ifd0.entries.push(inlineEntry(TAG_EXIF_IFD_POINTER, TYPE_LONG, 0)) // patched below
   asciiEntry(exifIfd, TAG_DATE_TIME_ORIGINAL, fields.dateTimeOriginal)
+  if (fields.offsetTimeOriginal !== undefined) asciiEntry(exifIfd, TAG_OFFSET_TIME_ORIGINAL, fields.offsetTimeOriginal)
   if (fields.lensModel !== undefined) asciiEntry(exifIfd, TAG_LENS_MODEL, fields.lensModel)
 
   // --- layout pass (compute offsets; the TIFF header is 8 bytes) ---

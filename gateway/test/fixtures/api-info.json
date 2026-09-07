@@ -1,0 +1,187 @@
+{
+  "SYNO.API.Auth": {
+    "maxVersion": 7,
+    "minVersion": 1,
+    "path": "entry.cgi"
+  },
+  "SYNO.FileStation.CreateFolder": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FileStation.Delete": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FileStation.Info": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FileStation.List": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FileStation.Upload": {
+    "maxVersion": 3,
+    "minVersion": 2,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.Album": {
+    "maxVersion": 5,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.ConditionAlbum": {
+    "maxVersion": 4,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.Diff": {
+    "maxVersion": 7,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.Folder": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.Item": {
+    "maxVersion": 7,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.NormalAlbum": {
+    "maxVersion": 4,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.Person": {
+    "maxVersion": 3,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.RecentlyAdded": {
+    "maxVersion": 6,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.Timeline": {
+    "maxVersion": 6,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Browse.Unit": {
+    "maxVersion": 3,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Download": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Favorite": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Search.Filter": {
+    "maxVersion": 4,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Search.Search": {
+    "maxVersion": 7,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Streaming": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.Thumbnail": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.Foto.UserInfo": {
+    "maxVersion": 1,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FotoTeam.Browse.Folder": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FotoTeam.Browse.Item": {
+    "maxVersion": 7,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FotoTeam.Browse.Timeline": {
+    "maxVersion": 6,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FotoTeam.Download": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FotoTeam.Search.Filter": {
+    "maxVersion": 4,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FotoTeam.Search.Search": {
+    "maxVersion": 7,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FotoTeam.Streaming": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  },
+  "SYNO.FotoTeam.Thumbnail": {
+    "maxVersion": 2,
+    "minVersion": 1,
+    "path": "entry.cgi",
+    "requestFormat": "JSON"
+  }
+}
