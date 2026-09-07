@@ -99,8 +99,11 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
     void reply.status(404).send({ code: 404, message: NOT_FOUND_COPY })
   })
 
-  // Health probe for services.yaml — no auth.
-  app.get('/health', async () => ({ ok: true }))
+  // Health probe for services.yaml — no auth. nasUrl feeds the login page's
+  // non-editable NAS address display (PRD §5.1 #1; decision D17: extending
+  // this existing route instead of adding one beyond PRD §8.3, where every
+  // other /api/* path must stay 404).
+  app.get('/health', async () => ({ ok: true, nasUrl: config.nasUrl }))
 
   app.register(authRoutes)
 

@@ -5,10 +5,12 @@ import {
   getExif,
   getFacets,
   getFolders,
+  getHealth,
   getItems,
   login,
   logout,
   originalUrl,
+  setUnauthorizedHandler,
   thumbUrl,
   ApiError,
 } from '../../../src/api/client'
@@ -162,5 +164,63 @@ describe('api client', () => {
     expect(error.status).toBe(0)
     expect(error.message).not.toContain('Failed to fetch')
     expect(error.message).not.toContain('未知错误')
+  })
+
+  it('getHealth GETs /health for the login page NAS address display (D17)', async () => {
+    const fetchDouble = stubFetch(async () =>
+      jsonResponse(200, { ok: true, nasUrl: 'http://192.168.1.10:5001' }),
+    )
+    await expect(getHealth()).resolves.toEqual({
+      ok: true,
+      nasUrl: 'http://192.168.1.10:5001',
+    })
+    const [url] = fetchDouble.mock.calls[0] as [string]
+    expect(url).toBe('/health')
+  })
+
+  describe('401 placeholder hook (setUnauthorizedHandler)', () => {
+    afterEach(() => {
+      setUnauthorizedHandler(null)
+    })
+
+    it('fires the registered handler on a 401 from a data endpoint, then still rejects with ApiError', async () => {
+      stubFetch(async () => jsonResponse(401, { code: 401, message: '登录已过期，请重新登录' }))
+      let fired = 0
+      setUnauthorizedHandler(() => {
+        fired += 1
+      })
+      const error = (await getFacets('personal').catch((e: unknown) => e)) as ApiError
+      expect(error).toBeInstanceOf(ApiError)
+      expect(error.status).toBe(401)
+      expect(fired).toBe(1)
+    })
+
+    it('does NOT fire for a 401 from /api/login (a disabled account renders copy, no session teardown)', async () => {
+      stubFetch(async () => jsonResponse(401, { code: 401, message: '这个账号被停用了' }))
+      let fired = 0
+      setUnauthorizedHandler(() => {
+        fired += 1
+      })
+      const error = (await login({ account: 'a', password: 'b' }).catch((e: unknown) => e)) as ApiError
+      expect(error).toBeInstanceOf(ApiError)
+      expect(error.status).toBe(401)
+      expect(error.message).toBe('这个账号被停用了')
+      expect(fired).toBe(0)
+    })
+
+    it('does not fire on success responses', async () => {
+      stubFetch(async () => jsonResponse(200, { total: 1 }))
+      let fired = 0
+      setUnauthorizedHandler(() => {
+        fired += 1
+      })
+      await getCount(emptyFilter)
+      expect(fired).toBe(0)
+    })
+
+    it('no handler registered → 401 still rejects cleanly (null default)', async () => {
+      stubFetch(async () => jsonResponse(401, { code: 401, message: '登录已过期，请重新登录' }))
+      await expect(getFacets('personal')).rejects.toBeInstanceOf(ApiError)
+    })
   })
 })

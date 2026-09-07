@@ -34,6 +34,19 @@ export class ApiError extends Error {
 
 const JSON_HEADERS = { 'content-type': 'application/json' }
 
+/**
+ * Placeholder hook for session expiry (PRD §5.1; the inline re-login dialog is
+ * the later web-session-expiry feature): every 401 from a non-login endpoint
+ * surfaces here. The app registers a handler that tears the session down and
+ * returns to the login page — never a silent re-login (D4). Non-blocking: the
+ * request still rejects with ApiError, so callers fail gracefully.
+ */
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
@@ -50,6 +63,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     body = null
   }
   if (!response.ok) {
+    // A 401 mid-session means the gateway session died. Login responses are
+    // exempt: a login 401 (账号被停用) renders its copy on the login page and
+    // must not trigger session teardown.
+    if (response.status === 401 && !url.startsWith('/api/login')) unauthorizedHandler?.()
     const envelope = body as { message?: string; nasCode?: number } | null
     throw new ApiError(
       response.status,
@@ -70,6 +87,15 @@ export async function login(body: LoginBody): Promise<void> {
 
 export async function logout(): Promise<void> {
   await requestJson<void>('/api/logout', { method: 'POST' })
+}
+
+/**
+ * Gateway health + config (decision D17): the login page shows `nasUrl` as
+ * the non-editable NAS address (PRD §5.1 #1). No other runtime source exists
+ * and no new /api route may be added (VAL-GW-001 exact surface).
+ */
+export function getHealth(): Promise<{ ok: boolean; nasUrl: string }> {
+  return requestJson<{ ok: boolean; nasUrl: string }>('/health')
 }
 
 export function getFacets(space: Space): Promise<Facets> {

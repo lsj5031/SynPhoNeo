@@ -1,0 +1,95 @@
+/* Login page (PRD §5.1, §7.2 tokens): full-screen centered card, dark only,
+   no gradients, no UI library. */
+
+.login-page {
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+}
+
+.login-card {
+  width: 320px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.login-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.login-field span {
+  color: var(--muted);
+  font-size: var(--font-size-aux);
+}
+
+.login-field input {
+  height: 32px;
+  padding: 0 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+}
+
+.login-remember {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+
+.login-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--font-size-aux);
+}
+
+.login-submit {
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.login-submit:hover {
+  filter: brightness(1.1);
+}
+
+.login-submit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Display-only NAS address confirmation — deliberately NOT an input
+   (PRD §5.1 #1: 显示当前 NAS 地址供确认，不可编辑). */
+.nas-address {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-aux);
+  text-align: center;
+}
+
+.nas-address-value {
+  color: var(--text);
+  user-select: text;
+}

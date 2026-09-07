@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import App from '../../../src/App'
+import { appActions } from '../../../src/app/store'
 
 /**
  * Global keyboard rules (PRD §7.8): `/` focuses the keyword box from
@@ -10,9 +11,12 @@ import App from '../../../src/App'
 describe('global keys', () => {
   afterEach(() => {
     cleanup()
+    appActions.signOut()
+    localStorage.clear()
   })
 
   it('pressing / anywhere focuses the keyword box', () => {
+    act(() => appActions.setAuthenticated(true))
     render(<App />)
     const box = screen.getByLabelText('关键词搜索') as HTMLInputElement
     expect(document.activeElement).not.toBe(box)
@@ -21,6 +25,7 @@ describe('global keys', () => {
   })
 
   it('pressing / while typing in an input does not steal focus', () => {
+    act(() => appActions.setAuthenticated(true))
     render(<App />)
     const box = screen.getByLabelText('关键词搜索') as HTMLInputElement
     box.focus()
@@ -31,6 +36,7 @@ describe('global keys', () => {
   })
 
   it('Esc with nothing open is a no-op (no error)', () => {
+    act(() => appActions.setAuthenticated(true))
     render(<App />)
     expect(() => fireEvent.keyDown(window, { key: 'Escape' })).not.toThrow()
   })

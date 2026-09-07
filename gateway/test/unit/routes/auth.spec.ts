@@ -285,10 +285,10 @@ describe('route surface guards', () => {
     expect(res.json()).toMatchObject({ code: 404 })
   })
 
-  it('GET /health stays 200 unauthenticated', async () => {
+  it('GET /health stays 200 unauthenticated (nasUrl feeds the login page display, D17)', async () => {
     const { app } = appWith([])
     const res = await app.inject({ method: 'GET', url: '/health' })
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({ ok: true })
+    expect(res.json()).toEqual({ ok: true, nasUrl: 'https://nas.test:5001' })
   })
 })

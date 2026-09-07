@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Keep in sync with src/app/store.ts ACCOUNT_STORAGE_KEY (storage contract).
 const ACCOUNT_STORAGE_KEY = 'synphoneo.account'
+// Keep in sync with src/features/auth/sessionHint.ts SESSION_HINT_KEY.
+const SESSION_HINT_KEY = 'synphoneo.session'
 
 const importStore = () => import('../../../src/app/store')
 
@@ -26,12 +28,19 @@ describe('app store', () => {
     expect(state.keyword).toBe('')
     expect(state.totalCount).toBeNull()
     expect(state.accountName).toBeNull()
+    expect(state.authenticated).toBe(false)
   })
 
   it('reads a persisted account name on init', async () => {
     localStorage.setItem(ACCOUNT_STORAGE_KEY, 'synphoneo_test')
     const { appStore } = await importStore()
     expect(appStore.getState().accountName).toBe('synphoneo_test')
+  })
+
+  it('boots authenticated when the session hint is present (web-login)', async () => {
+    localStorage.setItem(SESSION_HINT_KEY, '1')
+    const { appStore } = await importStore()
+    expect(appStore.getState().authenticated).toBe(true)
   })
 
   it('switches the view', async () => {
@@ -97,6 +106,33 @@ describe('app store', () => {
     expect(state.keywordDraft).toBe('')
     expect(state.view).toBe('timeline')
     expect(state.density).toBe(240)
+  })
+
+  describe('authenticated slice (web-login)', () => {
+    it('setAuthenticated(true) persists the session hint; setAuthenticated(false) clears it', async () => {
+      const { appStore, appActions } = await importStore()
+      appActions.setAuthenticated(true)
+      expect(appStore.getState().authenticated).toBe(true)
+      expect(localStorage.getItem(SESSION_HINT_KEY)).toBe('1')
+      appActions.setAuthenticated(false)
+      expect(appStore.getState().authenticated).toBe(false)
+      expect(localStorage.getItem(SESSION_HINT_KEY)).toBeNull()
+    })
+
+    it('signOut also clears the session hint and flips authenticated off', async () => {
+      const { appStore, appActions } = await importStore()
+      appActions.setAuthenticated(true)
+      appActions.signOut()
+      expect(appStore.getState().authenticated).toBe(false)
+      expect(localStorage.getItem(SESSION_HINT_KEY)).toBeNull()
+    })
+
+    it('the hint is not a credential — only the literal flag is stored', async () => {
+      const { appActions } = await importStore()
+      appActions.setAuthenticated(true)
+      expect(localStorage.getItem(SESSION_HINT_KEY)).toBe('1')
+      expect(localStorage.length).toBe(1)
+    })
   })
 
   it('notifies subscribers only when state actually changes', async () => {

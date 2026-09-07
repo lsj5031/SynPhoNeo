@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { createStore } from './createStore'
+import { clearSessionHint, readSessionHint, writeSessionHint } from '../features/auth/sessionHint'
 
 /**
  * App-wide state store skeleton (architecture §5.2). Slices grow per feature;
@@ -27,6 +28,12 @@ export interface AppState {
   /** Total for 「约 N 项」; null = unavailable (slot hidden, §5.5). */
   totalCount: number | null
   accountName: string | null
+  /**
+   * Session gate (web-login): false renders the login page ONLY (no top bar,
+   * no data requests — VAL-AUTH-001). Booted from the non-credential session
+   * hint; a live HttpOnly cookie + any API call confirm or 401-flip it.
+   */
+  authenticated: boolean
 }
 
 function readAccountName(): string | null {
@@ -44,6 +51,7 @@ const store = createStore<AppState>({
   keyword: '',
   totalCount: null,
   accountName: readAccountName(),
+  authenticated: readSessionHint(),
 })
 
 /** Selector hook for components. Selectors must return primitives/stable refs. */
@@ -85,9 +93,20 @@ export const appActions = {
     }
     store.setState(() => ({ accountName }))
   },
-  /** Tear down session-scoped state after POST /api/logout. */
+  /**
+   * Session gate (web-login). true = a login succeeded (hint written so a
+   * reload boots the main view); false = no session — the login page renders.
+   * Every false transition clears the hint so a stale flag never lingers.
+   */
+  setAuthenticated(authenticated: boolean): void {
+    if (authenticated) writeSessionHint()
+    else clearSessionHint()
+    store.setState(() => ({ authenticated }))
+  },
+  /** Tear down session-scoped state after POST /api/logout (or a 401 hook). */
   signOut(): void {
     appActions.setAccountName(null)
+    appActions.setAuthenticated(false)
     store.setState(() => ({
       keywordDraft: '',
       keyword: '',

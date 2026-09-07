@@ -7,10 +7,10 @@ function testApp() {
 }
 
 describe('app factory', () => {
-  it('GET /health returns 200 { ok: true } without auth', async () => {
+  it('GET /health returns 200 { ok: true, nasUrl } without auth (D17: login page NAS address display)', async () => {
     const res = await testApp().inject({ method: 'GET', url: '/health' })
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({ ok: true })
+    expect(res.json()).toEqual({ ok: true, nasUrl: 'https://localhost:5001' })
   })
 
   it('unknown routes return 404', async () => {
