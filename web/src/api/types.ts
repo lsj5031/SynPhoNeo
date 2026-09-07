@@ -64,3 +64,28 @@ export interface Page {
   offset: number
   items: Asset[]
 }
+
+/** POST /api/login body (PRD §8.3 HTTP surface). */
+export interface LoginBody {
+  account: string
+  password: string
+  otp?: string
+  remember?: boolean
+}
+
+/**
+ * Folder node (GET /api/folders → folder nodes, PRD §8.3). Shape provisional —
+ * API_MAP marks folder/exif response shapes PENDING-INDEX; tighten when the
+ * gateway mapper for folders lands.
+ */
+export interface FolderNode {
+  id: number
+  name: string
+  parentId: number | null
+}
+
+/**
+ * EXIF map (GET /api/exif/:id → "EXIF map", PRD §8.3). Display-string values;
+ * provisional like FolderNode pending the populated-index probe.
+ */
+export type ExifMap = Record<string, string>

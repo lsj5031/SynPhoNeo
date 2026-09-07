@@ -8,25 +8,43 @@
   --accent: #4c8dff;
   --danger: #e5533d;
   --placeholder: #222;
+
+  /* Layout + chrome tokens (§7.1/§7.2 — not theme colors). */
+  --topbar-height: 48px;
+  --radius: 4px;
+  --gap: 2px; /* grid gap, reserved for the timeline grid */
+  /* Shadows ONLY on floating layers (弹层): popovers, menus, dialogs, toast. */
+  --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.5);
+
+  /* Type scale (§7.2): 12 auxiliary / 13 default / 14 popover titles. */
+  --font-size-aux: 12px;
+  --font-size-default: 13px;
+  --font-size-title: 14px;
 }
 
 * {
   box-sizing: border-box;
 }
 
+html,
+body {
+  height: 100%;
+}
+
 body {
   margin: 0;
+  /* The grid area is the app's scroll container; the page itself never scrolls.
+     (Layout rule only — no custom scrollbar styling anywhere, PRD §7.10.) */
+  overflow: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, sans-serif;
-  font-size: 13px;
+  font-size: var(--font-size-default);
 }
 
-.topbar {
-  height: 48px;
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+/* Keyboard focus ring — accent, 2px (PRD §7.8). :focus-visible keeps mouse
+   clicks ring-free while Tab navigation always shows it. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
 }

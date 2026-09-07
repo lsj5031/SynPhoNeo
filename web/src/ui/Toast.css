@@ -1,0 +1,28 @@
+/* Top-center toast (PRD §7.7) — a floating layer, so it carries the popover shadow. */
+.toast {
+  position: fixed;
+  top: 56px; /* below the 48px top bar */
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--font-size-default);
+}
+
+.toast-action {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--font-size-default);
+  border-radius: var(--radius);
+  cursor: pointer;
+}

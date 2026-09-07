@@ -1,0 +1,136 @@
+/* App shell layout (PRD §7.1): fixed 48px top bar, reserved grid area below. */
+
+.app-shell {
+  height: 100vh;
+  padding-top: var(--topbar-height);
+}
+
+.grid-area {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  border-radius: var(--radius);
+  /* The sparse grid renders into this area; gap is the --gap token (2px). */
+}
+
+/* ---------- Top bar (48px, fixed) ---------- */
+
+.topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  height: var(--topbar-height);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar button {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topbar button:hover {
+  background: var(--border);
+}
+
+.view-switch {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.view-switch button[aria-pressed='true'] {
+  background: var(--border);
+}
+
+.chip-bar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.topbar-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Keyword box — exactly 240px (PRD §7.1, VAL-UI-005). */
+.keyword-box {
+  flex: none;
+  width: 240px;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+}
+
+.keyword-box::placeholder {
+  color: var(--muted);
+}
+
+.count-slot {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-aux);
+  white-space: nowrap;
+}
+
+.density-switch {
+  min-width: 40px;
+  text-align: center;
+}
+
+/* ---------- Account menu (popover layer: the only place with a shadow) ---------- */
+
+.account-menu {
+  position: relative;
+  flex: none;
+}
+
+.account-button {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  min-width: 160px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-popover);
+}
+
+.account-popover-name {
+  margin-bottom: 8px;
+  font-size: var(--font-size-title);
+}
+
+.account-popover button {
+  width: 100%;
+}

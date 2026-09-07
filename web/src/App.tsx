@@ -1,14 +1,23 @@
+import { useRef } from 'react'
 import './ui/tokens.css'
+import './App.css'
+import { TopBar } from './app/TopBar'
+import { useGlobalKeys } from './app/useGlobalKeys'
+import { ToastHost } from './ui/Toast'
 
 /**
- * App shell skeleton (M0 scaffold). Top bar, timeline, filters, axis and
- * lightbox land in M1/M2 under src/features/* (architecture.md §2/§5).
+ * App shell (PRD §4/§7, architecture §5.2): fixed 48px top bar, reserved grid
+ * area (the sparse virtual grid mounts here in the timeline features), global
+ * `/`/Esc keys, single-toast host. Dark tokens only, no UI library.
  */
 export default function App() {
+  const keywordRef = useRef<HTMLInputElement | null>(null)
+  useGlobalKeys(keywordRef)
   return (
     <div className="app-shell">
-      <header className="topbar">SynPhoNeo</header>
-      <main />
+      <TopBar keywordRef={keywordRef} />
+      <main className="grid-area" />
+      <ToastHost />
     </div>
   )
 }
