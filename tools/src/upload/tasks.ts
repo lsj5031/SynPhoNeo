@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 
 import { buildLibraryPlan, dateToEpochSeconds, type DateParts } from '../fixtures/plan.js'
-import { assertTestHomePath, photoRemotePath } from './paths.js'
+import { assertTestHomePath, photoDir, photoRemotePath } from './paths.js'
 
 export interface UploadTask {
   localPath: string
@@ -66,7 +66,9 @@ export function buildTasks(outDir: string, seed: number): UploadTask[] {
   const plan = buildLibraryPlan(seed)
   const tasks: UploadTask[] = []
   const push = (folder: string, filename: string, date: DateParts): void => {
-    const dir = assertTestHomePath(`/home${folder}`)
+    // Remote root comes from photoDir() (D18: /home/Photos — the Photos-indexed
+    // root), never from the plan's local `folder` layout.
+    const dir = assertTestHomePath(photoDir(date.year, date.month))
     const remote = assertTestHomePath(photoRemotePath(date.year, date.month, filename))
     const remoteDir = remote.slice(0, remote.length - filename.length - 1)
     if (remoteDir !== dir) throw new Error(`path computation mismatch: ${dir} vs ${remoteDir}`)

@@ -5,7 +5,8 @@
  * re-run with the same seed reproduces the exact same plan (and, because the
  * renderers are deterministic too, the exact same bytes). The plan contains
  * ONLY photo/video metadata — no NAS paths beyond `/Photo/YYYY/MM` folder
- * components and no credentials.
+ * components (local library layout; the remote root is the uploader's D18
+ * `/home/Photos` mount) and no credentials.
  *
  * Item accounting (architecture §6 + feature contract):
  *   20,000 photos + 60 videos + 3 live pairs = 20,063 NAS items.
@@ -81,7 +82,7 @@ export interface DateParts {
 
 export interface PhotoFile {
   kind: 'photo'
-  /** `/Photo/2023/05` — the folder inside the NAS test home (mount point added by the uploader). */
+  /** `/Photo/2023/05` — the folder layout inside the NAS test home AND the local library (the remote `/home/Photos` mount is added by the uploader, D18). */
   folder: string
   filename: string
   date: DateParts

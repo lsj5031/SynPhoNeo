@@ -26,7 +26,9 @@ export function redactSecrets(text: string, secrets: string[]): string {
  * happen — secrets never overlap structural characters).
  */
 export function sanitizeJson(value: unknown, secrets: string[]): unknown {
-  const text = redactSecrets(JSON.stringify(value), secrets)
+  // JSON.stringify(undefined) returns undefined (not a string) — e.g. an
+  // error envelope's missing `data` — and must not crash redactSecrets.
+  const text = redactSecrets(JSON.stringify(value) ?? 'null', secrets)
   try {
     return JSON.parse(text) as unknown
   } catch {

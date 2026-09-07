@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     for (const m of items) months.add(String(m).padStart(2, '0'))
     let found = 0
     for (const mm of [...months].sort()) {
-      found += await countFolderFiles(client, `/home/Photo/${year}/${mm}`)
+      found += await countFolderFiles(client, `/home/Photos/${year}/${mm}`)
     }
     grandTotal += found
     const expected = plan.filesPerYear[year]!

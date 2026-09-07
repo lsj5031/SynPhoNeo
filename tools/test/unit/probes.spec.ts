@@ -39,6 +39,14 @@ describe('sanitizeJson', () => {
     expect(out.success).toBe(true)
     expect(out.data.items[0]!.id).toBe(1)
   })
+
+  it('handles undefined (error envelopes have no data) instead of crashing', () => {
+    // Regression: JSON.stringify(undefined) returns undefined, which crashed
+    // redactSecrets on the 119 error path (probe run 2026-09-07T21:24Z).
+    expect(sanitizeJson(undefined, [])).toBeNull()
+    // JSON.stringify drops undefined-valued keys — the data key just vanishes.
+    expect(sanitizeJson({ success: false, data: undefined }, [])).toEqual({ success: false })
+  })
 })
 
 describe('median', () => {

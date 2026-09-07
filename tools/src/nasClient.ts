@@ -27,6 +27,8 @@ const AUTH_VERSION = 6
  * `overwrite=true` (error 414 even when the target exists); v2 honors it.
  */
 const FILESTATION_UPLOAD_VERSION = 2
+/** FileStation.Rename version (2 = DSM 6.0+ API; live-confirmed 2026-09-08). */
+const FILESTATION_RENAME_VERSION = 2
 
 /** Strips anything URL-shaped or credential-shaped from an error message. */
 export function sanitizeMessage(message: string): string {
@@ -406,6 +408,26 @@ export class NasClient {
   async deletePathExact(remotePath: string): Promise<void> {
     assertTestHomePath(remotePath)
     await this.call('SYNO.FileStation.Delete', 2, 'start', { path: remotePath })
+  }
+
+  /**
+   * `SYNO.FileStation.Rename` — renames an entry within its parent folder
+   * (mission boundary: source must be inside the test home). THE working
+   * move primitive on this DSM: CopyMove.start is rejected with 400 for this
+   * non-admin account on every documented param shape/transport/version,
+   * while Rename with the identical encoding works (relocation 2026-09-08).
+   * Same-parent renames are instant; used by relocate.ts to swap the seeded
+   * root into the Photos-indexed home folder.
+   */
+  async renamePath(remotePath: string, newName: string): Promise<void> {
+    assertTestHomePath(remotePath)
+    if (newName.includes('/') || newName.includes('\\') || newName.includes('\0') || newName === '.' || newName === '..') {
+      throw new Error(`rename: rejected new name: ${JSON.stringify(newName.slice(0, 40))}`)
+    }
+    await this.call('SYNO.FileStation.Rename', FILESTATION_RENAME_VERSION, 'rename', {
+      path: JSON.stringify([remotePath]),
+      name: JSON.stringify([newName]),
+    })
   }
 }
 

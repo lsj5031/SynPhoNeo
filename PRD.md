@@ -627,6 +627,7 @@ facet 弹层、芯片、人物 / 相册 / 相机 / 镜头 / 标签 / 评分 / �
 | D15 | 不做 mock DSM：单元测试用实机抓取的响应 fixture，集成 / E2E 全部打实机 | 用户明确要求以实机为准 |
 | D16 | TypeScript 暂用 5.9.3，不用 7.0.2 | typescript-eslint 8.69 不支持 TS 7.0，`pnpm lint` 直接崩溃（报 "typescript-eslint does not support TS 7.0"）；按既定规则不与工具链对抗。等 typescript-eslint 支持 TS ≥7.1 的版本发布后整体升级 |
 | D17 | 登录页的 NAS 地址经既有免认证路由 `GET /health`（`{ ok, nasUrl }`）获取，不在 §8.3 新增 /api 接口 | §5.1 要求登录页（登录前）显示 NAS 地址；/health 已存在且无认证；新增 /api 路由会破坏「§8.3 之外 /api/* 一律 404」的既定接口面 |
+| D18 | 本 DSM 的 Photos 索引根目录是测试账号的 `/home/Photos`（不是 `/home/Photo`）：媒体库根目录定为 `/home/Photos`，已把原种到 `/home/Photo` 的整棵树搬过去（`SYNO.FileStation.Rename` 换根，2026-09-08）；工具包的路径常量、验证脚本、文档一律用 `/home/Photos` | 用户实机定位（2026-09-08）：种库后 Photos 接口一直返回空，根因是 DSM 的 Photos 应用只索引 `/home/Photos`，而种子落在了 `/home/Photo`——DSM 本身健康。另实测该账号 `FileStation.CopyMove` 一律 400（非管理员账号不可用），`Rename` 同参数编码可用，故搬迁用「空 Photos 目录改名让位 → 种子根目录改名就位」的换根方案，全程零删除 |
 
 ---
 

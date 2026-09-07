@@ -1,11 +1,16 @@
 /**
  * Probes: FileStation surface — Info getinfo (103 re-confirm), List
  * list_share (isolation evidence), and the mission-sanctioned writes:
- *   - CreateFolder `/home/Photo/zz-probe-empty` (the PERSISTENT empty-folder
+ *   - CreateFolder `/home/Photos/zz-probe-empty` (the PERSISTENT empty-folder
  *     UI fixture, kept for validators)
- *   - CreateFolder `/home/Photo/zz-probe-small` + ONE 200×150 JPEG upload
+ *   - CreateFolder `/home/Photos/zz-probe-small` + ONE 200×150 JPEG upload
  *     (sub-240px-original thumbnail edge case + EXIF-timezone probe),
  *     fully cleaned up afterwards (exact-path FileStation.Delete).
+ *
+ * Paths are `/home/Photos` (D18: the Photos-indexed root; the library was
+ * relocated here 2026-09-08 — the probe must not recreate the old /home/Photo).
+ * The empty-folder fixture zz-probe-empty may already exist post-relocation —
+ * a create error for it is tolerated as "already there".
  *
  * The tiny image is crafted: DateTimeOriginal=2023:06:01 02:00:00 with
  * OffsetTimeOriginal=+08:00 →
@@ -26,7 +31,7 @@ import { NasError } from '../nasClient.js'
 
 const pExecFile = promisify(execFile)
 
-const SMALL_FOLDER = '/home/Photo/zz-probe-small'
+const SMALL_FOLDER = '/home/Photos/zz-probe-small'
 const TINY_FILENAME = 'ZZ_probe_tiny_20230601_020000.jpg'
 /** 2023-06-01T02:00:00 local(+08) — epoch used as the file mtime. */
 const TINY_MTIME = Math.floor(Date.UTC(2023, 5, 1, 2, 0, 0) / 1000)
@@ -56,14 +61,16 @@ async function run(ctx: ProbeContext): Promise<string[]> {
 
   // 3. CreateFolder probes (the ONLY sanctioned write besides Upload).
   try {
-    const created = await ctx.client.createFolder('/home/Photo', 'zz-probe-empty')
-    lines.push(`FileStation.CreateFolder create /home/Photo/zz-probe-empty: OK → ${created.join(',')} (kept as the empty-folder UI fixture)`)
+    const created = await ctx.client.createFolder('/home/Photos', 'zz-probe-empty')
+    lines.push(`FileStation.CreateFolder create /home/Photos/zz-probe-empty: OK → ${created.join(',')} (kept as the empty-folder UI fixture)`)
   } catch (err) {
-    lines.push(`FileStation.CreateFolder zz-probe-empty: FAILED — ${err instanceof Error ? err.message : '?'}`)
+    // Post-relocation the fixture already exists at the new root — tolerate that.
+    const code = err instanceof NasError ? err.code : undefined
+    lines.push(`FileStation.CreateFolder zz-probe-empty: not created (code ${code ?? '?'}) — pre-existing fixture at /home/Photos/zz-probe-empty is expected`)
   }
   try {
-    await ctx.client.createFolder('/home/Photo', 'zz-probe-small')
-    lines.push('FileStation.CreateFolder create /home/Photo/zz-probe-small: OK (probe workspace, deleted at end of run)')
+    await ctx.client.createFolder('/home/Photos', 'zz-probe-small')
+    lines.push('FileStation.CreateFolder create /home/Photos/zz-probe-small: OK (probe workspace, deleted at end of run)')
   } catch (err) {
     lines.push(`FileStation.CreateFolder zz-probe-small: FAILED — ${err instanceof Error ? err.message : '?'}`)
     return lines

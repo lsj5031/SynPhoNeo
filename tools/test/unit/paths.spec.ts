@@ -3,8 +3,8 @@ import { assertTestHomePath, photoDir, photoRemotePath } from '../../src/upload/
 
 describe('assertTestHomePath (uploader path confinement)', () => {
   it('accepts normal test-home paths', () => {
-    expect(assertTestHomePath('/home/Photo/2023/05')).toBe('/home/Photo/2023/05')
-    expect(assertTestHomePath('/home/Photo')).toBe('/home/Photo')
+    expect(assertTestHomePath('/home/Photos/2023/05')).toBe('/home/Photos/2023/05')
+    expect(assertTestHomePath('/home/Photos')).toBe('/home/Photos')
   })
 
   it('rejects everything outside /home', () => {
@@ -13,9 +13,9 @@ describe('assertTestHomePath (uploader path confinement)', () => {
       '/',
       '/volume1/photo',
       '/home',
-      '/Home/Photo',
+      '/Home/Photos',
       '/homes/x',
-      'home/Photo',
+      'home/Photos',
       '/etc/passwd',
     ]) {
       expect(() => assertTestHomePath(bad), `should reject: ${bad}`).toThrowError(/path confinement/)
@@ -25,11 +25,11 @@ describe('assertTestHomePath (uploader path confinement)', () => {
   it('rejects traversal and malformed segments', () => {
     for (const bad of [
       '/home/../etc/passwd',
-      '/home/Photo/../../x',
-      '/home//Photo',
-      '/home/Photo/./x',
-      '/home/Photo/x\\y',
-      '/home/Photo/\0',
+      '/home/Photos/../../x',
+      '/home//Photos',
+      '/home/Photos/./x',
+      '/home/Photos/x\\y',
+      '/home/Photos/\0',
     ]) {
       expect(() => assertTestHomePath(bad), `should reject: ${JSON.stringify(bad)}`).toThrowError(/path confinement/)
     }
@@ -37,15 +37,15 @@ describe('assertTestHomePath (uploader path confinement)', () => {
 })
 
 describe('photoDir / photoRemotePath', () => {
-  it('builds /home/Photo/YYYY/MM paths only', () => {
-    expect(photoDir(2023, 5)).toBe('/home/Photo/2023/05')
+  it('builds /home/Photos/YYYY/MM paths only (D18: the Photos-indexed root)', () => {
+    expect(photoDir(2023, 5)).toBe('/home/Photos/2023/05')
     expect(photoRemotePath(2023, 5, 'IMG_20230512_143001.jpg')).toBe(
-      '/home/Photo/2023/05/IMG_20230512_143001.jpg',
+      '/home/Photos/2023/05/IMG_20230512_143001.jpg',
     )
   })
 
   it('zero-pads months', () => {
-    expect(photoDir(2017, 1)).toBe('/home/Photo/2017/01')
+    expect(photoDir(2017, 1)).toBe('/home/Photos/2017/01')
   })
 
   it('refuses traversal attempts smuggled via the filename', () => {

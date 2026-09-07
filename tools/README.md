@@ -30,7 +30,7 @@ login recipe, records sanitized JSON fixtures into `gateway/test/fixtures/`
 (unit-test inputs) and a sanitized session log into
 `.fixtures/probe-runs/<ts>/`, then logs out. Read-only except the two
 mission-sanctioned FileStation writes (empty-folder fixture
-`/home/Photo/zz-probe-empty` — kept for validators — and one probe image that
+`/home/Photos/zz-probe-empty` — kept for validators — and one probe image that
 is deleted again). Output lines are the raw material for `API_MAP.md`; see its
 §9 table + PENDING-INDEX rows for what still needs a populated Photos index.
 
@@ -73,7 +73,25 @@ pnpm --filter synphoneo-tools seed -- --execute --limit 20  # smoke test
 Batched, low concurrency (`--concurrency 1..8`, default 3), resumable via
 `.fixtures/upload-ledger.json` (re-runs skip completed files), bounded retries,
 119 → one re-login. Remote paths are computed from the plan and
-`assertTestHomePath`-checked — uploads can only land in `/home/Photo/YYYY/MM`.
+`assertTestHomePath`-checked — uploads can only land in `/home/Photos/YYYY/MM`
+(D18: the root this DSM's Photos app indexes).
+
+## Library relocation (one-shot, executed 2026-09-08)
+
+```bash
+pnpm --filter synphoneo-tools relocate            # DRY-RUN: recon + plan
+pnpm --filter synphoneo-tools relocate -- --execute
+```
+
+The original seed went to `/home/Photo`, which this DSM's Photos app does NOT
+index (D18). `relocate` moved the whole tree (10 year folders +
+`zz-probe-empty`) into `/home/Photos` and updated the tools' root constants.
+Mechanism note: this account's `SYNO.FileStation.CopyMove` is 400-broken on
+every documented shape (API_MAP §4.11), so the tool performs a RENAME root
+swap — the empty Photos-app folder is renamed aside
+(`/home/zz-photos-app-empty`, left in place, EMPTY) and the seeded root takes
+its place (`/home/Photo` → `/home/Photos`). Zero deletions; resumable by
+construction (re-lists the home each run); never uploads anything.
 
 ## Post-seed verification
 
@@ -81,7 +99,7 @@ Batched, low concurrency (`--concurrency 1..8`, default 3), resumable via
 pnpm --filter synphoneo-tools verify-seed
 ```
 
-Lists every `/home/Photo/YYYY/MM` month folder via `SYNO.FileStation.List`
+Lists every `/home/Photos/YYYY/MM` month folder via `SYNO.FileStation.List`
 (read-only) and compares per-year file counts against the plan
 (20,066 files = 20,063 Photos items — each live pair is one item).
 

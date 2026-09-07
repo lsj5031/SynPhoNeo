@@ -9,7 +9,7 @@
  *
  * Guarantees:
  *  - every remote path is COMPUTED from the plan (never user-supplied) and
- *    passes assertTestHomePath — uploads can only ever land in /home/Photo/…
+ *    passes assertTestHomePath — uploads can only ever land in /home/Photos/…
  *  - resumable: a JSON ledger records completed files; re-runs skip them
  *  - low concurrency (3) + bounded retries with backoff; 119 triggers exactly
  *    one re-login per task

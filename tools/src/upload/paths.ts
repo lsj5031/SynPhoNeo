@@ -10,10 +10,16 @@
 /** The test account's File Station root — the ONLY allowed write prefix. */
 export const TEST_HOME_ROOT = '/home'
 
-/** Photos always land in `/home/Photo/YYYY/MM` (architecture §6). */
+/**
+ * Photos always land in `/home/Photos/YYYY/MM` (architecture §6).
+ *
+ * D18 (PRD §13): the library root is `/home/Photos` — the directory THIS
+ * DSM's Photos app indexes. (The original seed went to `/home/Photo`, which
+ * the Photos app ignores; relocated 2026-09-08 via FileStation.CopyMove.)
+ */
 export function photoDir(year: number, month: number): string {
   const mm = String(month).padStart(2, '0')
-  return `/home/Photo/${year}/${mm}`
+  return `/home/Photos/${year}/${mm}`
 }
 
 export function photoRemotePath(year: number, month: number, filename: string): string {

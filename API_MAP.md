@@ -1,9 +1,9 @@
 # API_MAP.md — Synology Photos API ground truth for SynPhoNeo
 
 **Probe kit:** `tools/src/probes/` (PRD §9 #1–12 + research/synology-foto-api.md §16, 31 probes).
-**First full run:** 2026-09-07T13:23Z against the REAL NAS, test account `synphoneo_test`, serial calls, read-only (the only writes: the two mission-sanctioned FileStation operations — CreateFolder empty-folder fixture `/home/Photo/zz-probe-empty`, plus one probe image, exact-path-deleted after probing). 56 recorded calls, p50-class timings per call in the session log `.fixtures/probe-runs/2026-09-07T13-23-02-390Z/`.
+**First full run:** 2026-09-07T13:23Z against the REAL NAS, test account `synphoneo_test`, serial calls, read-only (the only writes: the two mission-sanctioned FileStation operations — CreateFolder empty-folder fixture `zz-probe-empty`, plus one probe image, exact-path-deleted after probing). 56 recorded calls, p50-class timings per call in the session log `.fixtures/probe-runs/2026-09-07T13-23-02-390Z/`.
 
-> ⚠️ **Populated-library status at run time:** the 20,063 seeded files are on disk (FileStation-verified), but the Synology Photos index had ingested **0 items / 0 folders / 0 facets** ~12 h after seeding — the NAS-side Photos indexer has not processed the test home (needs DSM-admin attention; the test account has no admin surface). Rows marked **PENDING-INDEX** below are honest "not determined + decision" entries per PRD §0; the kit re-runs them as-is once indexing works:
+> ⚠️ **Populated-library status (ROOT-CAUSED + FIXED 2026-09-08):** the 20,063 seeded files were on disk all along, but the seed had gone to **`/home/Photo`** while this DSM's Photos app indexes the test account's **`/home/Photos`** — every empty Photos API response was CORRECT (DSM healthy; the earlier "stalled indexer" diagnosis was wrong). The whole tree (10 year folders + `zz-probe-empty`) was relocated to `/home/Photos` on 2026-09-08 via a FileStation.Rename root swap (D18, PRD §13; CopyMove is 400-broken for this account — see §4.11); per-year File Station counts re-verified exact at the new root. Rows marked **PENDING-INDEX** below are honest "not determined + decision" entries per PRD §0; the kit re-runs them as-is once indexing works:
 > ```bash
 > pnpm --filter synphoneo-tools build && pnpm --filter synphoneo-tools probe
 > ```
@@ -36,7 +36,7 @@ Every whitelisted API (PRD §8.2) + tooling APIs. All Photo APIs live on `path=e
 | SYNO.Foto.UserInfo | 1 | probe/session check |
 | SYNO.Foto.Favorite | 2 | NOT whitelisted (no product need) |
 | SYNO.FotoTeam.* mirror | Item 7 · Timeline 6 · Folder 2 · Search.Filter 4 · Search.Search 7 · Thumbnail 2 · Streaming 2 · Download 2 | space=shared routing |
-| SYNO.FileStation.Info / List / CreateFolder / Delete / Upload | 2 / 2 / 2 / 2 / 3 | tools only (Upload pinned at **v2** — v3 breaks `overwrite` with error 414 on this build) |
+| SYNO.FileStation.Info / List / CreateFolder / Delete / Upload / Rename | 2 / 2 / 2 / 2 / 3 / 2 | tools only (Upload pinned at **v2** — v3 breaks `overwrite` with error 414 on this build) · **`CopyMove` is UNUSABLE for this non-admin account: `start` → 400 on every documented param shape (plain/quoted JSON arrays, scalar, GET+form+JSON-body transports, v1/v2/v3, with/without overwrite, any destination incl. same-root), while `Rename` with the identical array encoding works — the 2026-09-08 relocation therefore used a Rename root swap (D18)** |
 
 ---
 
@@ -84,7 +84,7 @@ api=SYNO.API.Auth&version=6&method=login&format=sid
 | 11 | 人物 / 相册封面缩略图 | Album cover: `Album list additional=["thumbnail"]` accepted (shape PENDING-INDEX — no albums yet). Person cover: facet `person` empty (no faces — expected); facet `cover`-id → Thumbnail get path identified but unexercised | — | if covers unusable when populated → 首字缩写占位 (PRD #11 fallback) |
 | 12 | 写方法在白名单外 → 网关 403 | ✅ **Kit-side determination:** the write surface (`Browse.Item set/add_tag/copy/delete/move/rename/remove_tag`, `Album set_*`, …) was enumerated and **never called** (read-only discipline). The gateway's 403-at-whitelist is asserted by gateway-core tests (VAL-GW-007/008) | — | gateway: whitelist-only proxy; NAS-side behavior of writes is intentionally unknown |
 
-**Additional research-§16 probes answered this run (beyond §9's 12):** encoding leniency (§4.8), Photos-specific 4xx semantics (§4.9), Diff shapes (§4.10), FotoTeam mirror (§4.11), FileStation surface (§4.12), session lifecycle (§2). PENDING-INDEX list: populated Timeline/bucket shape, facet ids/values, rating semantics, AND/OR matrix, keyword matching, limit caps, deep-offset p50, thumbnail ready/stale/generating matrix, Download originals, Streaming quality matrix, video_meta/video_convert, get_exif shape, covers, sub-240px originals, EXIF-offset + 23:30 month-bucket (the crafted probe image is uploaded and waiting for the indexer; the kit re-probes it automatically).
+**Additional research-§16 probes answered this run (beyond §9's 12):** encoding leniency (§4.8), Photos-specific 4xx semantics (§4.9), Diff shapes (§4.10), FotoTeam mirror (§4.11), FileStation surface (§4.12), session lifecycle (§2). PENDING-INDEX list: populated Timeline/bucket shape, facet ids/values, rating semantics, AND/OR matrix, keyword matching, limit caps, deep-offset p50, thumbnail ready/stale/generating matrix, Download originals, Streaming quality matrix, video_meta/video_convert, get_exif shape, covers, sub-240px originals, EXIF-offset + 23:30 month-bucket (the crafted probe image must be RE-CREATED by the re-run — see §4.12; the kit re-probes it automatically).
 
 ---
 
@@ -173,13 +173,15 @@ Every real mirror API answers **error 801** for this account (no shared-space pe
 
 - `Info getinfo` → **103** (not privileged for this account — uploader uses Upload directly, re-confirmed).
 - `List list_share` → `data = {offset, shares: [{name:"home", path:"/home", isdir:true}], total: 1}` — **rows live under `data.shares`, not `data.list`**; only `/home` visible (isolation confirmed).
-- `CreateFolder create` (v2, `folder_path` + `name`) → ✅ works, path-confined to the test home. Created `/home/Photo/zz-probe-empty` (the PERSISTENT empty-folder UI fixture — validators rely on it) + `/home/Photo/zz-probe-small` (probe workspace).
+- `CreateFolder create` (v2, `folder_path` + `name`) → ✅ works, path-confined to the test home. Created the PERSISTENT empty-folder UI fixture `zz-probe-empty` (now at `/home/Photos/zz-probe-empty` after the 2026-09-08 relocation — validators rely on it) + the `zz-probe-small` probe workspace (since removed, see §4.12).
 - `Delete start` (v2, exact path) → ✅ removed the probe workspace + probe image after probing (cleanup-only writes).
 - `Upload` (v2 pinned; v3 = error 414 on overwrite) — proven by the seeding run (20,066 files) and re-proven by the probe image upload.
+- **`CopyMove start` → 400 ALWAYS for this account** (live-exhaustively probed 2026-09-08): every version (1/2/3), transport (GET query / form POST / JSON body), param shape (plain + quoted JSON array, scalar, `folder_path` variant), with/without `overwrite`, any destination (including same-root). `start` with NO params returns the same 400; `status` works (599 for a bogus taskid) — the API is alive, its `start` is gated/broken for non-admin sessions on this build. Do NOT use.
+- **`Rename rename` (v2, `path` + `name` as JSON arrays) → ✅ works** with exactly the encodings CopyMove rejects. Used for the 2026-09-08 library relocation: the empty Photos-app folder was renamed aside (`/home/Photos` → `/home/zz-photos-app-empty`, app-created, still there, EMPTY) and the seeded root renamed into place (`/home/Photo` → `/home/Photos`) — zero deletions, library root now `/home/Photos` (D18).
 
-### 4.12 The crafted probe image (waiting for the indexer)
+### 4.12 The crafted probe image (NOT on the NAS — re-create at the probe-kit re-run)
 
-`/home/Photo/zz-probe-small/ZZ_probe_tiny_20230601_020000.jpg` — 200×150 (sub-240px original), EXIF `DateTimeOriginal=2023:06:01 02:00:00` + `OffsetTimeOriginal=+08:00` (spliced via the generator's EXIF builder, verified present). Once the Photos index ingests it, the re-run answers three open probes at once: sub-240px thumbnail behavior, generating-thumb HTTP status, and whether DSM subtracts EXIF offsets (`time` ≈ 2023-05-31 18:00Z ⇒ honored/May bucket vs 2023-06-01 02:00Z ⇒ ignored/June bucket) — plus the 23:30-local month-bucket rule via the boundary-item check in `p_timezone`.
+The 200×150 EXIF-offset probe image (`ZZ_probe_tiny_20230601_020000.jpg`, EXIF `DateTimeOriginal=2023:06:01 02:00:00` + `OffsetTimeOriginal=+08:00`) was uploaded to `/home/Photo/zz-probe-small/` on 2026-09-07 and **exact-path-deleted by that run's cleanup** (`zz-probe-small` + image gone — File-Station-verified 2026-09-08 by a full walk of all 120 month folders + top level; a `*probe*` recursive search also returns nothing). The PENDING-INDEX probes that need it (sub-240px originals, generating-thumb status, EXIF-offset month-bucket rule) require the probe-kit re-run to RE-CREATE it — `p_filestation.ts` now targets `/home/Photos/zz-probe-small` (D18 root). Once indexed it answers three open probes at once: sub-240px thumbnail behavior, generating-thumb HTTP status, and whether DSM subtracts EXIF offsets (`time` ≈ 2023-05-31 18:00Z ⇒ honored/May bucket vs 2023-06-01 02:00Z ⇒ ignored/June bucket) — plus the 23:30-local month-bucket rule via the boundary-item check in `p_timezone`.
 
 ---
 

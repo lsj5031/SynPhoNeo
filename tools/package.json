@@ -13,6 +13,7 @@
     "generate": "node dist/fixtures/generate.js",
     "seed": "node dist/upload/uploader.js",
     "verify-seed": "node dist/upload/verify.js",
+    "relocate": "node dist/upload/relocate.js",
     "thumbnail-status": "node dist/thumbnailStatus.js",
     "forwarder": "node dist/forwarder.js",
     "probe": "node dist/probes/runner.js"
