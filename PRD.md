@@ -1,0 +1,651 @@
+# SynPhoNeo：Synology Photos 只读高速浏览前端 PRD
+
+版本： v0.2（2026-09-07）
+定位： 不替换 Synology Photos。只做「看图快、筛选快」的 Web。存储、索引、备份、人脸、共享仍走官方套件。v0.1 只读。
+
+---
+
+## 0. 给实现者的说明
+
+这份文档是交付目标，不是讨论稿。按下面的规则读：
+
+- **MUST**：必须做到，验收会查。**SHOULD**：默认这么做，要改先写理由。**MAY**：可选。
+- 每个功能有 DoD（完成定义）。DoD 没过，功能不算完成。
+- 所有官方 API 名、参数名以 `API_MAP.md`（M0 产出）为准。文档与实机不符时，改 API_MAP 和网关映射层，不改前端 DTO。
+- 拿不准的事，先查 §13 决策记录，再查 API_MAP，还没答案就停下来问。不要猜着做，不要「先这样后面再改」。
+- 性能不是优化项，是功能。§1.1 的预算超了就是 bug，和功能缺失同级。
+- 出现「官方 API 做不到」的情况：隐藏对应界面，在 §13 记一条决策。不造假数据，不自建索引。
+
+### 术语表
+
+| 本文用词 | Synology 用词 | 说明 |
+|---|---|---|
+| 项 / Asset | item / unit | 一张照片或一个视频 |
+| 个人空间 | Personal Space，`SYNO.Foto.*` | P0 |
+| 共享空间 | Shared Space，`SYNO.FotoTeam.*` | P1，API 只是前缀不同 |
+| 人物 | person | 官方人脸分组 |
+| 相册 | album（normal / condition） | condition 即智能相册 |
+| 标签 | general_tag | |
+| 拍摄时间 | `time` / takentime | 秒；时区坑见 §8.4 |
+| 缩略图档 | `sm` / `m` / `xl` | 短边 240 / 320 / 1280 |
+| 桶 | timeline section | 某年某月有多少项 |
+| facet | `Search.Filter list` 的返回 | 可筛的枚举值和 id |
+
+---
+
+## 1. 背景与目标
+
+官方 Web 大库滚动卡、灯箱越用越钝、筛选响应慢。用户不愿迁库、不愿换 Immich。
+
+### 1.1 成功标准（可测量）
+
+测试条件（所有指标都在这个条件下测，写进验收报告）：
+
+- 库 ≥ 20,000 项，官方缩略图已生成完毕
+- 局域网有线千兆；Chrome 最新版；1920×1080；网格默认密度
+- 网关已启动且已登录（热网关）；浏览器缓存清空（冷浏览器）
+- NAS 型号、Photos 版本写进报告
+
+| 指标 | 目标 | 怎么测 |
+|---|---|---|
+| 时间线首屏 | 点击「时间线」到首屏全部格子出图 ≤ 1.5s | DevTools Network，最后一张可视缩略图完成时间 |
+| 连续滚动 | 匀速滚 2 分钟 + 快速拖轴 10 次，无 > 100ms 的 long task，掉帧 < 5% | DevTools Performance 录制 |
+| 内存 | 上述 2 分钟后 JS heap 比开始增长 ≤ 50MB；灯箱切 30 张关闭后回到 ±10MB | DevTools Memory，手动 GC 后取值 |
+| 筛选响应 | 改任一条件到首屏出图 ≤ 2s | 同首屏 |
+| 时间轴跳转 | 松手到目标年份首屏出图 ≤ 1.5s，期间网格不出现空白闪屏 | 录屏 |
+| NAS 压力 | 网关到 NAS 的缩略图并发 ≤ 8，列表类并发 ≤ 2 | 网关日志 |
+| 首包 | JS + CSS gzip < 300KB | 构建产物 |
+
+不写入用户照片库：任何写方法（delete / move / set / add_tag / create ...）不在网关白名单里，调用即 403。
+
+### 1.2 非目标
+
+上传、删除、移动、共享、人脸训练、视频剪辑、替代手机 App、公网加固、多语言、移动端布局。
+
+---
+
+## 2. 用户与场景
+
+主用户： 已有 Synology Photos 的个人 / 家庭管理员，桌面 Chrome。
+
+1. 按时间线往回翻，拖右侧时间轴跳到某年某月
+2. 进某个文件夹看一批图
+3. 按人、相册、相机、镜头、标签、评分、日期范围收窄后再翻
+4. 点开大图左右切，看完 Esc
+
+管理操作回官方 Photos。
+
+---
+
+## 3. 范围
+
+### P0
+
+- 登录（账号 + 密码 + OTP），网关持有 sid
+- 个人空间时间线网格：虚拟滚动、按月分节、sticky 月份条
+- 右侧可拖时间轴：年刻度、拖动跟手、松手落位
+- 文件夹浏览：左树 + 右网格
+- 筛选：日期范围、相册、人物、相机、镜头、标签、评分、文件夹、关键词（§5.5）
+- 灯箱：xl 大图、左右切、±2 预载、一行 EXIF
+- 缩略图 HTTP 缓存（网关设 immutable）
+- 深色界面（唯一主题）
+- Docker 部署，局域网 HTTP/HTTPS
+
+### P1
+
+- 共享空间只读（网关切 API 前缀）
+- 视频：缩略图 + 官方 Streaming 播放
+- 记住上次视图、位置、筛选
+- 时间轴月刻度 + 密度条
+- 焦距、光圈、快门、ISO 区间
+- 「未识别人脸」「未知相机」
+- 网格键盘导航
+- Service Worker 缓存缩略图
+
+### 不做（v0.1）
+
+- 任何写操作
+- QuickConnect、公网
+- 自建 AI、自建索引、自扫 EXIF
+- 手机 App、多语言
+- 网格多选：没有批量操作，选中没有意义
+- 瀑布流 / 变高布局（原因见 §6.1）
+
+---
+
+## 4. 信息架构
+
+```
+登录页
+└ 主界面
+    ├ 顶栏：视图切换（时间线 | 文件夹）· 筛选芯片条 · 关键词框 · 「约 N 项」· 清空
+    ├ 左栏：仅文件夹视图显示；文件夹树；240px，可收起
+    ├ 主区：网格（唯一主视图）
+    └ 右轴：时间轴；40px 收起 / 72px 展开
+灯箱（覆盖层）
+```
+
+没有仪表盘、没有资讯流、没有设置页（配置全在网关环境变量）。
+
+---
+
+## 5. 功能说明
+
+### 5.1 登录与会话
+
+架构固定为 §8 的网关方案。浏览器只拿网关自己的会话 cookie，永远看不到 NAS 的 sid。
+
+流程：
+
+1. 登录页字段：账号、密码、OTP（默认折叠，收到 403 后展开）、「记住此设备」勾选。页面显示当前 NAS 地址供确认，不可编辑。
+2. 网关调 `SYNO.API.Auth login`，带 `otp_code`、`enable_device_token=yes`、`device_name=SynPhoNeo`、`device_id`（若有）。version 用 `SYNO.API.Info` 查到的最高版本。
+3. 成功后网关在内存里存 `gatewaySession → { sid, did }`。「记住此设备」勾选时把 `did` 写进 HttpOnly cookie（30 天），下次登录只要账号密码不要 OTP。
+4. 密码不落盘、不进日志，处理完登录请求即丢弃。
+
+会话过期：
+
+- 网关收到官方错误码 119（sid 失效）时给前端返回 401。
+- 前端弹内嵌登录框，不跳页、不丢滚动位置和筛选。重登成功后重发失败的那个请求。
+- **不做静默重登**：那要求网关持有密码，不值。DSM 的 sid 只要持续使用就长期有效。
+
+错误文案（MUST 映射，不许出现「未知错误」）：
+
+| 情况 | 文案 |
+|---|---|
+| Auth 400 | 账号或密码不对 |
+| Auth 401 | 这个账号被停用了 |
+| Auth 402 | 这个账号没有 Photos 权限 |
+| Auth 403 | 需要两步验证码（展开 OTP 框） |
+| Auth 404 | 验证码不对 |
+| Auth 406 | 这个账号强制两步验证，请填验证码 |
+| Auth 407 | 这个 IP 被 NAS 封了，去 DSM 控制面板解封 |
+| 网关连不上 NAS | 连不上 NAS（地址:端口），检查网关配置 |
+
+DoD：错账号、错 OTP、无权限、断 NAS 四种情况各出对应文案；在 DSM 里注销该会话后，下一次操作弹内嵌登录框，重登后回到原位置。
+
+### 5.2 时间线（核心视图）
+
+数据模型：**稀疏虚拟列表**。结果集总数和每月张数一开始就知道，项按需分页拉。这是整个产品跟不跟手的关键，MUST 按此实现。
+
+加载顺序：
+
+1. 拉桶：`Browse.Timeline get`（带当前筛选参数）→ `[{ year, month, count }]`，倒序。
+2. 由桶算布局（§6.2 算法）：每月一节，节头 28px + `ceil(count / cols)` 行。总高度立即确定，滚动条和时间轴立即可用，网格立即渲染占位格。
+3. 视口对应的全局 offset 区间 → 需要哪几页（每页 200 项）→ `Browse.Item list_with_filter offset=页×200 limit=200 sort_by="takentime" sort_direction="desc" additional=["thumbnail","resolution","orientation"]`。
+4. 页缓存 `Map<pageIndex, Asset[]>`。只拉视口 ±1 屏内缺的页。同一页同时只允许一个在途请求。
+5. 项与桶的对应：第 k 个月的项占全局 offset `[prefix(k), prefix(k) + count(k))`。这依赖列表和桶用同一套排序和筛选参数，MUST 保证两者一致。
+
+一致性：
+
+- 筛选变更时重拉桶。
+- 页面回到前台或每 60s 重拉桶一次；总数变了就清页缓存。
+- 某页返回条数少于预期（库中途变了），重拉桶再重拉该页。
+
+分组：只按月分节（从桶来，不依赖项数据）。不按日分组。
+
+DoD：2 万项库，首屏 ≤ 1.5s；滚 2 分钟无 long task > 100ms；heap 增长 ≤ 50MB。
+
+### 5.3 时间轴（右侧）
+
+轴是一个「懂年份的滚动条」。轴坐标按**张数比例**映射到网格总高度，不按时间比例（否则一年 3 张和一年 8000 张的年份一样高）。
+
+MUST：
+
+- 年标签放在该年首项对应的高度；相邻标签间距 < 14px 时省略后者
+- 拖动中直接设 `scrollTop = 比例 × 总高度`，网格实时跟着走。因为总高度已知，跟着走只是移动占位格，**不发请求**
+- 拖动中轴旁浮一个标签显示当前年月
+- 滚动停止 100ms 后才拉视口页。快速拖 5 秒最多产生 1 次列表请求 + 视口内缩略图请求
+- 点击轴上某处等于跳到该处
+- 当前视口对应的年份在轴上高亮
+- 有筛选时轴用筛选后的桶重画
+
+P1：月刻度（hover 展开）、每年一条密度小条（宽度 ∝ 张数）。
+
+降级（唯一允许的备选）：M0 若测出 `offset=20000` 的列表请求 > 1s，改为「按月定位」：目标月已知，请求加 `time=[{ start_time, end_time }]` 限定该月，offset 只在月内计数。桶算法不变，只是请求参数不同。不要发明第三种方案。
+
+DoD：拖到 2018 松手，≤ 1.5s 内 2018 首屏出图，中途占位格一直在，没有空白闪屏。
+
+### 5.4 文件夹
+
+- 左树：`Browse.Folder list id=父id`，展开时才拉子节点，已拉的缓存。
+- 右网格：`Browse.Item list folder_id=… sort_by="takentime"`，总数 `Browse.Item count folder_id=…`。复用 §5.2 稀疏列表，单节、无月分节。
+- 「含下级」开关：M0 确认 `folder_filter` 是否递归。不递归就不做，v0.1 界面不出现。
+- 空目录：网格中央一行「这个文件夹没有照片」。
+
+DoD：树展开 3 层不重复请求；切文件夹首屏 ≤ 1.5s。
+
+### 5.5 筛选
+
+原则：所有筛选值来自 `SYNO.Foto.Search.Filter list` 的 facet，前端只组合 id。某类 facet 这台 DSM 拿不到 → 隐藏该维度。
+
+条件间 AND；同一维度多选 OR。
+
+| 维度 | 交互 | facet 键 | `list_with_filter` 参数 | 备注 |
+|---|---|---|---|---|
+| 日期范围 | 日历起止 / 拖轴 | `time` | `time=[{start_time,end_time}]` | 时间戳见 §8.4 |
+| 相册 | 可搜多选 | 无，用 `Browse.Album list` | `album_id`（M0 #4） | 行显示封面 |
+| 人物 | 可搜多选 | `person` | `person=[id]` | facet 有 `item_count`，显示张数 |
+| 相机 | 可搜多选 | `camera` | `camera=[id]` | facet 无计数，不显示张数 |
+| 镜头 | 可搜多选 | `lens` | `lens=[id]` | 同上 |
+| 标签 | 可搜多选 | `general_tag` | `general_tag=[id]` | |
+| 评分 | 多选 1~5 | 无 | `rating=[n]` | 「未评分」能否表达见 M0 #2 |
+| 文件夹 | 单选 | `folder_filter` | `folder_filter=[id]` | |
+| 关键词 | 单框 | 无 | 走 `Search.Search list_item` | 见下 |
+| 类型 | 照片 / 视频 | `item_type` | `item_type=[0/1]` | P1 |
+
+关键词是独立接口。**P0 不与其他条件组合**：输入关键词后其他芯片置灰，提示一句「关键词搜索暂不能叠加其他条件」。M0 #7 若测出 `Search.Search` 接受 `person` 等参数则解除限制。不做客户端二次过滤。
+
+「约 N 项」：`Browse.Item count_with_filter` 同参数；关键词模式用 `Search.Search count_item`。拿不到就不显示。
+
+条件变化：abort 所有在途请求，清页缓存，重拉桶，滚到顶。
+
+facet 缓存：网关 10 分钟；前端会话内缓存，打开弹层不重拉。
+
+DoD：§11 用例 7~11。
+
+### 5.6 灯箱
+
+- 打开：先显示当前格已加载的 `sm`，再换 `xl`（短边 1280）。不请求原图。
+- 「原图」是右下角一个链接，走 `SYNO.Foto.Download`，新标签页打开。RAW / HEIC 浏览器渲染不了，`xl` 是唯一能显示的档。
+- 预载 ±2 张 `xl`。关闭时把所有 `<img src>` 置空并取消预载。
+- EXIF 一行：`2023-05-12 14:03 · Sony ILCE-7M4 · FE 35mm F1.4 GM · f/1.4 · 1/250 · ISO 100`。来自 `Browse.Item get_exif`，打开灯箱后再拉，不阻塞出图。缺的字段跳过，不显示占位。
+- 键盘：`←` `→` 切换，`Esc` 关闭，`i` 显示/隐藏 EXIF 行。
+- 翻到已加载页边缘时按 §5.2 继续拉下一页。
+
+DoD：切 30 张关闭后 heap 回到打开前 ±10MB；网格继续滚无额外卡顿。
+
+---
+
+## 6. 性能规则
+
+预算在 §1.1。这一节是达到预算的具体做法，全部 MUST。
+
+### 6.1 网格渲染
+
+- 只渲染视口 ±1 屏的格子。DOM 里格子数 ≤ 3 屏。
+- 格子等大正方形，`object-fit: cover`。不做瀑布流、不按宽高比排版：变高布局让「offset → 位置」不再是 O(1)，时间轴就不可能跟手。
+- 一个滚动监听，rAF 合并。不给每个格子挂 IntersectionObserver 或独立状态。
+- 格子出屏后立刻把 `<img src>` 置空，浏览器会中止下载。
+- `<img decoding="async">`。占位是纯色块 `#222`，不做 shimmer。
+- 三档密度：格边 120 / 160 / 240 px，默认 160。列数 = `floor(可用宽 / (格边 + gap))`。
+- 缩略图档：格边 ≤ 200 用 `sm`，否则 `m`。网格永远不请求 `xl` 或原图。
+
+### 6.2 稀疏列表布局算法
+
+```
+输入：buckets[k] = { year, month, count }，倒序；cols；cell；gap；header = 28
+
+rows[k]   = ceil(count[k] / cols)
+height[k] = header + rows[k] * (cell + gap)
+top[k]    = k == 0 ? 0 : top[k-1] + height[k-1]
+prefix[k] = k == 0 ? 0 : prefix[k-1] + count[k-1]
+totalHeight = top[last] + height[last]
+
+由 scrollTop 定位：
+  二分找 k，使 top[k] ≤ scrollTop < top[k] + height[k]
+  r      = max(0, floor((scrollTop - top[k] - header) / (cell + gap)))
+  offset = prefix[k] + r * cols
+  page   = floor(offset / 200)
+
+由全局 offset 反查位置（时间轴、恢复位置用）：
+  二分找 k，使 prefix[k] ≤ offset < prefix[k] + count[k]
+  y = top[k] + header + floor((offset - prefix[k]) / cols) * (cell + gap)
+```
+
+改密度或窗口宽度时重算数组，保持当前视口第一项的全局 offset 不变。
+
+### 6.3 网络
+
+- 页大小 200。同一页只允许一个在途请求。
+- 滚动停止 100ms 后再决定拉哪些页。拖动过程中不拉。
+- 视口内缩略图优先；±1 屏预取用 `fetchpriority="low"`。
+- 切筛选时 abort 所有在途列表请求和预取。
+- 网格页 `additional` 只带 `thumbnail,resolution,orientation`。`exif` 只在灯箱拉。
+
+### 6.4 缓存
+
+- 缩略图 URL 形如 `/api/thumb/{id}/{cache_key}/{size}`。`cache_key` 变了 URL 就变，所以网关对该路径返回 `Cache-Control: public, max-age=31536000, immutable`。
+- 列表、桶、facet 响应 `no-store`，由前端内存缓存。
+- SW 缓存是 P1，先靠 HTTP 缓存。
+
+### 6.5 内存
+
+- 页缓存上限 40 页（8000 项元数据，约 2~4MB）。超出按距视口最远淘汰。
+- 元数据只存 DTO 字段，不保留官方 `additional` 原始对象。
+- 灯箱关闭后没有任何 `xl` 图引用留在内存。
+
+### 6.6 网关
+
+- 到 NAS 的连接复用（keep-alive 池）。
+- 信号量：缩略图并发 8，列表 / 桶 / facet / count 并发 2，超出排队。队列 > 200 时对新请求返回 503，前端当占位处理，不弹错。
+- 超时：列表 10s，缩略图 15s。
+- 缩略图请求转发前检查该档状态，非 `ready` 直接 404，不打 NAS。
+- 每个请求记录 API、耗时、结果码。不记 sid、不记密码、不记完整 URL 参数。
+- 对外只暴露 §8.2 白名单。
+
+### 6.7 怎么测
+
+仓库放 `docs/PERF.md`，写清 §1.1 每项的操作步骤、录制方法、截图位置。每个里程碑结束跑一遍，结果贴进 PR。
+
+---
+
+## 7. UI/UX 规范
+
+目标是「看图的工具」。少装饰，把像素留给图。
+
+### 7.1 布局与尺寸
+
+- 顶栏 48px 固定。左起：视图切换（时间线 / 文件夹）、筛选芯片条；右侧：关键词框 240px、「约 N 项」、密度切换、账号菜单。
+- 文件夹视图左栏 240px，可收起到 0；宽度记 localStorage。
+- 右轴 40px；hover 或拖动时展开到 72px 显示完整年月。
+- 网格 gap 2px。月节头 28px sticky，文字「2023 年 5 月 · 312 项」。
+- 1920 宽为基准，≥ 1280 可用。< 1280 不适配，不报错即可。
+
+### 7.2 视觉 token（唯一主题，深色）
+
+```
+--bg: #111        --surface: #1a1a1a   --border: #2a2a2a
+--text: #e6e6e6   --muted: #8a8a8a     --accent: #4c8dff
+--danger: #e5533d --placeholder: #222
+
+字体：system-ui 栈，不引入 web font
+字号：12（辅助）/ 13（默认）/ 14（弹层标题）
+圆角 4px。阴影只用于弹层。禁止渐变。
+```
+
+### 7.3 筛选芯片条
+
+- 每个维度一个按钮：`日期` `人物` `相册` `相机` `镜头` `标签` `评分`。点开是弹层，不是页面、不是抽屉。
+- 弹层 320px 宽，最高 480px：顶部搜索框自动聚焦；下方列表，每行 = 头像/封面（人物、相册才有）+ 名称 + 右对齐张数（有才显示）+ 复选框。列表虚拟滚动（相机镜头可能几百个）。
+- 勾选即生效，300ms 防抖，没有「确定」按钮。点外面关闭。
+- 已选条件在按钮上以数字标记（`人物 2`），并在芯片条展开为可点掉的芯片：`甲 ×`、`Sony ILCE-7M4 ×`。超一行折叠为 `+3`，点开显示全部。
+- 有任何条件时才出现「清空」按钮。
+- 关键词框回车触发。关键词模式下其他芯片置灰 + 一句提示。
+- 弹层加载中显示 3 行灰条占位，不用 spinner。
+- 日期弹层：两个日期输入 + 快捷项「今年」「去年」「近 30 天」。
+
+### 7.4 时间轴
+
+- 年标签 12px muted 色；当前视口年份用 text 色 + 左侧 2px accent 竖条。
+- hover 出现 24px 高的横条跟随指针，旁边浮标签「2019 年 3 月」。
+- 拖动中指针 `grabbing`，网格同步滚动（占位格）。
+- 不做惯性、不做动画。
+
+### 7.5 网格与格子
+
+- 格子只有图。不做 hover 遮罩、不显示文件名、不做放大。
+- 视频右下角 12px 播放图标 + 时长（P1）。Live Photo 左上角小圆点。
+- 占位 `#222`，出图不加淡入。
+- 缩略图 `broken`：居中破图图标（muted 色），仍可点开灯箱尝试 `xl`。
+- 首屏：直接渲染占位格（桶已知），不做整页 skeleton。
+
+### 7.6 灯箱
+
+- 全屏纯黑。图 `object-fit: contain`。
+- 左右箭头只在鼠标移动时出现，2s 不动隐藏。右上角关闭。右下角「原图」链接。
+- 底部一行 EXIF，13px muted，默认显示，`i` 切换。
+- 只有一个动画：打开时 120ms opacity。尊重 `prefers-reduced-motion`。
+- 第一张按 `←` 或最后一张按 `→` 什么都不发生，不循环、不提示。
+
+### 7.7 状态
+
+| 状态 | 表现 |
+|---|---|
+| 首次加载 | 顶栏 + 占位格，无全屏 loading |
+| 空结果 | 网格中央一行「没有符合条件的照片」+「清空筛选」链接 |
+| 空文件夹 | 「这个文件夹没有照片」 |
+| 请求失败（网络 / 5xx） | 自动重试一次；再失败顶部居中 toast 4s「加载失败 · 重试」，已加载内容保留 |
+| NAS 忙（网关 503） | 占位格保留，滚动停止后自动重试，不弹 toast |
+| 会话过期 | 内嵌登录框，背景保持 |
+| facet 不可用 | 对应按钮不渲染，不提示 |
+
+### 7.8 键盘
+
+- 全局：`/` 聚焦关键词框；`Esc` 关弹层
+- 灯箱：`←` `→` `Esc` `i`
+- 网格方向键导航是 P1
+- 所有可点元素有可见焦点环（accent 2px）；文字对比度 ≥ 4.5:1；`<img alt>` 用文件名
+
+### 7.9 文案
+
+- 按钮 ≤ 4 个汉字，标签 ≤ 6 个。
+- 错误文案 = 发生了什么 + 用户能做什么。不用「哎呀」「出错了」「未知错误」。
+- 不用感叹号。数字半角。
+- 时间 `2023-05-12 14:03`，节头 `2023 年 5 月`。
+
+### 7.10 禁止
+
+瀑布流；每格动画；全屏 spinner；「加载更多」按钮；筛选独立页或抽屉；hover 放大；渐变和玻璃拟态；自定义原生滚动条皮肤（时间轴是独立元素）；引入 UI 组件库（体积预算）；浅色主题。
+
+---
+
+## 8. 技术方案
+
+### 8.1 架构
+
+固定用网关。原因：DSM 不发 CORS 头，sid 不该进浏览器，限流要有一个地方做。
+
+```
+浏览器 ──HTTP(S)──▶ 网关（Docker，同一局域网或 NAS 上）──HTTPS──▶ DSM /webapi
+```
+
+网关职责：会话映射、API 白名单、字段映射（官方 → DTO）、并发限流、缩略图缓存头、facet / 桶缓存、日志。前端只认 DTO。
+
+默认栈（不想做选择就用这个）：
+
+- 前端：TypeScript + React 18 + Vite。不用 UI 库。虚拟列表自写（§6.2 只有几十行）。
+- 网关：TypeScript + Node 20 + Fastify，undici 连接池。
+- 单 Dockerfile 多阶段构建，网关同时托管前端静态文件。
+
+想换栈可以，但 §6 的规则和 §1.1 的预算不变。
+
+### 8.2 API 映射（网关白名单，全部只读）
+
+| 用途 | 官方 API / method | 关键参数 | 备注 |
+|---|---|---|---|
+| API 版本 | `SYNO.API.Info query` | `query=SYNO.Foto.,SYNO.FotoTeam.,SYNO.API.Auth` | 启动时拉一次，写日志和 API_MAP |
+| 登录 / 注销 | `SYNO.API.Auth login / logout` | `account, passwd, otp_code, enable_device_token, device_name, device_id` | |
+| 列表 | `SYNO.Foto.Browse.Item list / list_with_filter` | `offset, limit, sort_by, sort_direction, additional, folder_id, album_id, 筛选参数` | |
+| 总数 | `Browse.Item count / count_with_filter` | 同上 | |
+| 桶 | `Browse.Timeline get`；备选 `Browse.Item list_basic_timeline_info_with_filter` | 筛选参数 | M0 #6 定 |
+| facet | `SYNO.Foto.Search.Filter list` | | 缓存 10 分钟 |
+| 关键词 | `SYNO.Foto.Search.Search list_item / count_item` | `keyword, offset, limit, start_time, end_time` | |
+| 相册 | `Browse.Album list` | `additional=["thumbnail"]` | normal + condition |
+| 人物 | `Browse.Person list` | `additional=["thumbnail"]` | 或直接用 facet `person` |
+| 文件夹 | `Browse.Folder list / get` | `id` | |
+| 缩略图 | `SYNO.Foto.Thumbnail get` | `id, cache_key, type="unit", size, _sid` | |
+| EXIF | `Browse.Item get_exif` | `id` | |
+| 原图 | `SYNO.Foto.Download download` | `unit_id=[id], cache_key` | 新标签页 |
+| 视频 | `SYNO.Foto.Streaming streaming` | | P1 |
+| 增量 | `Browse.Diff get` | | P1 可选 |
+| 共享空间 | 以上全部换前缀 `SYNO.FotoTeam.*` | | P1，网关按 `space` 路由 |
+
+不在表里的 method 一律 403。
+
+### 8.3 DTO（前端唯一认的形状）
+
+```ts
+type Space = 'personal' | 'shared'
+
+type Asset = {
+  id: number
+  type: 'photo' | 'video' | 'live'
+  takenAt: number                 // 秒，见 §8.4
+  folderId: number
+  cacheKey: string
+  thumb: { sm: boolean; m: boolean; xl: boolean }   // 是否 ready
+  width?: number; height?: number; orientation?: number
+  rating?: number
+  duration?: number               // 视频，P1
+}
+
+type Bucket = { year: number; month: number; count: number }
+
+type Facets = {
+  person: { id: number; name: string; count: number; coverId?: number }[]
+  camera: { id: number; name: string }[]
+  lens:   { id: number; name: string }[]
+  tag:    { id: number; name: string }[]
+  album:  { id: number; name: string; coverId?: number; coverCacheKey?: string; count?: number }[]
+  hasRating: boolean
+}
+
+type Filter = {
+  space: Space
+  from?: number; to?: number      // 秒
+  folderId?: number; includeSub?: boolean
+  albumIds: number[]; personIds: number[]; cameraIds: number[]; lensIds: number[]; tagIds: number[]
+  ratings: number[]               // 1..5
+  itemType?: 'photo' | 'video'
+  q?: string                      // 非空时其他条件失效（P0）
+}
+
+type Page = { offset: number; items: Asset[] }
+```
+
+网关接口：
+
+```
+POST /api/login            { account, password, otp? }        → 204 + cookie
+POST /api/logout
+GET  /api/facets?space=
+POST /api/buckets          Filter                             → Bucket[]
+POST /api/items            Filter + { offset, limit }         → Page
+POST /api/count            Filter                             → { total }
+GET  /api/folders?space=&parent=
+GET  /api/exif/:id
+GET  /api/thumb/:id/:cacheKey/:size                           → 图，immutable
+GET  /api/original/:id
+```
+
+### 8.4 已知的坑（MUST 处理）
+
+1. **时区**：官方 `time` 是「本地时间当作 UTC 编码」的秒数（facet 的月桶边界正好落在 UTC 零点）。前端用 UTC 格式化显示，不套浏览器时区，否则日期整体偏移。
+2. **缩略图状态**：`additional.thumbnail.{sm,m,xl}` 为 `"ready"` 才请求；`preview: "broken"` 是常态，忽略。
+3. **cache_key** 格式 `{id}_{ts}`，缩略图重新生成时会变，因此可以当 immutable 缓存键。
+4. **参数编码**：数组和字符串要 JSON 编码（`person=[1,2]`、`sort_by="takentime"`），不是逗号分隔、不是裸字符串。
+5. **错误码**：119 = sid 失效。Photos 自己的错误码以 API_MAP 实测为准。
+6. **自签证书**：网关提供 `NAS_TLS_INSECURE=true` 或 `NAS_CA_FILE` 两种选项，默认严格校验。
+7. **并发会话**：每个用户会话对应一个 NAS sid；DSM 可能限制同账号并发数，登录失败时文案要提示。
+8. **明文口令**：网关走 HTTP 时密码明文过网。README 写明：要么给网关配 HTTPS，要么只在可信局域网用。
+
+### 8.5 配置（环境变量）
+
+`NAS_URL`（如 `https://192.168.1.10:5001`）、`NAS_TLS_INSECURE`、`NAS_CA_FILE`、`PORT`、`SESSION_SECRET`、`THUMB_CONCURRENCY=8`、`LIST_CONCURRENCY=2`、`FACET_TTL=600`、`LOG_LEVEL`。
+
+---
+
+## 9. M0 探针清单
+
+在实机上逐项跑，把请求、响应节选、耗时写进 `API_MAP.md`。任何一项「否」都在 §13 记一条决策。
+
+| # | 验证项 | 通过标准 | 不通过时 |
+|---|---|---|---|
+| 1 | `Auth login` 带 `otp_code` + `enable_device_token` | 拿到 sid、did；第二次用 did 免 OTP | 记入限制：每次登录要 OTP |
+| 2 | `Search.Filter list` 返回哪些 facet；有没有 rating；「未评分」怎么表达 | 记录键名 | 缺的维度隐藏 |
+| 3 | `list_with_filter` 同时带 `time + person + camera + lens` | 结果是交集 | 停，重新评估 P0 |
+| 4 | `list_with_filter` 带 `album_id` | 接受且可与其他条件叠加 | 相册变成独占条件 |
+| 5 | `count_with_filter` 同参数 | 返回总数 | 不显示「约 N 项」 |
+| 6 | `Browse.Timeline get` 与 `list_basic_timeline_info_with_filter` 带筛选参数 | 得到按年月的 count | 两者都不行则用 facet `time` + 逐月 `count_with_filter` 凑桶（慢，记风险） |
+| 7 | `Search.Search list_item` 带 `person` 参数 | 是否生效 | 维持关键词独占 |
+| 8 | `folder_filter` 带父目录 id | 是否含子目录 | 不做「含下级」 |
+| 9 | `Thumbnail get` 带 `_sid` + `cache_key`；`xl` 为 `broken` 时的响应；响应头 | 记录 200 / 404 行为与 `Cache-Control` | |
+| 10 | `list_with_filter` 的 `limit` 上限；`offset=20000` 耗时 p50 | 记录数值 | > 1s 启用 §5.3 按月定位降级 |
+| 11 | 人物、相册封面缩略图怎么取 | URL 可用 | 用首字缩写占位 |
+| 12 | 写方法（如 `Browse.Item set`）在白名单外 | 网关 403 | |
+
+---
+
+## 10. 里程碑
+
+**M0 探针（2~3 天）**
+§9 全部跑完，`API_MAP.md` 产出。网关能登录、能拉 200 项、能出缩略图。DoD：§9 表格填完，无空格。
+
+**M1 能看（1~2 周）**
+网关白名单 + 前端时间线 + 稀疏列表 + 时间轴（年）+ 灯箱。DoD：§1.1 首屏、滚动、内存、跳转四项达标；§11 用例 1、3、6、12。
+
+**M2 能筛（1~2 周）**
+facet 弹层、芯片、人物 / 相册 / 相机 / 镜头 / 标签 / 评分 / 日期 / 关键词、count。DoD：§11 用例 2、7~11。
+
+**M3 能住（选做）**
+文件夹树、记住位置、共享空间、视频、月刻度密度条。
+
+---
+
+## 11. 验收用例
+
+1. 库 ≥ 2 万项，时间线连续滚 2 分钟，无 long task > 100ms，heap 增长 ≤ 50MB。
+2. 选「2023 年 + 某标签」，首屏 ≤ 2s 出图，网关日志里只有桶、count、一页列表和视口缩略图请求。
+3. 灯箱切 30 张后关闭，heap 回到 ±10MB，再滚网格无额外卡顿。
+4. 官方 Photos 新导入的图，60s 内桶刷新后出现，不自建索引。
+5. 在 DSM 注销会话后，下一请求弹内嵌登录框，重登后回到原位置，无坏图死循环。
+6. 拖年份轴到 2018，≤ 1.5s 落到 2018 首屏，中途占位格不消失。
+7. 选官方某个人物，只出该人物照片；名字与群晖里显示的一致。
+8. 选某个官方相册，网格内容与官方 App 该相册一致（排序允许按拍摄时间）。
+9. 相机、镜头列表能列出库里真实机身 / 镜头；选 `ILCE-7M4` + 某支镜头，结果与官方 Web 同类筛选一致。
+10. 日期 + 相册 + 人物 + 相机同时生效，结果是交集；清空后回到全库时间线，桶和轴同步复原。
+11. 快速拖轴 5 秒，网关日志里列表请求 ≤ 1 次，缩略图并发从未超过 8。
+12. 首包 JS + CSS gzip < 300KB。
+13. 断开 NAS 电源，界面出 toast 和重试按钮，已加载的格子不消失，不白屏。
+
+---
+
+## 12. 风险
+
+| 风险 | 对策 |
+|---|---|
+| 筛选参数名因 Photos 版本不同 | M0 抓包，网关映射层集中处理 |
+| `list_with_filter` 深 offset 慢 | M0 #10 测；慢则 §5.3 按月定位 |
+| 关键词不能叠加其他条件 | P0 关键词独占，UI 明示 |
+| 缩略图未生成 | 状态非 `ready` 不请求，显示破图图标 |
+| NAS 自签证书 | 网关 `NAS_CA_FILE` / `NAS_TLS_INSECURE` |
+| 2FA 强制 | `enable_device_token` 记设备；不行就每次填 OTP |
+| 官方限流 | 网关信号量 8 / 2 + 队列 |
+| 时区偏移 | §8.4 #1，UTC 显示 |
+| 库中途变化导致桶与页错位 | 60s 重拉桶，页条数异常时重拉 |
+
+---
+
+## 13. 决策记录
+
+| # | 决策 | 原因 |
+|---|---|---|
+| D1 | 分页用 offset/limit + 稀疏虚拟列表，桶决定布局；不用「游标」 | 官方无游标；总数与月桶可预知，跳转不需要重头滤 |
+| D2 | 相机 / 镜头枚举来自 `Search.Filter` facet，不做网关 EXIF 聚合 | facet 已有 id 与名称 |
+| D3 | 关键词 P0 独占，不与其他条件叠加，不做客户端过滤 | 独立接口，未确认可叠加 |
+| D4 | 网关持 sid；不静默重登；过期弹内嵌登录 | 静默重登要求持有密码 |
+| D5 | 评分是多选数组，不做「≥ n」 | API 参数是数组 |
+| D6 | 标签升 P0 | 与人物同机制，零成本 |
+| D7 | 砍网格多选 | v0.1 无批量操作 |
+| D8 | 灯箱大图 = `xl`；原图新标签页 | RAW / HEIC 只能靠转码档 |
+| D9 | 格子等大正方形，不做瀑布流 | O(1) 定位是时间轴跟手的前提 |
+| D10 | 时间轴按张数比例，不按时间比例 | 稀疏年份不占空间 |
+| D11 | 只有深色主题 | 体积与工期 |
+| D12 | 拍摄时间按 UTC 显示 | 官方时间字段是本地时间当 UTC 编码 |
+| D13 | 缩略图并发限制在网关，不在前端 | HTTP/2 下浏览器无并发上限 |
+
+---
+
+## 14. 交付
+
+- `README.md`：Docker 运行、反代示例、环境变量、HTTP 明文风险说明
+- `API_MAP.md`：§9 结果、官方 method ↔ DTO 字段映射、各 API 版本号
+- `docs/PERF.md`：§1.1 测量步骤与最近一次结果
+- 不修改 NAS 上 Photos 安装目录
+
+---
+
+## v0.1 → v0.2 变更
+
+- 删除「游标分页」表述，改为稀疏虚拟列表 + 桶（§5.2、§6.2、D1）
+- 相机 / 镜头改用官方 facet id，删除 EXIF 聚合方案（§5.5、D2）
+- 关键词独占（§5.5、D3）
+- 会话模型统一为网关持 sid，删除浏览器存 sid 与静默重登（§5.1、D4）
+- 评分定为多选数组（D5）；标签升 P0（D6）；砍网格多选（D7）
+- 灯箱大图定为 `xl`（§5.6、D8）
+- 新增 §6 性能规则、§6.2 布局算法、§6.6 网关限流
+- 新增 §7 UI/UX 规范
+- 新增 §8.4 已知的坑（时区、缩略图状态、参数编码、证书）
+- 成功标准加测试条件与测量方法（§1.1）
+- M0 清单改为 12 条可打勾的具体调用（§9）
+- 新增 §13 决策记录

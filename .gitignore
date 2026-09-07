@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+build/
+
+# test output
+coverage/
+
+# logs
+*.log
+logs/
+
+# env & secrets (templates are re-included below)
+.env*
+!.env*.example
+
+# misc
+.DS_Store
+*.local
+.idea/
+.vscode/
