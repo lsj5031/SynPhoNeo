@@ -628,6 +628,12 @@ facet 弹层、芯片、人物 / 相册 / 相机 / 镜头 / 标签 / 评分 / �
 | D16 | TypeScript 暂用 5.9.3，不用 7.0.2 | typescript-eslint 8.69 不支持 TS 7.0，`pnpm lint` 直接崩溃（报 "typescript-eslint does not support TS 7.0"）；按既定规则不与工具链对抗。等 typescript-eslint 支持 TS ≥7.1 的版本发布后整体升级 |
 | D17 | 登录页的 NAS 地址经既有免认证路由 `GET /health`（`{ ok, nasUrl }`）获取，不在 §8.3 新增 /api 接口 | §5.1 要求登录页（登录前）显示 NAS 地址；/health 已存在且无认证；新增 /api 路由会破坏「§8.3 之外 /api/* 一律 404」的既定接口面 |
 | D18 | 本 DSM 的 Photos 索引根目录是测试账号的 `/home/Photos`（不是 `/home/Photo`）：媒体库根目录定为 `/home/Photos`，已把原种到 `/home/Photo` 的整棵树搬过去（`SYNO.FileStation.Rename` 换根，2026-09-08）；工具包的路径常量、验证脚本、文档一律用 `/home/Photos` | 用户实机定位（2026-09-08）：种库后 Photos 接口一直返回空，根因是 DSM 的 Photos 应用只索引 `/home/Photos`，而种子落在了 `/home/Photo`——DSM 本身健康。另实测该账号 `FileStation.CopyMove` 一律 400（非管理员账号不可用），`Rename` 同参数编码可用，故搬迁用「空 Photos 目录改名让位 → 种子根目录改名就位」的换根方案，全程零删除 |
+| D23 | 桶数据用 `Browse.Timeline get(_with_filter)`，读 `data.section[].list[]` 的日条目 `{year,month,day,item_count}`，聚合前先按 (年,月,日) 去重（首个出现为准）；`time` 过滤的 end 边界按天包含，网关把 `to` 归一到「所在日的 23:59:59」再发 | 实测（2026-09-08，20,066 项终态）：索引中途 DSM 分页重快照会产生重复日条目使总和膨胀（实测 213,768 vs 20,066），终态无重复、去重为恒等；边界实测 end=6-1 00:00 → 357（6 月 1 日混入），end=5-31 23:59:59 → 346（精确 5 月） |
+| D24 | 原图与视频播放按 `additional.thumbnail.unit_id` 寻址（`Download.unit_id` / `Streaming.id`，与 `item.id` 是不同 id 空间）；cache_key 可省略；伪 id 返回 HTTP 200 + JSON 错误 117，要嗅探 envelope 而非状态码 | 实测：`unit_id=[260729]` 返回 item 自身文件；用 item id 空间请求返回错误 117。网关在页响应时把 unit_id 留存在服务端（近期资产侧缓存），DTO 不新增字段 |
+| D25 | `rating=[0]` = 未评分（全部未评分库上 `[0]`=全部 20,066、`[1..5]`=0）；`get`/`list` 行不携带 rating 字段，评分仅用于筛选/计数，P0 无星级展示；DTO 的 `hasRating` 由 facet 是否含 `rating` 键推导，与行数据无关 | 实测（2026-09-08 填充库） |
+| D26 | 深分页 offset=20000 p50 = 1572 ms > 1 s ⇒ §5.3 按月定位降级模式启用（注意：本机 NAS 基线 offset=0 也 ~1.5 s，深分页仅 +100 ms；门限按 §9 #10 绝对值执行）；limit 无截断（≤5000 实测），网关仍按 200 一页 | 实测（2026-09-08）；依赖桶缓存，不发深 offset |
+| D27 | 缩略图陈旧保护在网关侧：NAS 对错误/陈旧 cache_key 照样 200 返回当前缩略图（不校验），且响应无 Cache-Control——网关自行校验 cacheKey 并自设 immutable 头；子 240px 原图三种尺寸均 404（即使 DTO ready）→ 按损坏图占位 | 实测（2026-09-08） |
+| D28 | 新导入可见性：File Station 新上传 ~20 s 入索引，但首索引 `time` = epoch÷1000（1970 排尾）且 exif 为空串，元数据扫描数小时后修正——按原样展示（不伪造数据），60 s 桶刷新会看到修正后移动 | 实测（tiny 探针图两次捕获该瞬态，2026-09-08） |
 
 ---
 

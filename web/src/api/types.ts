@@ -21,6 +21,7 @@ export interface Asset {
   width?: number
   height?: number
   orientation?: number
+  /** D25: never populated by the gateway (rows carry no rating) — filter/count-only, P0 shows no stars. */
   rating?: number
   /** Videos only (P1). */
   duration?: number
@@ -74,9 +75,10 @@ export interface LoginBody {
 }
 
 /**
- * Folder node (GET /api/folders → folder nodes, PRD §8.3). Shape provisional —
- * API_MAP marks folder/exif response shapes PENDING-INDEX; tighten when the
- * gateway mapper for folders lands.
+ * Folder node (GET /api/folders → folder nodes, PRD §8.3). Final shape per the
+ * gateway mapper (API_MAP §4.6): official Folder rows carry the full path as
+ * name ("/2017") — the gateway derives the leaf display segment; `parentId`
+ * is null for the virtual root listing and the requested parent id otherwise.
  */
 export interface FolderNode {
   id: number
@@ -85,7 +87,10 @@ export interface FolderNode {
 }
 
 /**
- * EXIF map (GET /api/exif/:id → "EXIF map", PRD §8.3). Display-string values;
- * provisional like FolderNode pending the populated-index probe.
+ * EXIF map (GET /api/exif/:id → "EXIF map", PRD §8.3). Final shape per the
+ * gateway mapper (API_MAP §4.1): raw EXIF tag names → display strings
+ * (e.g. "Model" → "ILCE-7M4", "Date and Time (original)" → "2026:08:28
+ * 23:37:34"); absent fields are simply missing keys (the lightbox line
+ * skips them, §5.2). 404 envelope = 照片不存在或没有 EXIF.
  */
 export type ExifMap = Record<string, string>

@@ -210,6 +210,9 @@ export class DsmClient {
           result,
           inFlight: semaphore?.inFlight ?? 0,
           queued: semaphore?.queued ?? 0,
+          // VAL-FLT-026 evidence: param NAMES only (never values) — and never
+          // for Auth calls, whose param names are credential-shaped (§6.6).
+          ...(canonicalApi(api) === AUTH_API ? {} : { paramKeys: Object.keys(params) }),
         },
         'dsm.call',
       )

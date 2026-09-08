@@ -105,7 +105,10 @@ export class NasApiError extends GatewayError {
   readonly dsmCode: number
 
   constructor(dsmApi: string, dsmMethod: string, dsmCode: number) {
-    super(502, 'NAS 请求失败，请稍后重试')
+    // nasCode surfaces the raw Photos-layer code in the log's result field and
+    // the error envelope (VAL-AUTH-019 allows explicit code fields; never a
+    // raw payload) — validators distinguish 801/642/120-class failures.
+    super(502, 'NAS 请求失败，请稍后重试', dsmCode)
     this.dsmApi = dsmApi
     this.dsmMethod = dsmMethod
     this.dsmCode = dsmCode

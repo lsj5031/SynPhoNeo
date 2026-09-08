@@ -1,0 +1,121 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { loadConfig } from '../../../src/config.js'
+import { DsmClient } from '../../../src/dsm/client.js'
+import { FacetCache } from '../../../src/caches.js'
+import { buildApp } from '../../../src/server.js'
+import { SESSION_COOKIE } from '../../../src/sessions.js'
+import { createTransportDouble, silentLogger, type TransportDouble } from '../helpers/fakeDsm.js'
+
+const fixture = (name: string): unknown =>
+  JSON.parse(readFileSync(`test/fixtures/${name}`, 'utf8')) as unknown
+
+const facetsFixture = fixture('search-filter-list.json')
+const albumFixture = fixture('album-list.json')
+
+interface Call {
+  api: string
+  method: string
+}
+
+function callsOf(double: TransportDouble): Call[] {
+  return double.calls.map((req) => {
+    const body = double.bodyOf(req)
+    return { api: body.api ?? '', method: body.method ?? '' }
+  })
+}
+
+function appWith(
+  options: { envelope?: unknown; delayMs?: number; facetTtlSeconds?: number; queueFixtures?: boolean } = {},
+) {
+  const double = createTransportDouble()
+  // FIFO: call 1 = Search.Filter list (facets), call 2 = Browse.Album list.
+  if (options.queueFixtures !== false) {
+    double.enqueue(
+      { kind: 'json', envelope: { success: true, data: facetsFixture } },
+      { kind: 'json', envelope: { success: true, data: albumFixture } },
+    )
+  }
+  double.setDefault(options.envelope ?? { success: true, data: facetsFixture }, options.delayMs)
+  const config = loadConfig({
+    NAS_URL: 'https://nas.test:5001',
+    ...(options.facetTtlSeconds !== undefined ? { FACET_TTL: String(options.facetTtlSeconds) } : {}),
+  })
+  const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
+  const app = buildApp(config, { dsm })
+  const cookie = app.sessions.createSession({ sid: 'SID-FACETS' })
+  const inject = (url: string) =>
+    app.inject({ method: 'GET', url, headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
+  return { app, double, inject }
+}
+
+describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
+  it('maps the populated fixture; hasRating true; second call cached (byte-identical, no new NAS call)', async () => {
+    const { inject, double } = appWith()
+    const first = await inject('/api/facets?space=personal')
+    expect(first.statusCode).toBe(200)
+    const facets = first.json() as { camera: Array<{ name: string }>; hasRating: boolean; album: unknown[] }
+    expect(facets.camera.some((c) => c.name.includes('ILCE-7M4'))).toBe(true)
+    expect(facets.hasRating).toBe(true)
+    expect(facets.album).toEqual([])
+
+    const second = await inject('/api/facets?space=personal')
+    expect(second.body).toBe(first.body)
+    expect(callsOf(double).filter((c) => c.method === 'list' && c.api.endsWith('Search.Filter')).length).toBe(1)
+    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Album')).length).toBe(1)
+  })
+
+  it('one TTL window = one Search.Filter list call per space; different space fetches separately', async () => {
+    const { inject, double } = appWith()
+    await inject('/api/facets')
+    await inject('/api/facets?space=shared')
+    const filterCalls = callsOf(double).filter((c) => c.api.endsWith('Search.Filter'))
+    expect(filterCalls.length).toBe(2)
+    expect(filterCalls[0]?.api).toBe('SYNO.Foto.Search.Filter')
+    expect(filterCalls[1]?.api).toBe('SYNO.FotoTeam.Search.Filter')
+  })
+
+  it('FACET_TTL expiry refetches (class semantics: expired entries drop)', async () => {
+    const cache = new FacetCache(20)
+    const value = { person: [], camera: [], lens: [], tag: [], album: [], hasRating: true }
+    cache.set('personal', value)
+    expect(cache.get('personal')).toBe(value)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(cache.get('personal')).toBeUndefined()
+    cache.set('personal', value)
+    expect(cache.get('personal')).toBe(value)
+  })
+
+  it('shared space 801 → 200 + well-formed empty facets (cached; VAL-GW-011 unit leg)', async () => {
+    const { inject, double } = appWith({
+      envelope: { success: false, error: { code: 801 } },
+      queueFixtures: false,
+    })
+    const first = await inject('/api/facets?space=shared')
+    expect(first.statusCode).toBe(200)
+    expect(first.json()).toEqual({
+      person: [],
+      camera: [],
+      lens: [],
+      tag: [],
+      album: [],
+      hasRating: false,
+    })
+    await inject('/api/facets?space=shared')
+    // The graceful empty result caches like any other: exactly one fetch pair.
+    expect(callsOf(double).filter((c) => c.api.endsWith('Search.Filter')).length).toBe(1)
+  })
+
+  it('bad space → 400 without a NAS call', async () => {
+    const { inject, double } = appWith()
+    const res = await inject('/api/facets?space=team')
+    expect(res.statusCode).toBe(400)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it('no-store header (VAL-GW-017)', async () => {
+    const { inject } = appWith()
+    const res = await inject('/api/facets')
+    expect(res.headers['cache-control']).toBe('no-store')
+  })
+})

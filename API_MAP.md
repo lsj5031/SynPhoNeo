@@ -136,7 +136,7 @@ Filter keys for `list_with_filter` / `count_with_filter` / `Timeline get_with_fi
 
 ### 4.6 `SYNO.Foto.Browse.Folder` (v2) / `Album` (v5) / `Person` (v3) — populated 2026-09-08
 
-- `Folder list id=<parent>` → `data.list[]` (`{id, name: "/YYYY" full path, parent, owner_user_id, passphrase, shared, sort_by, sort_direction}`); root `id=0` → 11 year folders (`/2017` … `/2026` + `zz-probe-empty`); `/2023` → 12 month children. `Folder get id=` → `{folder: {…}}`; bad id → **642**; `Folder count id=` → `data = {count}` = files DIRECTLY in the folder (12 for `/2023` — months are folders).
+- `Folder list id=<parent>` (+ `offset=0`, `limit` — **`offset` is REQUIRED on this build: omitting it answers error 120 `errors.name=offset`, probed 2026-09-08**) → `data.list[]` (`{id, name: "/YYYY" full path, parent, owner_user_id, passphrase, shared, sort_by, sort_direction}`); root `id=0` → 11 year folders (`/2017` … `/2026` + `zz-probe-empty`); `/2023` → 12 month children. `Folder get id=` → `{folder: {…}}`; bad id → **642**; `Folder count id=` → `data = {count}` = files DIRECTLY in the folder (12 for `/2023` — months are folders).
 - `Album list` (+`additional=["thumbnail"]`, `offset/limit`) → `[]` on this account — **AWAITING-MANUAL-FIXTURES** (cover shape gets recorded when 「Mission Fixture」 exists).
 - `Person list` (+`additional=["thumbnail"]`) → `[]` — no faces in the synthetic library (user manual checklist).
 
@@ -218,7 +218,11 @@ The 200×150 EXIF-offset probe image (`ZZ_probe_tiny_20230601_020000.jpg`, EXIF 
 | `duration` | `additional.video_meta.duration` | **MILLISECONDS** — convert to seconds for the DTO |
 | — dropped | `filename`, `filesize`, `indexed_time`, `owner_user_id`, `additional.*` rest | never cross the DTO boundary (VAL-GW-002 negative list) |
 
-Gateway `additional` request set: `["thumbnail","resolution","orientation"]` (pages) / `+["exif","video_convert","video_meta","tag","description"]` where needed. Keyword pages come from `Search.Search list_item` rows — same mapping (verified populated: identical row shape). **`/api/original/:id` and the lightbox video download must map Asset.id → `additional.thumbnail.unit_id` before calling `Download`** (separate id space, §4.5).
+Gateway `additional` request set: `["thumbnail","resolution","orientation","video_meta"]` for pages (video_meta feeds the Asset `duration` badge; photos simply omit it) / `+["exif","video_convert","tag","description"]` where needed. Keyword pages come from `Search.Search list_item` rows — same mapping (verified populated: identical row shape). **`/api/original/:id` and the lightbox video download must map Asset.id → `additional.thumbnail.unit_id` before calling `Download`** (separate id space, §4.5). **D24 gateway implementation choice (2026-09-08, gateway-read-api): `unit_id` is retained SERVER-SIDE in a bounded recent-assets side cache keyed by item id (`{unitId, cacheKey, thumb readiness}` — everything the media proxy needs for cacheKey validation, readiness checks, and Download/Streaming addressing); the §8.3 Asset DTO gains NO field for it (VAL-GW-002's negative list).**
+
+**Bucket mapper conventions (implemented, D23):** flatten `section[].list[]` → dedupe day-entries by (y,m,d) first-occurrence-wins → Σ `item_count` per (year, month) → sort descending. `get_with_filter` when any filter condition exists, plain `get` otherwise; `time` end normalized to end-of-day 23:59:59. **Keyword mode has no bucket shape — single pseudo-bucket `{year: 0, month: 0, count}` from `count_item` (sentinel 0/0 = pseudo; UI renders keyword results without month headers).**
+
+**Filter mapper conventions (implemented):** `folderId` → `folder_filter=[id]` always (recursive; no non-recursive spelling exists on this build, so `includeSub` is accepted but does not change the encoding — document in the UI instead of faking it). `ratings` passes through incl. `0`=unrated (D25). `to` → `end_of_day(to)` (D23).
 
 ### Bucket ← `Browse.Timeline get(_with_filter)` → `data.section[].list[]`
 
@@ -258,7 +262,7 @@ Filtering: `get_with_filter time=[{start_time, end_time}]` with **`end_time` = l
 
 ---
 
-## 6. Proposed PRD §13 additions (where PRD expectations don't hold)
+## 6. PRD §13 decisions (PROMOTED 2026-09-08 — gateway-read-api carried D23–D28 into PRD.md §13 verbatim)
 
 | # | Proposed decision | Reason |
 |---|---|---|

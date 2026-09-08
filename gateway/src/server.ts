@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import type { FastifyLoggerStreamDestination } from 'fastify/types/logger.js'
+import { AssetSideCache } from './assetSideCache.js'
+import { BucketCache, FacetCache } from './caches.js'
 import type { GatewayConfig } from './config.js'
 import { DsmClient, type DsmTransport } from './dsm/client.js'
 import { GatewayError, INTERNAL_COPY, NOT_FOUND_COPY } from './errors.js'
 import { redactOptions, sanitizeMessage } from './log.js'
 import authRoutes from './routes/auth.js'
+import dataRoutes from './routes/data.js'
+import exifRoutes from './routes/exif.js'
+import facetRoutes from './routes/facets.js'
+import folderRoutes from './routes/folders.js'
 import { SessionStore } from './sessions.js'
 
 /** pino destination for captured log lines (tests). */
@@ -32,6 +38,12 @@ declare module 'fastify' {
   interface FastifyInstance {
     sessions: SessionStore
     dsm: DsmClient
+    /** Facet cache, TTL = FACET_TTL (PRD §6.4, default 600 s). */
+    facets: FacetCache
+    /** Bucket cache keyed by Filter + single-flight (VAL-GW-016/030). */
+    buckets: BucketCache
+    /** D24: Asset.id → { unitId, cacheKey, thumb } side cache for the media proxy. */
+    recentAssets: AssetSideCache
   }
 }
 
@@ -60,6 +72,9 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
     })
   app.decorate('sessions', sessions)
   app.decorate('dsm', dsm)
+  app.decorate('facets', new FacetCache(config.facetTtl * 1000))
+  app.decorate('buckets', new BucketCache())
+  app.decorate('recentAssets', new AssetSideCache())
 
   // PRD §6.4: JSON endpoints are never cached (thumbnails opt out later —
   // their route serves `immutable` and must not be touched by this hook).
@@ -106,6 +121,10 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   app.get('/health', async () => ({ ok: true, nasUrl: config.nasUrl }))
 
   app.register(authRoutes)
+  app.register(dataRoutes)
+  app.register(facetRoutes)
+  app.register(folderRoutes)
+  app.register(exifRoutes)
 
   return app
 }
