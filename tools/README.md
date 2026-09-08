@@ -101,7 +101,8 @@ pnpm --filter synphoneo-tools verify-seed
 
 Lists every `/home/Photos/YYYY/MM` month folder via `SYNO.FileStation.List`
 (read-only) and compares per-year file counts against the plan
-(20,066 files = 20,063 Photos items — each live pair is one item).
+(20,066 files = 20,066 Photos items — per PRD D29 the synthetic live pairs
+never merge on this build, so no type:'live' row exists).
 
 ## Thumbnail-readiness monitor
 

@@ -275,6 +275,17 @@ d('gateway data endpoints against the REAL NAS (seeded 20k library)', () => {
     expect(countCalls('Search.Filter') - before).toBe(0) // cached within TTL
   })
 
+  it('VAL-AUTH-015: cookieless request on a WARM facet cache → 401, no NAS call', { timeout: 30_000 }, async () => {
+    const warm = await get('/api/facets?space=personal')
+    expect(warm.statusCode).toBe(200)
+    const afterWarm = countCalls('Search.Filter')
+
+    const cookieless = await app.inject({ method: 'GET', url: '/api/facets?space=personal' })
+    expect(cookieless.statusCode).toBe(401)
+    expect(cookieless.body).not.toContain('hasRating')
+    expect(countCalls('Search.Filter') - afterWarm).toBe(0) // the 401 never reached the NAS
+  })
+
   it('VAL-GW-022: EXIF map for a Sony item — camera/lens/date present', { timeout: 120_000 }, async () => {
     const facets = (await get('/api/facets?space=personal')).json() as {
       camera: Array<{ id: number; name: string }>

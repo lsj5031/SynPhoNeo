@@ -118,19 +118,19 @@ describe('POST /api/login (VAL-AUTH-003)', () => {
 
 describe('login error mapping — exact PRD §5.1 copy (VAL-AUTH-005/006/007/008)', () => {
   it.each([
-    [400, '账号或密码不对'],
-    [401, '这个账号被停用了'],
-    [402, '这个账号没有 Photos 权限'],
-    [403, '需要两步验证码'],
-    [404, '验证码不对'],
-    [406, '这个账号强制两步验证，请填验证码'],
-    [407, '这个 IP 被 NAS 封了，去 DSM 控制面板解封'],
-  ])('NAS auth error %i → HTTP %i with byte-exact copy', async (code, copy) => {
+    [400, 400, '账号或密码不对'],
+    [401, 401, '这个账号被停用了'],
+    [402, 402, '这个账号没有 Photos 权限'],
+    [403, 403, '需要两步验证码'],
+    [404, 404, '验证码不对'],
+    [406, 406, '这个账号强制两步验证，请填验证码'],
+    [407, 407, '这个 IP 被 NAS 封了，去 DSM 控制面板解封'],
+  ])('NAS auth error %i → HTTP %i with byte-exact copy', async (code, httpStatus, copy) => {
     const { app } = appWith([
       { kind: 'json', envelope: { success: false, error: { code } } },
     ])
     const res = await injectLogin(app, { account: 'acct', password: 'pw' })
-    expect(res.statusCode).toBe(code)
+    expect(res.statusCode).toBe(httpStatus)
     expect(res.json()).toEqual({ code, message: copy })
   })
 

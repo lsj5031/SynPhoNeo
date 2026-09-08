@@ -109,7 +109,7 @@ function aggregate(entries: DayEntry[]): Agg {
 function fmtAgg(a: Agg): string[] {
   return [
     `day-entries: naive=${a.uniqueCount + a.dupes} unique(y,m,d)=${a.uniqueCount} duplicates=${a.dupes}`,
-    `sum(item_count): naive=${a.naiveSum} deduped=${a.dedupedSum} (expected ≈ 20,063 seeded + probe leftovers)`,
+    `sum(item_count): naive=${a.naiveSum} deduped=${a.dedupedSum} (expected ≈ 20,066 seeded + probe leftovers)`,
     `per-year totals: ${a.perYear.map((p) => `${p.year}:${p.total}`).join(' ')}`,
   ]
 }

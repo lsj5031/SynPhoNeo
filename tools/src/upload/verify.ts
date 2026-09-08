@@ -5,8 +5,9 @@
  *   node dist/upload/verify.js [--seed 42]
  *
  * File Station counts FILES: 20,066 (photos + videos + both halves of each
- * live pair). Synology Photos counts 20,063 items because a live pair is one
- * item — both numbers are reported.
+ * live pair). Synology Photos serves 20,066 items too — per PRD D29 this DSM
+ * build never merges the synthetic live pairs (no Apple pairing metadata),
+ * so both numbers coincide and no type:'live' row exists. Both are reported.
  */
 
 import { loadNasConfig } from '../config.js'

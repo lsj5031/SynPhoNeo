@@ -9,9 +9,11 @@
  * `/home/Photos` mount) and no credentials.
  *
  * Item accounting (architecture §6 + feature contract):
- *   20,000 photos + 60 videos + 3 live pairs = 20,063 NAS items.
- *   On disk that is 20,066 FILES (each live pair is a JPEG + a same-basename
- *   MOV; Synology Photos counts a pair as ONE item of type `live`).
+ *   20,000 photos + 60 videos + 3 live pairs = 20,066 NAS items.
+ *   On disk that is also 20,066 FILES (each live pair is a JPEG + a
+ *   same-basename MOV; per PRD D29 this DSM build NEVER merges the synthetic
+ *   pairs — the MOVs lack Apple live-pairing metadata — so Photos serves
+ *   every pair as separate photo + video rows, zero type:'live').
  */
 
 export const SEED_DEFAULT = 42

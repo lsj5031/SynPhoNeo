@@ -46,7 +46,7 @@ function appWith(
   const cookie = app.sessions.createSession({ sid: 'SID-FACETS' })
   const inject = (url: string) =>
     app.inject({ method: 'GET', url, headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
-  return { app, double, inject }
+  return { app, double, inject, cookie }
 }
 
 describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
@@ -117,5 +117,46 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     const { inject } = appWith()
     const res = await inject('/api/facets')
     expect(res.headers['cache-control']).toBe('no-store')
+  })
+})
+
+describe('GET /api/facets — auth BEFORE the cache lookup (VAL-AUTH-015)', () => {
+  it('no-cookie request on a WARM cache → 401, no facet DTO in the body, no NAS call', async () => {
+    const { app, inject, double } = appWith()
+    await inject('/api/facets?space=personal') // warm the cache under a live session
+
+    const res = await app.inject({ method: 'GET', url: '/api/facets?space=personal' })
+    expect(res.statusCode).toBe(401)
+    expect(res.json()).toEqual({ code: 401, message: '登录已过期，请重新登录' })
+    expect(res.body).not.toContain('hasRating')
+    expect(res.body).not.toContain('ILCE-7M4')
+    // The 401 never touched the NAS: still exactly the one warm-up fetch pair.
+    expect(callsOf(double).filter((c) => c.api.endsWith('Search.Filter')).length).toBe(1)
+  })
+
+  it('logged-out cookie on a WARM cache → 401 with no facet DTO in the body', async () => {
+    const { app, inject, double, cookie } = appWith()
+    await inject('/api/facets?space=personal') // warm the cache
+    app.sessions.destroySession(cookie) // logout tears the session down
+
+    const res = await inject('/api/facets?space=personal')
+    expect(res.statusCode).toBe(401)
+    expect(res.json()).toEqual({ code: 401, message: '登录已过期，请重新登录' })
+    expect(res.body).not.toContain('hasRating')
+    expect(res.body).not.toContain('ILCE-7M4')
+    expect(callsOf(double).filter((c) => c.api.endsWith('Search.Filter')).length).toBe(1)
+  })
+
+  it('after a warm-cache 401, an authed request still serves the CACHED DTO with zero new NAS calls', async () => {
+    const { app, inject, double } = appWith()
+    await inject('/api/facets?space=personal') // warm
+    const unauthed = await app.inject({ method: 'GET', url: '/api/facets?space=personal' })
+    expect(unauthed.statusCode).toBe(401)
+
+    const authed = await inject('/api/facets?space=personal')
+    expect(authed.statusCode).toBe(200)
+    expect(authed.json()).toHaveProperty('hasRating')
+    // VAL-GW-015 intact: two authed calls within the TTL → one Search.Filter list.
+    expect(callsOf(double).filter((c) => c.api.endsWith('Search.Filter')).length).toBe(1)
   })
 })

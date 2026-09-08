@@ -38,7 +38,7 @@ async function run(ctx: ProbeContext): Promise<string[]> {
   ctx.fixture('item-list-limit-caps.json', caps)
 
   // ---- deep offset (PRD #10: offset=20000 p50) ---------------------------------
-  // 20063 items → offset 20000 + limit 200 returns the last 63 (also an
+  // 20066 items → offset 20000 + limit 200 returns the last 66 (also an
   // end-of-library short-page sample).
   const deepSamples: number[] = []
   let deepReturned = 0

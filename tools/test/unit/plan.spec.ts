@@ -36,9 +36,12 @@ describe('buildLibraryPlan (seed 42)', () => {
     expect(plan.livePairs.map((lp) => lp.date.year)).toEqual([...LIVE_PAIR_YEARS])
   })
 
-  it('totals 20,066 files = 20,063 NAS items', () => {
+  it('totals 20,066 files = 20,066 NAS items (D29 — live pairs do not merge)', () => {
     expect(plan.totalFiles).toBe(20066)
-    expect(plan.totalFiles - plan.livePairs.length).toBe(20063)
+    // D29 (PRD §13): the "count once" expectation (20,063) was disproven on
+    // the real build — the synthetic MOVs lack Apple live-pairing metadata,
+    // so the Photos index serves every pair as separate photo + video rows.
+    expect(plan.photos.length + plan.videos.length + plan.livePairs.length * 2).toBe(20066)
   })
 
   it('is deterministic — two runs produce identical plans', () => {

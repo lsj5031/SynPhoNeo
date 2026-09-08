@@ -1,4 +1,5 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance } from 'fastify'
+import type { SessionData } from '../sessions.js'
 import { emptyFacets, mapFacets } from '../mapping/facets.js'
 import { API, apiFor, requireSession, spaceOf, withSharedGrace } from './shared.js'
 
@@ -13,8 +14,7 @@ function albumListParams(): Record<string, unknown> {
 }
 
 export default async function facetRoutes(app: FastifyInstance): Promise<void> {
-  async function loadFacets(request: FastifyRequest, space: 'personal' | 'shared') {
-    const session = requireSession(app, request)
+  async function loadFacets(session: SessionData, space: 'personal' | 'shared') {
     return withSharedGrace(space, () => emptyFacets(), async () => {
       // Sequential: the list-class semaphore caps NAS concurrency at 2, and
       // the facet payload needs both calls before the DTO is complete.
@@ -29,10 +29,13 @@ export default async function facetRoutes(app: FastifyInstance): Promise<void> {
   }
 
   app.get('/api/facets', async (request) => {
+    // Session auth FIRST — a warm cache must never serve unauthenticated data
+    // (VAL-AUTH-015: no-cookie / logged-out-cookie → 401 even during FACET_TTL).
+    const session = requireSession(app, request)
     const space = spaceOf(request.query as Record<string, unknown>)
     const cached = app.facets.get(space)
     if (cached !== undefined) return cached
-    const facets = await loadFacets(request, space)
+    const facets = await loadFacets(session, space)
     // The graceful shared-empty shape caches too — the TTL bounds staleness.
     app.facets.set(space, facets)
     return facets
