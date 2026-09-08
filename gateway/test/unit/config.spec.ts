@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../src/config.js'
 
@@ -11,6 +14,7 @@ describe('loadConfig', () => {
     expect(config.thumbConcurrency).toBe(8)
     expect(config.listConcurrency).toBe(2)
     expect(config.facetTtl).toBe(600)
+    expect(config.bucketTtl).toBe(30)
     expect(config.logLevel).toBe('info')
     expect(config.nasTlsInsecure).toBe(false)
     expect(config.nasCaFile).toBeUndefined()
@@ -24,6 +28,7 @@ describe('loadConfig', () => {
       THUMB_CONCURRENCY: '3',
       LIST_CONCURRENCY: '1',
       FACET_TTL: '60',
+      BUCKET_TTL: '10',
       LOG_LEVEL: 'debug',
       NAS_TLS_INSECURE: 'true',
       NAS_CA_FILE: '/path/to/ca.pem',
@@ -33,6 +38,7 @@ describe('loadConfig', () => {
     expect(config.thumbConcurrency).toBe(3)
     expect(config.listConcurrency).toBe(1)
     expect(config.facetTtl).toBe(60)
+    expect(config.bucketTtl).toBe(10)
     expect(config.logLevel).toBe('debug')
     expect(config.nasTlsInsecure).toBe(true)
     expect(config.nasCaFile).toBe('/path/to/ca.pem')
@@ -47,6 +53,38 @@ describe('loadConfig', () => {
 
   it('throws when NAS_URL is missing', () => {
     expect(() => loadConfig({})).toThrowError(/NAS_URL/)
+  })
+
+  it('creates and reuses a dev secret file via SESSION_SECRET_FILE (VAL-CROSS-002 restart stability)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spn-secret-'))
+    const file = join(dir, 'nested', 'session-secret')
+
+    // First load: the file does not exist → a secret is generated and persisted.
+    const first = loadConfig({ ...baseEnv, SESSION_SECRET_FILE: file })
+    expect(first.sessionSecret).toBeTruthy()
+    expect(readFileSync(file, 'utf8')).toBe(first.sessionSecret)
+
+    // Second load (the restart): the SAME secret comes back from the file —
+    // signed remember-device cookies stay verifiable across processes.
+    const second = loadConfig({ ...baseEnv, SESSION_SECRET_FILE: file })
+    expect(second.sessionSecret).toBe(first.sessionSecret)
+
+    // A pre-existing file's content is trusted verbatim.
+    writeFileSync(file, 'preexisting-secret-placeholder')
+    const third = loadConfig({ ...baseEnv, SESSION_SECRET_FILE: file })
+    expect(third.sessionSecret).toBe('preexisting-secret-placeholder')
+  })
+
+  it('SESSION_SECRET env wins over SESSION_SECRET_FILE', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spn-secret-'))
+    const file = join(dir, 'secret')
+    writeFileSync(file, 'file-secret-placeholder')
+    const config = loadConfig({
+      ...baseEnv,
+      SESSION_SECRET: 'env-secret-placeholder',
+      SESSION_SECRET_FILE: file,
+    })
+    expect(config.sessionSecret).toBe('env-secret-placeholder')
   })
 
   it('requires SESSION_SECRET in production', () => {

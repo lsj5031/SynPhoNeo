@@ -28,11 +28,12 @@ export class FacetCache {
 }
 
 export class BucketCache {
-  private cache = new Map<string, Bucket[]>()
+  private cache = new Map<string, { value: Bucket[]; expires: number }>()
   private inFlight = new Map<string, Promise<Bucket[]>>()
 
   constructor(
     private readonly maxEntries = 50,
+    private readonly ttlMs = 30_000,
   ) {}
 
   /** Canonical cache key: the normalized Filter (space + every condition). */
@@ -44,16 +45,24 @@ export class BucketCache {
    * Returns the cached buckets, joins an identical in-flight load, or runs
    * `loader` exactly once per key — concurrent identical callers share the
    * single NAS call (single-flight, VAL-GW-030).
+   *
+   * Entries expire after the TTL (default 30s): the frontend re-pulls buckets
+   * every 60s precisely to observe library changes (new imports, PRD §5.2) —
+   * an unbounded cache would serve a stale snapshot forever and make the
+   * refresh dead code (VAL-TL-012).
    */
   async run(key: string, loader: () => Promise<Bucket[]>): Promise<Bucket[]> {
     const hit = this.cache.get(key)
-    if (hit !== undefined) return hit
+    if (hit !== undefined) {
+      if (Date.now() <= hit.expires) return hit.value
+      this.cache.delete(key)
+    }
     const pending = this.inFlight.get(key)
     if (pending !== undefined) return pending
 
     const promise = loader()
       .then((buckets) => {
-        this.cache.set(key, buckets)
+        this.cache.set(key, { value: buckets, expires: Date.now() + this.ttlMs })
         if (this.cache.size > this.maxEntries) {
           // Map preserves insertion order — drop the oldest filter key.
           const oldest = this.cache.keys().next().value

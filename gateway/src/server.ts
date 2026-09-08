@@ -41,7 +41,8 @@ declare module 'fastify' {
     dsm: DsmClient
     /** Facet cache, TTL = FACET_TTL (PRD §6.4, default 600 s). */
     facets: FacetCache
-    /** Bucket cache keyed by Filter + single-flight (VAL-GW-016/030). */
+    /** Bucket cache keyed by Filter + single-flight (VAL-GW-016/030); entries
+     *  expire after BUCKET_TTL so the 60s re-pull sees library changes. */
     buckets: BucketCache
     /** D24: Asset.id → { unitId, cacheKey, thumb } side cache for the media proxy. */
     recentAssets: AssetSideCache
@@ -74,7 +75,7 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   app.decorate('sessions', sessions)
   app.decorate('dsm', dsm)
   app.decorate('facets', new FacetCache(config.facetTtl * 1000))
-  app.decorate('buckets', new BucketCache())
+  app.decorate('buckets', new BucketCache(50, config.bucketTtl * 1000))
   app.decorate('recentAssets', new AssetSideCache())
 
   // PRD §6.4: JSON endpoints are never cached (thumbnails opt out later —

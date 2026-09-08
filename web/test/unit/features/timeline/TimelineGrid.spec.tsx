@@ -50,6 +50,8 @@ function mountGrid(options: {
   width?: number
   height?: number
   onOpenAsset?: (asset: Asset) => void
+  /** Fresh buckets per pull (tests that re-resolve with new totals). */
+  bucketsFor?: () => Bucket[]
 } = {}): Harness {
   const {
     assetsForPage = (offset, limit) => allReady(makeAssets(offset, limit)),
@@ -76,7 +78,7 @@ function mountGrid(options: {
     {
       fetchBuckets: () => {
         harness.bucketCalls += 1
-        return bucketsPromise
+        return options.bucketsFor ? Promise.resolve(options.bucketsFor()) : bucketsPromise
       },
       fetchItems: (offset, limit) => {
         harness.itemCalls.push({ offset, limit })
@@ -248,6 +250,44 @@ describe('TimelineGrid — cell rules (VAL-TL-015/019/017, VAL-UI-018)', () => {
     fireEvent.click(cell)
     expect(onOpen).toHaveBeenCalledTimes(1)
   })
+
+  it('a transient thumb failure retries when the asset is refetched (D28 readiness churn)', async () => {
+    // DSM flips thumb readiness during its metadata pass: the gateway 404s a
+    // not-ready thumb once, then serves it after regeneration (D27/D28). The
+    // broken mark must not outlive the exact asset object that failed — a
+    // page refetch delivers a NEW asset object and the cell retries once.
+    let version = 0
+    const bucketsFor = (): Bucket[] => {
+      const copy = boundaryBuckets.map((b) => ({ ...b }))
+      copy[0] = { ...copy[0]!, count: copy[0]!.count + version } // total changes per version
+      return copy
+    }
+    const h = mountGrid({
+      bucketsFor,
+      assetsForPage: (offset, limit) =>
+        allReady(makeAssets(offset, limit + version)).slice(0, limit),
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    const img = document.querySelector('.grid-cell img') as HTMLImageElement
+    fireEvent.error(img) // transient 404 while DSM regenerates the thumb
+    await waitFor(() => expect(document.querySelector('.cell-broken')).toBeTruthy())
+
+    // The page cache refetches (total change → cache clear) with fresh asset
+    // objects; the same URL now succeeds → the cell retries and recovers.
+    version = 1
+    await act(async () => {
+      await h.engine.refreshBuckets()
+    })
+    await waitFor(() => {
+      const recovered = document.querySelector('.grid-cell img')
+      expect(recovered).toBeTruthy()
+      expect(document.querySelector('.cell-broken')).toBeNull()
+    })
+    // And a SECOND failure on the new object breaks it again (no auto-heal).
+    const img2 = document.querySelector('.grid-cell img') as HTMLImageElement
+    fireEvent.error(img2)
+    await waitFor(() => expect(document.querySelector('.cell-broken')).toBeTruthy())
+  })
 })
 
 describe('TimelineGrid — density and scroll mechanics', () => {
@@ -308,6 +348,78 @@ describe('TimelineGrid — density and scroll mechanics', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 30))
     })
+  })
+})
+
+describe('TimelineGrid — offscreen cells (VAL-TL-021)', () => {
+  it('drops offscreen imgs and re-mounts the same src without refetching the cached page', async () => {
+    // 3 × 400 items at 5 columns → tall enough that a 12,000px scroll puts
+    // page 0's rows far outside the viewport ±1-screen window.
+    const tallBuckets: Bucket[] = [
+      { year: 2024, month: 3, count: 400 },
+      { year: 2024, month: 2, count: 400 },
+      { year: 2024, month: 1, count: 400 },
+    ]
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets(tallBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+
+    const firstSrc = (document.querySelector('.grid-cell img') as HTMLImageElement).src
+    expect(firstSrc).toContain('/api/thumb/')
+    const page0Calls = () => h.itemCalls.filter((c) => c.offset === 0).length
+    expect(page0Calls()).toBe(1)
+
+    // Deep scroll: the unmount IS the src clear (PRD §6.1 — only viewport
+    // ±1 screen renders; unmounting also aborts in-flight thumb downloads).
+    await act(async () => {
+      h.container.scrollTop = 12_000
+      h.container.dispatchEvent(new Event('scroll'))
+      await new Promise((resolve) => setTimeout(resolve, 30)) // rAF flush
+      await new Promise((resolve) => setTimeout(resolve, 150)) // settle flush
+    })
+    const srcsDeep = Array.from(document.querySelectorAll('.grid-cell img')).map(
+      (img) => (img as HTMLImageElement).src,
+    )
+    expect(srcsDeep).not.toContain(firstSrc)
+
+    // Re-entry: the same src re-mounts (browser serves it from the immutable
+    // HTTP cache) and page 0 is NOT re-fetched — the page cache still has it.
+    await act(async () => {
+      h.container.scrollTop = 0
+      h.container.dispatchEvent(new Event('scroll'))
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    })
+    const srcsBack = Array.from(document.querySelectorAll('.grid-cell img')).map(
+      (img) => (img as HTMLImageElement).src,
+    )
+    expect(srcsBack).toContain(firstSrc)
+    expect(page0Calls()).toBe(1)
+  })
+})
+
+describe('TimelineGrid — D28 fresh-upload first-index position', () => {
+  it('renders a 1970-01 tail bucket honestly (first-index time = epoch÷1000, displayed as-is)', async () => {
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets([
+        { year: 2026, month: 8, count: 12 },
+        { year: 2023, month: 5, count: 9 },
+        // D28 (API_MAP §4.1bis): a fresh upload indexes with time = epoch÷1000
+        // → a 1970-era bucket at the timeline tail until DSM's metadata pass
+        // corrects it hours later. The product displays it as-is.
+        { year: 1970, month: 1, count: 1 },
+      ])
+    })
+    await waitFor(() => expect(document.querySelectorAll('.month-header').length).toBe(3))
+    const headers = Array.from(document.querySelectorAll('.month-header')).map((el) => el.textContent)
+    expect(headers[0]).toBe('2026 年 8 月 · 12 项')
+    expect(headers[headers.length - 1]).toBe('1970 年 1 月 · 1 项')
+    const tail = document.querySelector('.month-section[data-year="1970"][data-month="1"]') as HTMLElement | null
+    expect(tail).toBeTruthy()
+    expect(tail?.querySelectorAll('.grid-cell').length).toBe(1)
   })
 })
 

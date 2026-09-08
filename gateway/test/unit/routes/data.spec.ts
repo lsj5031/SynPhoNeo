@@ -45,12 +45,13 @@ function appWith(
     defaultEnvelope?: unknown
     delayMs?: number
     maxQueue?: number
+    env?: Record<string, string>
   } = {},
 ) {
   const double = createTransportDouble()
   if (options.defaultEnvelope !== undefined) double.setDefault(options.defaultEnvelope, options.delayMs)
   double.enqueue(...(options.steps ?? []))
-  const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
+  const config = loadConfig({ NAS_URL: 'https://nas.test:5001', ...options.env })
   const { wrapped, max } = trackConcurrency(double.transport)
   const dsm = new DsmClient({
     config,
@@ -161,6 +162,19 @@ describe('POST /api/buckets — Timeline routing, cache, single-flight (VAL-GW-0
     for (const res of results) expect(res.statusCode).toBe(200)
     expect(new Set(results.map((r) => r.body)).size).toBe(1)
     expect(timelineCalls(double).length).toBe(1)
+  })
+
+  it('a cached entry expires after BUCKET_TTL → the re-pull sees library changes (VAL-TL-012)', async () => {
+    const { inject, double } = appWith({
+      env: { BUCKET_TTL: '1' },
+      defaultEnvelope: { success: true, data: timelineFixture },
+    })
+    await inject('POST', '/api/buckets', { space: 'personal' })
+    await inject('POST', '/api/buckets', { space: 'personal' }) // within TTL → cache hit
+    expect(timelineCalls(double).length).toBe(1)
+    await new Promise((resolve) => setTimeout(resolve, 1100)) // past the 1s TTL
+    await inject('POST', '/api/buckets', { space: 'personal' }) // expired → fresh NAS call
+    expect(timelineCalls(double).length).toBe(2)
   })
 })
 

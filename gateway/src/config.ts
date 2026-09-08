@@ -3,6 +3,10 @@
  * All packages read config from process.env — no config files, ever.
  */
 
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+
 export interface GatewayConfig {
   /** NAS base URL, e.g. https://192.168.1.10:5001 */
   nasUrl: string
@@ -14,6 +18,9 @@ export interface GatewayConfig {
   thumbConcurrency: number
   listConcurrency: number
   facetTtl: number
+  /** Bucket cache TTL in seconds — must sit at/below the frontend's 60s
+   *  refresh so a re-pull can observe library changes (PRD §5.2, VAL-TL-012). */
+  bucketTtl: number
   logLevel: string
 }
 
@@ -34,13 +41,37 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return n
 }
 
+/**
+ * Dev restart stability (VAL-CROSS-002): the remembered-device cookie is
+ * SIGNED with the session secret — a per-process random secret would make
+ * every signature unverifiable after a gateway restart, forever breaking the
+ * password-only re-login journey. When SESSION_SECRET is absent (dev), the
+ * secret loads from — or is generated once into — SESSION_SECRET_FILE.
+ * Production is untouched: SESSION_SECRET stays required there (PRD §8.5).
+ */
+function resolveSessionSecret(env: Record<string, string | undefined>): string | undefined {
+  if (env.SESSION_SECRET) return env.SESSION_SECRET
+  const file = env.SESSION_SECRET_FILE
+  if (!file) return undefined
+  try {
+    const existing = readFileSync(file, 'utf8').trim()
+    if (existing !== '') return existing
+  } catch {
+    // Not there yet — generate once and persist below.
+  }
+  const generated = randomBytes(32).toString('base64url')
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, generated, { mode: 0o600 })
+  return generated
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): GatewayConfig {
   const nasUrl = env.NAS_URL
   if (!nasUrl) {
     throw new Error('NAS_URL is required (PRD §8.5), e.g. https://192.168.1.10:5001')
   }
 
-  const sessionSecret = env.SESSION_SECRET
+  const sessionSecret = resolveSessionSecret(env)
   if (env.NODE_ENV === 'production' && !sessionSecret) {
     throw new Error('SESSION_SECRET is required when NODE_ENV=production (PRD §8.5)')
   }
@@ -54,6 +85,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     thumbConcurrency: parsePositiveInt(env.THUMB_CONCURRENCY, 8),
     listConcurrency: parsePositiveInt(env.LIST_CONCURRENCY, 2),
     facetTtl: parsePositiveInt(env.FACET_TTL, 600),
+    bucketTtl: parsePositiveInt(env.BUCKET_TTL, 30),
     logLevel: env.LOG_LEVEL || 'info',
   }
 }

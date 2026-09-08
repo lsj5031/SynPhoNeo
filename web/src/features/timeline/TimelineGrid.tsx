@@ -84,7 +84,6 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const [, storeTick] = useReducer((tick: number) => tick + 1, 0)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewport, setViewport] = useState({ width: 0, height: 0 })
-  const [brokenIds, setBrokenIds] = useState<Set<number>>(() => new Set())
 
   const build = createEngine ?? defaultCreateEngine
   // Lazy init once — the engine identity is stable for the lifetime of the
@@ -103,6 +102,13 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
    */
   const rootRef = useRef<HTMLDivElement | null>(null)
   const scrollEl = useCallback((): HTMLElement | null => rootRef.current?.parentElement ?? null, [])
+
+  // Broken-thumbnail marks, keyed to the EXACT asset object that failed
+  // (VAL-TL-017). A page refetch delivers new asset objects, so a transient
+  // failure — the gateway 404s thumbs DSM still regenerates (D27/D28) —
+  // retries exactly once per refetch instead of breaking the cell forever.
+  const erroredAssets = useRef(new Map<number, Asset>())
+  const [, brokenTick] = useReducer((tick: number) => tick + 1, 0)
 
   // Layout measurement happens before the first engine.pull (open below), so
   // the initial layout already uses real columns.
@@ -192,13 +198,11 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
     setScrollTop(0)
   }, [engine, filter, scrollEl])
 
-  const handleBroken = useCallback((id: number) => {
-    setBrokenIds((prev) => {
-      if (prev.has(id)) return prev
-      const next = new Set(prev)
-      next.add(id)
-      return next
-    })
+  const handleBroken = useCallback((asset: Asset) => {
+    const mark = erroredAssets.current.get(asset.id)
+    if (mark === asset) return // already marked for this exact object
+    erroredAssets.current.set(asset.id, asset)
+    brokenTick()
   }, [])
 
   const layout = engine.getLayout()
@@ -237,7 +241,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
                   scrollTop={scrollTop}
                   viewportHeight={viewport.height}
                   asset={asset}
-                  broken={asset !== undefined && brokenIds.has(asset.id)}
+                  broken={asset !== undefined && erroredAssets.current.get(asset.id) === asset}
                   onBroken={handleBroken}
                   onOpen={onOpenAsset}
                 />
@@ -263,7 +267,7 @@ interface CellViewProps {
   cell: { offset: number; row: number; col: number }
   asset: Asset | undefined
   broken: boolean
-  onBroken: (id: number) => void
+  onBroken: (asset: Asset) => void
   onOpen?: (asset: Asset) => void
 }
 
@@ -306,7 +310,7 @@ function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset,
           alt={asset.filename}
           decoding="async"
           {...(prefetchBand ? { fetchPriority: 'low' as const } : {})}
-          onError={() => onBroken(asset.id)}
+          onError={() => onBroken(asset)}
         />
       ) : null}
     </button>
