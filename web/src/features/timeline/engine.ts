@@ -84,6 +84,15 @@ export class SparseListEngine {
 
   private settleHandle: ReturnType<typeof setTimeout> | null = null
   private refreshHandle: ReturnType<typeof setInterval> | null = null
+  /**
+   * Axis-drag state (PRD §5.3): while `dragging`, every settle decision is
+   * deferred (ZERO list requests mid-drag); `dragSettlePending` makes the
+   * post-drag settle fetch exactly ONE page — the one at the landing
+   * viewport's top (case 11: a 5s fast drag → at most 1 list request). The
+   * ±1-screen prefetch resumes with the next scroll settle.
+   */
+  private dragging = false
+  private dragSettlePending = false
   private readonly focusListener = (): void => {
     this.pullBuckets()
   }
@@ -138,7 +147,9 @@ export class SparseListEngine {
     this.setFilter(filter)
     if (this.refreshHandle === null) {
       this.refreshHandle = setInterval(() => {
-        this.pullBuckets()
+        // A drag window stays request-free (VAL-AXIS-006): the periodic
+        // refresh waits for the next tick — a 5s drag merely defers it.
+        if (!this.dragging) this.pullBuckets()
       }, this.opts.refreshMs)
     }
     if (typeof window !== 'undefined') window.addEventListener('focus', this.focusListener)
@@ -151,6 +162,8 @@ export class SparseListEngine {
     }
     if (typeof window !== 'undefined') window.removeEventListener('focus', this.focusListener)
     this.clearSettle()
+    this.dragging = false
+    this.dragSettlePending = false
     this.itemAbort?.abort()
     this.itemAbort = null
     this.bucketAbort?.abort()
@@ -186,6 +199,7 @@ export class SparseListEngine {
   /**
    * Scroll/viewport update. Never fetches directly — schedules the 100ms
    * settle (§6.3), so continuous scrolling keeps postponing the decision.
+   * During an axis drag the settle is held until endDrag.
    */
   onScroll(scrollTop: number, viewportHeight: number): void {
     this.scrollTop = scrollTop
@@ -194,6 +208,25 @@ export class SparseListEngine {
       const { offset } = offsetAtScrollTop(this.layout, scrollTop, this.opts.pageSize)
       this.cache.setViewportPage(Math.floor(offset / this.opts.pageSize))
     }
+    if (!this.dragging) this.scheduleSettle(this.opts.settleMs)
+  }
+
+  /**
+   * Axis drag started (PRD §5.3): the grid scrolls by direct scrollTop writes
+   * only — no page fetch may start until the release.
+   */
+  beginDrag(): void {
+    this.dragging = true
+    this.clearSettle()
+  }
+
+  /**
+   * Axis drag released: schedule the settle so the landing viewport fetches
+   * ~100ms later (VAL-AXIS-011: no request inside the settle window).
+   */
+  endDrag(): void {
+    this.dragging = false
+    this.dragSettlePending = true
     this.scheduleSettle(this.opts.settleMs)
   }
 
@@ -269,6 +302,7 @@ export class SparseListEngine {
   }
 
   private scheduleSettle(delay: number): void {
+    if (this.dragging) return // axis drag in progress: fetches wait for endDrag
     this.clearSettle()
     this.settleHandle = setTimeout(() => {
       this.settleHandle = null
@@ -287,6 +321,15 @@ export class SparseListEngine {
   private fetchViewport(): void {
     const layout = this.layout
     if (!layout || !this.filter || layout.totalItems === 0) return
+    if (this.dragSettlePending) {
+      // Case 11: a fast 5s axis drag produces at most ONE list request — the
+      // page at the landing viewport's top. The ±1-screen prefetch resumes on
+      // the next scroll settle.
+      this.dragSettlePending = false
+      const { page } = offsetAtScrollTop(layout, this.scrollTop, this.opts.pageSize)
+      if (!this.cache.has(page)) this.requestPage(page).catch(() => {}) // surfaced via onError
+      return
+    }
     const { firstPage, lastPage } = pageRangeForViewport(
       layout,
       this.scrollTop,

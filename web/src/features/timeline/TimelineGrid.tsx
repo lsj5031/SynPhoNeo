@@ -11,6 +11,7 @@ import {
 import { getBuckets, getItems, thumbUrl } from '../../api/client'
 import type { Asset, Filter } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
+import { AxisBar } from '../axis/AxisBar'
 import type { EngineHooks } from './engine'
 import { SparseListEngine } from './engine'
 import { GAP, HEADER, PAGE_SIZE } from './layout'
@@ -205,6 +206,17 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
     brokenTick()
   }, [])
 
+  // Axis drag lifecycle (PRD §5.3): while the pointer scrubs the axis the
+  // engine holds every settle decision — ZERO list requests mid-drag; the
+  // release schedules the landing fetch after the 100ms settle.
+  const handleDragChange = useCallback(
+    (dragging: boolean) => {
+      if (dragging) engine.beginDrag()
+      else engine.endDrag()
+    },
+    [engine],
+  )
+
   const layout = engine.getLayout()
   const sections = useMemo(
     () => (layout === null ? [] : visibleWindow(layout, scrollTop, viewport.height, PREFETCH_SCREENS)),
@@ -216,8 +228,9 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   }
 
   return (
-    <div ref={rootRef} className="timeline-content" style={{ height: layout.totalHeight }}>
-      {sections.map(({ bucketIndex, cells }) => {
+    <>
+      <div ref={rootRef} className="timeline-content" style={{ height: layout.totalHeight }}>
+        {sections.map(({ bucketIndex, cells }) => {
         const bucket = layout.buckets[bucketIndex]
         const header = formatMonthHeader(bucket.year, bucket.month, bucket.count)
         return (
@@ -250,7 +263,15 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
           </section>
         )
       })}
-    </div>
+      </div>
+      <AxisBar
+        layout={layout}
+        height={viewport.height}
+        scrollTop={scrollTop}
+        scrollEl={scrollEl}
+        onDragChange={handleDragChange}
+      />
+    </>
   )
 }
 /** 「约 N 项」: the bucket sum IS the result-set total (exact, same filter). */

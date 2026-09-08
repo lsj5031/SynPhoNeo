@@ -412,3 +412,89 @@ describe('setFilter during an in-flight pull (StrictMode re-mount path)', () => 
     engine.close()
   })
 })
+
+describe('axis drag fetch discipline (PRD §5.3, VAL-AXIS-006/008/011 engine side)', () => {
+  it('keeps the pipeline request-free through a 5s scrub with long holds', async () => {
+    const { engine, itemCalls } = makeEngine(seededLibraryBuckets())
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0) // bucket pull resolves; no scroll yet
+
+    engine.beginDrag()
+    engine.onScroll(150_000, 800)
+    await vi.advanceTimersByTimeAsync(5_000) // pointer holding still mid-drag
+    expect(itemCalls).toHaveLength(0)
+    for (let i = 0; i < 20; i++) {
+      engine.onScroll(150_000 + i * 3_000, 800)
+      await vi.advanceTimersByTimeAsync(250) // far past any settle window
+      expect(itemCalls).toHaveLength(0)
+    }
+    engine.close()
+  })
+
+  it('holds the 60s bucket refresh and its settle during the drag window', async () => {
+    vi.setSystemTime(Date.now())
+    const { engine, fetchBuckets, itemCalls } = makeEngine(seededLibraryBuckets())
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0) // initial pull done; refresh interval ticking
+
+    engine.beginDrag()
+    engine.onScroll(100_000, 800)
+    await vi.advanceTimersByTimeAsync(60_000) // the refresh tick lands mid-drag
+    expect(fetchBuckets).toHaveBeenCalledTimes(1) // postponed, not fired
+    expect(itemCalls).toHaveLength(0)
+    engine.endDrag()
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchBuckets).toHaveBeenCalledTimes(1) // still no bucket request
+    expect(itemCalls).toHaveLength(1) // exactly the landing viewport's top page
+    engine.close()
+  })
+
+  it('after endDrag exactly ONE page request fires after the settle window', async () => {
+    const { engine, itemCalls } = makeEngine(seededLibraryBuckets())
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0)
+
+    engine.beginDrag()
+    for (let i = 0; i < 100; i++) {
+      engine.onScroll(20_000 + i * 2_500, 800) // 5s of fast scrubbing
+      await vi.advanceTimersByTimeAsync(50)
+    }
+    expect(itemCalls).toHaveLength(0)
+
+    engine.endDrag()
+    await vi.advanceTimersByTimeAsync(99)
+    expect(itemCalls).toHaveLength(0) // nothing inside the settle window
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(itemCalls).toHaveLength(1)
+    // The one request is the page at the landing viewport's top.
+    const topPage = offsetAtScrollTop(engine.getLayout()!, engine.getScrollTop(), 200).page
+    expect(itemCalls[0]).toMatchObject({ offset: topPage * 200, limit: 200 })
+    engine.close()
+  })
+
+  it('resumes the ±1-screen prefetch on scroll settles after the drag', async () => {
+    const { engine, itemCalls } = makeEngine(seededLibraryBuckets())
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0)
+    engine.beginDrag()
+    engine.onScroll(120_000, 800)
+    engine.endDrag()
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(itemCalls).toHaveLength(1) // drag settle: top page only
+
+    itemCalls.length = 0
+    await loadAt(engine, 160_000, 800) // a normal scroll settle, far from the landing page
+    const layout = engine.getLayout()!
+    const expected = pageRangeForViewport(layout, engine.getScrollTop(), 800, 1, 200)
+    const pages = itemCalls.map((c) => c.offset / 200)
+    expect(pages.length).toBeGreaterThanOrEqual(1)
+    for (const p of pages) {
+      expect(p).toBeGreaterThanOrEqual(expected.firstPage)
+      expect(p).toBeLessThanOrEqual(expected.lastPage)
+    }
+    engine.close()
+  })
+})
