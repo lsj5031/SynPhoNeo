@@ -1,0 +1,139 @@
+/* Lightbox overlay (PRD §7.6): full-screen pure black, contain fit.
+   EXACTLY one animation — the 120ms open fade, reduced-motion aware (§7.6).
+   No other transitions anywhere: the sm→xl swap, arrows, and EXIF toggles
+   are instant (VAL-LB-012). */
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100; /* above the top bar (10) and popovers (20) */
+  background: #000;
+  animation: lightbox-fade 120ms ease-out;
+}
+
+@keyframes lightbox-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lightbox {
+    animation: none;
+  }
+}
+
+.lightbox-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lightbox-img-sm,
+.lightbox-img-xl {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+/* The swap target stays out of layout until its load event (sm shows first). */
+.lightbox-img-xl[hidden],
+.lightbox-exif[hidden] {
+  display: none;
+}
+
+.lightbox-broken {
+  position: absolute;
+  color: var(--muted);
+}
+
+/* Arrows — the ONLY chrome that hides on idle (2s), instantly (no transition). */
+.lightbox-arrows {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.lightbox-arrows.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.lightbox-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  width: 44px;
+  height: 64px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lightbox-arrow:first-child {
+  left: 8px;
+}
+
+.lightbox-arrow:last-child {
+  right: 8px;
+}
+
+.lightbox-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lightbox-arrow:hover,
+.lightbox-close:hover {
+  background: var(--surface);
+}
+
+/* 「原图」 bottom-right — original bytes in a new tab (photos AND videos). */
+.lightbox-original {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.lightbox-original:hover {
+  background: var(--border);
+}
+
+/* Bottom EXIF line — 13px muted, default visible, `i` toggles (§7.6). */
+.lightbox-exif {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--font-size-default);
+  user-select: none;
+}

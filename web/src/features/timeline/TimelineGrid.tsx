@@ -11,7 +11,9 @@ import {
 import { getBuckets, getItems, thumbUrl } from '../../api/client'
 import type { Asset, Filter } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
+import { BrokenIcon } from '../../ui/BrokenIcon'
 import { AxisBar } from '../axis/AxisBar'
+import { Lightbox } from '../lightbox/Lightbox'
 import type { EngineHooks } from './engine'
 import { SparseListEngine } from './engine'
 import { GAP, HEADER, PAGE_SIZE } from './layout'
@@ -70,8 +72,11 @@ function defaultCreateEngine(filterRef: RefObject<Filter>): SparseListEngine {
 }
 
 export interface TimelineGridProps {
-  /** Cell click — the lightbox feature replaces this stub (broken cells keep clicking). */
-  onOpenAsset?: (asset: Asset) => void
+  /**
+   * Extra hook fired when a cell is opened (the built-in lightbox opens
+   * regardless; broken cells keep clicking — VAL-TL-017).
+   */
+  onOpenAsset?: (asset: Asset, offset: number) => void
   /** Test seam: build the engine (defaults to the gateway-backed instance). */
   createEngine?: (filterRef: RefObject<Filter>) => SparseListEngine
 }
@@ -110,6 +115,11 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   // retries exactly once per refetch instead of breaking the cell forever.
   const erroredAssets = useRef(new Map<number, Asset>())
   const [, brokenTick] = useReducer((tick: number) => tick + 1, 0)
+
+  // Lightbox open state: the GLOBAL offset of the clicked cell (the sparse
+  // engine's takentime-desc order — navigation crosses month sections and
+  // continues into freshly fetched pages, PRD §5.6).
+  const [openOffset, setOpenOffset] = useState<number | null>(null)
 
   // Layout measurement happens before the first engine.pull (open below), so
   // the initial layout already uses real columns.
@@ -194,6 +204,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
       return
     }
     engine.setFilter(filter)
+    setOpenOffset(null) // the lightbox never survives into a new result set (VAL-CROSS-014)
     const el = scrollEl()
     if (el !== null) el.scrollTop = 0
     setScrollTop(0)
@@ -205,6 +216,17 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
     erroredAssets.current.set(asset.id, asset)
     brokenTick()
   }, [])
+
+  // Cell open: the lightbox reads the asset by GLOBAL offset from the shared
+  // engine cache — the grid's own order IS the lightbox navigation order.
+  const handleOpen = useCallback(
+    (asset: Asset, offset: number) => {
+      setOpenOffset(offset)
+      onOpenAsset?.(asset, offset)
+    },
+    [onOpenAsset],
+  )
+  const closeLightbox = useCallback(() => setOpenOffset(null), [])
 
   // Axis drag lifecycle (PRD §5.3): while the pointer scrubs the axis the
   // engine holds every settle decision — ZERO list requests mid-drag; the
@@ -256,7 +278,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
                   asset={asset}
                   broken={asset !== undefined && erroredAssets.current.get(asset.id) === asset}
                   onBroken={handleBroken}
-                  onOpen={onOpenAsset}
+                  onOpen={handleOpen}
                 />
               )
             })}
@@ -271,6 +293,9 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
         scrollEl={scrollEl}
         onDragChange={handleDragChange}
       />
+      {openOffset !== null && (
+        <Lightbox engine={engine} initialOffset={openOffset} onClose={closeLightbox} />
+      )}
     </>
   )
 }
@@ -289,7 +314,7 @@ interface CellViewProps {
   asset: Asset | undefined
   broken: boolean
   onBroken: (asset: Asset) => void
-  onOpen?: (asset: Asset) => void
+  onOpen?: (asset: Asset, offset: number) => void
 }
 
 function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset, broken, onBroken, onOpen }: CellViewProps) {
@@ -319,11 +344,11 @@ function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset,
       className="grid-cell"
       style={style}
       data-asset-id={asset.id}
-      onClick={onOpen !== undefined ? () => onOpen(asset) : undefined}
+      onClick={onOpen !== undefined ? () => onOpen(asset, cell.offset) : undefined}
     >
       {broken ? (
         <span className="cell-broken">
-          <BrokenThumbIcon />
+          <BrokenIcon />
         </span>
       ) : ready ? (
         <img
@@ -335,16 +360,5 @@ function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset,
         />
       ) : null}
     </button>
-  )
-}
-
-/** Centered muted broken-image glyph (PRD §7.5 broken 缩略图). */
-function BrokenThumbIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-      <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6Z" />
-      <path d="m4 15 5-5 4 4 3-3 4 4" />
-      <circle cx="9.5" cy="8.5" r="1.5" fill="currentColor" stroke="none" />
-    </svg>
   )
 }

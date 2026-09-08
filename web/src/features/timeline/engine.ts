@@ -128,6 +128,17 @@ export class SparseListEngine {
     return this.cache.get(page)
   }
 
+  /**
+   * Loads one page for the lightbox (PRD §5.6: 翻到已加载页边缘时按 §5.2 继续
+   * 拉下一页). Goes through the SHARED page cache and the one-in-flight-per-
+   * page rule (§6.3) — the grid and the lightbox see the same pages, and a
+   * filter change aborts the load like any other page request (VAL-CROSS-014).
+   * Resolves [] when aborted; rejects on load failure so the caller stays put.
+   */
+  ensurePage(page: number): Promise<Asset[]> {
+    return this.requestPage(page)
+  }
+
   getScrollTop(): number {
     return this.scrollTop
   }

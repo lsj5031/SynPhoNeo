@@ -498,3 +498,62 @@ describe('axis drag fetch discipline (PRD §5.3, VAL-AXIS-006/008/011 engine sid
     engine.close()
   })
 })
+
+describe('ensurePage — lightbox page loads (PRD §5.6 page-edge)', () => {
+  it('resolves the cached page without a second network call', async () => {
+    const { engine, itemCalls } = makeEngine(boundaryBuckets)
+    engine.open(fullFilter)
+    engine.onScroll(0, 800)
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(itemCalls.length).toBeGreaterThan(0)
+    const afterCache = itemCalls.length
+    const page = await engine.ensurePage(0)
+    expect(page).toEqual(engine.getPage(0))
+    expect(itemCalls.length).toBe(afterCache) // cache hit — zero new calls
+    engine.close()
+  })
+
+  it('fetches a missing page and coalesces concurrent callers into one request (§6.3)', async () => {
+    const { engine, itemCalls } = makeEngine(boundaryBuckets)
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0) // buckets only; pages unknown yet
+    itemCalls.length = 0
+    const [a, b] = await Promise.all([engine.ensurePage(1), engine.ensurePage(1)])
+    expect(a).toEqual(b)
+    expect(itemCalls).toHaveLength(1)
+    expect(itemCalls[0]).toMatchObject({ offset: 200, limit: 200 })
+    engine.close()
+  })
+
+  it('rejects when the page fetch fails so the lightbox can stay put', async () => {
+    const { engine } = makeEngine(
+      boundaryBuckets,
+      () => Promise.reject(new Error('boom')),
+      {},
+      () => {}, // onError: swallowed, the rejection still surfaces
+    )
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(engine.ensurePage(0)).rejects.toThrow('boom')
+    engine.close()
+  })
+
+  it('a filter change aborts an in-flight ensurePage (VAL-CROSS-014 seam)', async () => {
+    // The double must honor the signal like the real client's fetch does —
+    // abort rejects the page promise, the engine maps that to [].
+    const { engine, fetchItems } = makeEngine(boundaryBuckets, (_offset, _limit, signal) => {
+      return new Promise<Asset[]>((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        void resolve
+      })
+    })
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0)
+    const pending = engine.ensurePage(0)
+    engine.setFilter({ ...fullFilter, q: 'x' })
+    await expect(pending).resolves.toEqual([]) // aborted → empty, not a hang
+    expect(fetchItems.mock.calls[0]?.[2].aborted).toBe(true)
+    engine.close()
+  })
+})

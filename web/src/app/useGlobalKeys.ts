@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from 'react'
-import { closeTopOverlay } from './overlays'
+import { closeTopOverlay, hasOpenOverlay } from './overlays'
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -25,6 +25,7 @@ export function useGlobalKeys(keywordRef: RefObject<HTMLInputElement | null>): v
         return
       }
       if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+      if (hasOpenOverlay()) return // lightbox/popover open: `/` stays inert
       if (isTypingTarget(event.target)) return
       event.preventDefault()
       keywordRef.current?.focus()

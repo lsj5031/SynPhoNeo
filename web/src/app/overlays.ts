@@ -24,3 +24,12 @@ export function closeTopOverlay(): boolean {
   top()
   return true
 }
+
+/**
+ * True while any floating layer is open. The `/` keyword shortcut yields to
+ * open layers — the lightbox covers the shell and must not have focus yanked
+ * into a hidden input (VAL-UI-014 scopes `/` to overlay-closed states).
+ */
+export function hasOpenOverlay(): boolean {
+  return stack.length > 0
+}
