@@ -1,0 +1,32 @@
+{
+  "id": 280873,
+  "filename": "ZZ_probe_tiny_20230601_020000.jpg",
+  "filesize": 824,
+  "time": 1685584,
+  "indexed_time": 1788897358660,
+  "owner_user_id": 2,
+  "folder_id": 10383,
+  "type": "photo",
+  "additional": {
+    "exif": {
+      "aperture": "",
+      "camera": "",
+      "exposure_time": "",
+      "focal_length": "",
+      "iso": "",
+      "lens": ""
+    },
+    "resolution": {
+      "width": 0,
+      "height": 0
+    },
+    "thumbnail": {
+      "m": "ready",
+      "xl": "ready",
+      "preview": "converting",
+      "sm": "ready",
+      "cache_key": "280657_1685584",
+      "unit_id": 280657
+    }
+  }
+}

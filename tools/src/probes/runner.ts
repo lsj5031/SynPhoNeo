@@ -38,6 +38,8 @@ import { diffProbe } from './p_diff.js'
 import { errorsProbe } from './p_errors.js'
 import { fotoTeamProbe } from './p_fotoTeam.js'
 import { timezoneProbe } from './p_timezone.js'
+import { followUpProbe } from './p_followup.js'
+import { d12BoundaryProbe } from './p_d12boundary.js'
 
 /** Adapter so the cleanup helper fits the probe list. */
 async function cleanupRun(ctx: ProbeContext): Promise<string[]> {
@@ -61,6 +63,8 @@ const PROBES: ProbeModule[] = [
   streamingProbe,
   diffProbe,
   timezoneProbe, // needs facet buckets + tiny image
+  followUpProbe, // populated-run gap closers: unit-id space, get_exif, time-filter matrix, D12, sub-240 READY
+  d12BoundaryProbe, // proves the day-inclusive end rule + newest-in-month D12 verdict
   errorsProbe,
   fotoTeamProbe,
   cleanupProbeWorkspaceModule, // delete zz-probe-small (exact-path)

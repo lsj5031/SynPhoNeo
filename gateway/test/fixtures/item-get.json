@@ -1,0 +1,38 @@
+{
+  "list": [
+    {
+      "id": 260945,
+      "filename": "IMG_20260828_233734.jpg",
+      "filesize": 64664,
+      "time": 1787960254,
+      "indexed_time": 1788890630360,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo",
+      "additional": {
+        "exif": {
+          "aperture": "",
+          "camera": "X-T5",
+          "exposure_time": "",
+          "focal_length": "",
+          "iso": "",
+          "lens": "XF 23mm"
+        },
+        "resolution": {
+          "width": 640,
+          "height": 480
+        },
+        "orientation": 1,
+        "orientation_original": 1,
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "260729_1787960",
+          "unit_id": 260729
+        }
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
-  "diff_version": 0,
-  "version_time": 0,
+  "diff_version": 43734,
+  "version_time": 1788854165502,
   "item": {
     "modify": [],
     "delete": [],
@@ -8,7 +8,7 @@
     "move": []
   },
   "album": {
-    "modify": [],
-    "delete": []
+    "delete": [],
+    "modify": []
   }
 }

@@ -1,0 +1,23 @@
+[
+  {
+    "size": "sm",
+    "status": 404,
+    "contentType": "text/html",
+    "bytes": 11939,
+    "ms": 64
+  },
+  {
+    "size": "m",
+    "status": 404,
+    "contentType": "text/html",
+    "bytes": 11939,
+    "ms": 61
+  },
+  {
+    "size": "xl",
+    "status": 404,
+    "contentType": "text/html",
+    "bytes": 11939,
+    "ms": 53
+  }
+]

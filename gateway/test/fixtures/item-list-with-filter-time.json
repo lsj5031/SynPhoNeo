@@ -1,0 +1,64 @@
+{
+  "list": [
+    {
+      "id": 270072,
+      "filename": "IMG_20230601_211544.jpg",
+      "filesize": 72337,
+      "time": 1685654144,
+      "indexed_time": 1788891685729,
+      "owner_user_id": 2,
+      "folder_id": 10299,
+      "type": "photo",
+      "additional": {
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "269856_1685654",
+          "unit_id": 269856
+        }
+      }
+    },
+    {
+      "id": 270201,
+      "filename": "IMG_20230601_200929.jpg",
+      "filesize": 46440,
+      "time": 1685650169,
+      "indexed_time": 1788891707561,
+      "owner_user_id": 2,
+      "folder_id": 10299,
+      "type": "photo",
+      "additional": {
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "269985_1685650",
+          "unit_id": 269985
+        }
+      }
+    },
+    {
+      "id": 270000,
+      "filename": "IMG_20230601_170827.jpg",
+      "filesize": 48602,
+      "time": 1685639307,
+      "indexed_time": 1788891673784,
+      "owner_user_id": 2,
+      "folder_id": 10299,
+      "type": "photo",
+      "additional": {
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "269784_1685639",
+          "unit_id": 269784
+        }
+      }
+    }
+  ]
+}

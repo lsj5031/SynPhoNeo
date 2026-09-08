@@ -1,3 +1,134 @@
 {
-  "list": []
+  "list": [
+    {
+      "id": 260945,
+      "filename": "IMG_20260828_233734.jpg",
+      "filesize": 64664,
+      "time": 1787960254,
+      "indexed_time": 1788890630360,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo",
+      "additional": {
+        "resolution": {
+          "width": 640,
+          "height": 480
+        },
+        "orientation": 1,
+        "orientation_original": 1,
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "260729_1787960",
+          "unit_id": 260729
+        }
+      }
+    },
+    {
+      "id": 260941,
+      "filename": "IMG_20260828_222857.jpg",
+      "filesize": 63613,
+      "time": 1787956137,
+      "indexed_time": 1788890629647,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo",
+      "additional": {
+        "resolution": {
+          "width": 640,
+          "height": 480
+        },
+        "orientation": 1,
+        "orientation_original": 1,
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "260725_1787956",
+          "unit_id": 260725
+        }
+      }
+    },
+    {
+      "id": 260926,
+      "filename": "IMG_20260828_191543.jpg",
+      "filesize": 60212,
+      "time": 1787944543,
+      "indexed_time": 1788890627222,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo",
+      "additional": {
+        "resolution": {
+          "width": 640,
+          "height": 480
+        },
+        "orientation": 1,
+        "orientation_original": 1,
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "260710_1787944",
+          "unit_id": 260710
+        }
+      }
+    },
+    {
+      "id": 260812,
+      "filename": "IMG_20260828_191122.jpg",
+      "filesize": 46504,
+      "time": 1787944282,
+      "indexed_time": 1788890609949,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo",
+      "additional": {
+        "resolution": {
+          "width": 640,
+          "height": 480
+        },
+        "orientation": 1,
+        "orientation_original": 1,
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "260596_1787944",
+          "unit_id": 260596
+        }
+      }
+    },
+    {
+      "id": 260932,
+      "filename": "IMG_20260828_160940.jpg",
+      "filesize": 51665,
+      "time": 1787933380,
+      "indexed_time": 1788890628307,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo",
+      "additional": {
+        "resolution": {
+          "width": 640,
+          "height": 480
+        },
+        "orientation": 1,
+        "orientation_original": 1,
+        "thumbnail": {
+          "m": "ready",
+          "xl": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "cache_key": "260716_1787933",
+          "unit_id": 260716
+        }
+      }
+    }
+  ]
 }

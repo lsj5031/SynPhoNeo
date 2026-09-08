@@ -1,0 +1,47 @@
+[
+  {
+    "case": "ready sm (gateway pattern: _sid in URL)",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "cacheControl": null,
+    "bytes": 30142,
+    "sniff": "JPEG",
+    "ms": 1470
+  },
+  {
+    "case": "ready m",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "cacheControl": null,
+    "bytes": 45870,
+    "sniff": "JPEG",
+    "ms": 73
+  },
+  {
+    "case": "ready xl",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "cacheControl": null,
+    "bytes": 66084,
+    "sniff": "JPEG",
+    "ms": 72
+  },
+  {
+    "case": "STALE cache_key ({id}_999999999)",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "cacheControl": null,
+    "bytes": 30142,
+    "sniff": "JPEG",
+    "ms": 111
+  },
+  {
+    "case": "bad id (999999999)",
+    "status": 404,
+    "contentType": "text/html",
+    "cacheControl": null,
+    "bytes": 11939,
+    "sniff": "bytes[3c21444f43545950]",
+    "ms": 209
+  }
+]

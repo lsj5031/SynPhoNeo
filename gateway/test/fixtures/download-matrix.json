@@ -1,0 +1,38 @@
+[
+  {
+    "case": "photo unit_id=[id] + cache_key",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "disposition": "inline; filename=\"IMG_20260718_121430.jpg\"; filename*=utf-8''IMG_20260718_121430.jpg",
+    "bytes": 52477,
+    "sniff": "JPEG",
+    "ms": 248
+  },
+  {
+    "case": "photo unit_id=[id] NO cache_key",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "disposition": "inline; filename=\"IMG_20260718_121430.jpg\"; filename*=utf-8''IMG_20260718_121430.jpg",
+    "bytes": 52477,
+    "sniff": "JPEG",
+    "ms": 84
+  },
+  {
+    "case": "photo bogus id",
+    "status": 200,
+    "contentType": "application/json; charset=\"UTF-8\"",
+    "disposition": null,
+    "bytes": 38,
+    "sniff": "JSON: {\"error\":{\"code\":117},\"success\":false}",
+    "ms": 167
+  },
+  {
+    "case": "video unit_id=[id] + cache_key",
+    "status": 200,
+    "contentType": "image/jpeg",
+    "disposition": "inline; filename=\"IMG_20260624_053901.jpg\"; filename*=utf-8''IMG_20260624_053901.jpg",
+    "bytes": 62282,
+    "sniff": "JPEG",
+    "ms": 132
+  }
+]

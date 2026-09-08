@@ -1,0 +1,55 @@
+[
+  {
+    "quality": "low",
+    "status": 404,
+    "contentType": "text/html",
+    "bytes": 11939,
+    "truncated": false,
+    "sniff": "bytes[3c21444f43545950]",
+    "ms": 245
+  },
+  {
+    "quality": "medium",
+    "status": 404,
+    "contentType": "text/html",
+    "bytes": 11939,
+    "truncated": false,
+    "sniff": "bytes[3c21444f43545950]",
+    "ms": 145
+  },
+  {
+    "quality": "high",
+    "status": 404,
+    "contentType": "text/html",
+    "bytes": 11939,
+    "truncated": false,
+    "sniff": "bytes[3c21444f43545950]",
+    "ms": 69
+  },
+  {
+    "quality": "original",
+    "status": 200,
+    "contentType": "application/json; charset=\"UTF-8\"",
+    "bytes": 87,
+    "truncated": false,
+    "sniff": "JSON: {\"error\":{\"code\":120,\"errors\":{\"name\":\"quality\",\"reason\":\"condition\"}},\"success\"",
+    "ms": 40
+  },
+  {
+    "quality": "mobile",
+    "status": 404,
+    "contentType": "text/html",
+    "bytes": 11939,
+    "truncated": false,
+    "sniff": "bytes[3c21444f43545950]",
+    "ms": 68
+  },
+  {
+    "quality": "low (id=[array] spelling)",
+    "status": 200,
+    "contentType": "application/json; charset=\"UTF-8\"",
+    "bytes": 77,
+    "sniff": "JSON: {\"error\":{\"code\":120,\"errors\":{\"name\":\"id\",\"reason\":\"type\"}},\"success\":false}",
+    "ms": 37
+  }
+]

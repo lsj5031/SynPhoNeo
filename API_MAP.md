@@ -1,12 +1,11 @@
 # API_MAP.md — Synology Photos API ground truth for SynPhoNeo
 
 **Probe kit:** `tools/src/probes/` (PRD §9 #1–12 + research/synology-foto-api.md §16, 31 probes).
-**First full run:** 2026-09-07T13:23Z against the REAL NAS, test account `synphoneo_test`, serial calls, read-only (the only writes: the two mission-sanctioned FileStation operations — CreateFolder empty-folder fixture `zz-probe-empty`, plus one probe image, exact-path-deleted after probing). 56 recorded calls, p50-class timings per call in the session log `.fixtures/probe-runs/2026-09-07T13-23-02-390Z/`.
+**First full run:** 2026-09-07T13:23Z against the REAL NAS, test account **`SynPhoNeo`** (NAS_ACCOUNT in `.env.nas`; the round-1 text incorrectly said `synphoneo_test` — corrected 2026-09-08), serial calls, read-only (the only writes: the two mission-sanctioned FileStation operations — CreateFolder empty-folder fixture `zz-probe-empty`, plus one probe image, exact-path-deleted after probing). 56 recorded calls, p50-class timings per call in the session log `.fixtures/probe-runs/2026-09-07T13-23-02-390Z/`.
 
-> ⚠️ **Populated-library status (ROOT-CAUSED + FIXED 2026-09-08):** the 20,063 seeded files were on disk all along, but the seed had gone to **`/home/Photo`** while this DSM's Photos app indexes the test account's **`/home/Photos`** — every empty Photos API response was CORRECT (DSM healthy; the earlier "stalled indexer" diagnosis was wrong). The whole tree (10 year folders + `zz-probe-empty`) was relocated to `/home/Photos` on 2026-09-08 via a FileStation.Rename root swap (D18, PRD §13; CopyMove is 400-broken for this account — see §4.11); per-year File Station counts re-verified exact at the new root. Rows marked **PENDING-INDEX** below are honest "not determined + decision" entries per PRD §0; the kit re-runs them as-is once indexing works:
-> ```bash
-> pnpm --filter synphoneo-tools build && pnpm --filter synphoneo-tools probe
-> ```
+**Populated re-run (this document's current state): 2026-09-08** — three sanitized runs after the index completed (20,066 files / 20,063 Photos items verified via File Station at the D18 root `/home/Photos`): main kit **78 calls** (`.fixtures/probe-runs/2026-09-08T07-54-09-465Z/`), gap-closer follow-up **26 calls** (`…08-03-59-976Z/`), D12-boundary **3 calls** (`…08-08-38-120Z/`). Every §9 row is now determined except two classes explicitly marked below: **AWAITING-FACET-RECOMPUTE** (DSM recomputes camera/lens/general_tag/time facet VALUES asynchronously — keys exist, values still empty at run time) and **AWAITING-MANUAL-FIXTURES** (album 「Mission Fixture」 + 1–5 ratings are user-made in the official UI; honest empty-state rows captured in their place).
+
+> 📌 **History (round-1 diagnosis corrected):** the 20,063 seeded files were on disk all along, but the seed had gone to **`/home/Photo`** while this DSM's Photos app indexes the test account's **`/home/Photos`** — every empty round-1 Photos API response was CORRECT (DSM healthy; the earlier "stalled indexer" diagnosis was wrong). The tree was relocated to `/home/Photos` on 2026-09-08 via a FileStation.Rename root swap (D18, PRD §13; CopyMove is 400-broken for this account — see §4.11); per-year File Station counts re-verified exact at the new root. The populated re-run (2026-09-08, see above) replaced every index-dependent row.
 > Fixtures in `gateway/test/fixtures/` are overwritten by re-runs (sanitized — no sid/did/password/TOTP anywhere).
 
 ---
@@ -71,62 +70,75 @@ api=SYNO.API.Auth&version=6&method=login&format=sid
 
 | # | 验证项 | Result on this build | Timing | Decision / note |
 |---|---|---|---|---|
-| 1 | `Auth login` + `enable_device_token`; 2nd login with `did` skips OTP | ✅ Device-token login works; concurrent sessions coexist; logout kills the sid (119) | login p50 3337–5223 ms | none — recipe as planned |
-| 2 | `Search.Filter list` facets; rating?; 「未评分」 | 15 facet keys present (§4.3); `rating` facet **exists** (value `[]` — no rated items yet); unrated semantics **PENDING-INDEX** (`rating=[0]` vs counts, re-run populated) | 8974 ms (facet call on empty index — slow call confirmed) | if `[0]`≠unrated when populated → hide 「未评分」 chip (PRD §5.5 note) |
-| 3 | `list_with_filter` `time+person+camera+lens` intersection | **PENDING-INDEX** (param spellings + count_with_filter plumbing verified; no items to intersect). Method accepts JSON-array filter params; scalar `album_id` rejected 609 ⇒ arrays are canonical | ~90–180 ms/call empty | if intersection fails when populated → PRD #3 fallback (「停，重新评估 P0」) |
-| 4 | `list_with_filter` + `album_id` | **Spelling determined:** `album_id=[<id>]` (JSON array) accepted; `album_id=<scalar>` → **error 609**; `id=<scalar>`/`id=[<id>]` accepted (weak evidence on empty library — re-confirm with the real album). Stacking `album_id`+`time`: PENDING-INDEX (needs the 「Mission Fixture」 album) | ~90 ms | gateway always sends JSON arrays (encoding §8) |
-| 5 | `count_with_filter` same params | ✅ Works; `data = {count: N}`; accepts the same filter keys (empty-index count 179 ms; whole-library count 0) | ~90–180 ms | 「约 N 项」 viable as planned |
-| 6 | `Browse.Timeline get` vs `list_basic_timeline_info_with_filter` buckets | **Method shape determined; populated buckets PENDING-INDEX.** `Timeline get` response key is **`data.section`** (NOT `data.list` — the readiness-era guess was wrong; fixture `timeline-get.json`); `list_basic_timeline_info`(+`_with_filter`) exist on Item v7 and answer success; `RecentlyAdded get_timeline` also answers. All return empty rows on the empty index | each ~90–600 ms | fallback plan per PRD #6 stands: if neither returns year/month counts when populated → facet `time` + per-month `count_with_filter` (slow, risk noted). **Gateway mappers must read `data.section`.** |
-| 7 | `Search.Search list_item` + facet param | **Path verified:** `list_item`/`count_item`/`suggest` all answer (data key `list`). Keyword+facet acceptance: PENDING-INDEX (no keyword matches exist yet; facet ids unknown on empty index) | ~90–200 ms | D3 keyword-exclusive default unchanged |
-| 8 | `folder_filter` recursion | **PENDING-INDEX** (needs folder ids + counts). Plumbing verified: `folder_filter:[999999]` → `count_with_filter` → `{count:0}` success; `Browse.Folder get` bad id → **642** | ~90 ms | if non-recursive when populated → no 「含下级」 switch (PRD §5.4) |
-| 9 | `Thumbnail get` `_sid`+`cache_key`; broken xl; headers | **Partially determined:** `_sid`-in-URL works (the kit's binary path uses it); bad id → **HTTP 404 with a text/html body (NOT JSON)** — the gateway must treat non-2xx/non-image as 404 without parsing the body. Ready-thumb headers + stale-cache_key + not-ready statuses: PENDING-INDEX | bad-id 404 fast (~90 ms) | gateway thumb proxy: readiness from DTO first (§6.6), never trust a NAS error body |
-| 10 | `limit` cap; `offset=20000` p50 | **PENDING-INDEX** (0 items → 0 returned; empty-index offset=20000 p50 95 ms is meaningless). Plumbing + harness verified (5-sample p50 + baseline) | — | §5.3 per-month degradation decision deferred to the populated re-run (PRD #10: >1 s ⇒ enable) |
-| 11 | 人物 / 相册封面缩略图 | Album cover: `Album list additional=["thumbnail"]` accepted (shape PENDING-INDEX — no albums yet). Person cover: facet `person` empty (no faces — expected); facet `cover`-id → Thumbnail get path identified but unexercised | — | if covers unusable when populated → 首字缩写占位 (PRD #11 fallback) |
+| 1 | `Auth login` + `enable_device_token`; 2nd login with `did` skips OTP | ✅ Device-token login works; concurrent sessions coexist; logout kills the sid (119) | login p50 3337–4712 ms | none — recipe as planned |
+| 2 | `Search.Filter list` facets; rating?; 「未评分」 | ✅ 15 facet keys (§4.3); **`rating` facet value = `[0]` on a fully-unrated library → facet enumerates rating values PRESENT, `0` = unrated**; `count_with_filter rating=[0]`=20,066 (ALL), `[1..5]`=0, `[0..5]`=ALL → **`rating=[0]`=unrated CONFIRMED**. camera/lens/general_tag/time VALUES still 0 entries — AWAITING-FACET-RECOMPUTE (item-level EXIF parses fine: X-T5 / XF 23mm) | facet list ~1.2 s; count 0.9 s | 「未评分」 chip viable (rating=[0]); rated-item counts AWAITING-MANUAL-FIXTURES |
+| 3 | `list_with_filter` `time+person+camera+lens` intersection | **`time` honored everywhere with the canonical facet encoding** (JSON array of `{start_time,end_time}` seconds; §4.2 boundary rule). camera/lens/person/tag single-dim + AND-OR rows **AWAITING-FACET-RECOMPUTE** (facet ids don't exist yet → nothing to intersect); param-shape plumbing verified | count 0.9–1.8 s; list ~1.5 s | re-run matrix rows when facets populate; if intersection still fails → PRD #3 fallback |
+| 4 | `list_with_filter` + `album_id` | **Spellings re-confirmed populated:** `album_id=[…]` array accepted; scalar → **609**; `id=` scalar+array both accepted (weak: bogus-id acceptance probes, limit=1). album+time combo + real filtering **AWAITING-MANUAL-FIXTURES** (no album exists) | ~90 ms | gateway always sends JSON arrays (§4.8) |
+| 5 | `count_with_filter` same params | ✅ `{count: 20066}` whole-library 915 ms; honors `time` (357/346 — §4.2); **bogus `folder_filter` id is silently IGNORED (returns whole-library count)** | 0.9–1.8 s | 「约 N 项」 viable |
+| 6 | `Browse.Timeline get` vs `list_basic_timeline_info_with_filter` buckets | ✅ **RESOLVED — populated shape captured.** `Timeline get` → `data.section[]` = CHUNKS `{offset:0, limit:<noise>, list:[{year,month,day,item_count}]}` — flatten `list[]`, one row per DAY, dedupe by (y,m,d) (mid-index transient duplicates, final state clean). `get_with_filter` honors `time` (2023-05 → months=[2023-05] only, sum 346 = count). `list_basic_timeline_info(_with_filter)` → one row per FILE `{id, owner_user_id, time}` (20,066 rows / 1.7 MB unfiltered; filtered 357 rows — also honors time). `RecentlyAdded get_timeline` = ALL items as ONE synthetic recency day — NOT a bucket source | Timeline get ~1.2 s; basic-info ~2 s (20,066 rows) | **Gateway buckets: `Timeline get(_with_filter)` reading `data.section[].list[]`; fallback chain unnecessary.** Day-entries → month buckets client-side |
+| 7 | `Search.Search list_item` + facet param | ✅ keyword `synphoneo` → **count=40 (exactly the 40 seeded `synphoneo_*` files)**; `IMG` → 19,960 (filename matching, broad); `ILCE-7M4` → 0 (**keyword does NOT match EXIF/camera data**). `timeline_group_unit` day/month/year accepted but rows stay PLAIN items (no grouped shape) — keyword mode has NO bucket shape → PRD fallback (single pseudo-bucket from count). facet param acceptance with real ids: AWAITING-FACET-RECOMPUTE | count/list ~0.2–1.2 s | D3 keyword-exclusive unchanged; keyword-mode buckets = pseudo-bucket |
+| 8 | `folder_filter` recursion | ✅ **RECURSIVE CONFIRMED:** `folder_filter=[/2023]` → 4008 = Σ 12 month-children exactly. `folder_id=<scalar>` spelling is IGNORED on count_with_filter (whole-library count) — use `folder_filter=[…]` | ~0.9 s/count | 「含下级」 switch viable (PRD §5.4) |
+| 9 | `Thumbnail get` `_sid`+`cache_key`; broken xl; headers | ✅ **Full matrix (§4.5):** ready sm/m/xl → HTTP 200 image/jpeg (30/45/66 KB); **NAS sends NO Cache-Control** (gateway sets its own); **stale/wrong cache_key SERVED ANYWAY (200, same bytes)** — stale-key protection is gateway-side only; bad id → 404 text/html; **sub-240px original (200×150): 404 for ALL sizes even when `additional.thumbnail` reports sm/m/xl `ready`** | ready 70–1470 ms (first cold); 404 ~0.2 s | gateway: readiness from DTO (§6.6) AND never trust a NAS error body; tiny originals → broken-image icon fallback |
+| 10 | `limit` cap; `offset=20000` p50 | ✅ **No truncation up to limit=5000** (200/500/1000/2000/5000 all honored; 1745–3144 ms). **offset=20000 p50 = 1572 ms** (5 samples, returned 66) vs offset=0 p50 1476 ms → **> 1 s ⇒ §5.3 per-month degradation ENABLED** (PRD #10) | deep-offset p50 1572 ms | §13 D26: degradation on; note the NAS baseline is ~1.5 s regardless — deep offset adds only ~100 ms |
+| 11 | 人物 / 相册封面缩略图 | Album list → `[]` (AWAITING-MANUAL-FIXTURES); Person list → `[]` (no faces — expected, user manual checklist). Cover-addressing path identified (`additional.thumbnail` / facet `cover` → Thumbnail get) — unexercised without fixtures | — | if covers unusable when fixtures land → 首字缩写占位 fallback (PRD #11) |
 | 12 | 写方法在白名单外 → 网关 403 | ✅ **Kit-side determination:** the write surface (`Browse.Item set/add_tag/copy/delete/move/rename/remove_tag`, `Album set_*`, …) was enumerated and **never called** (read-only discipline). The gateway's 403-at-whitelist is asserted by gateway-core tests (VAL-GW-007/008) | — | gateway: whitelist-only proxy; NAS-side behavior of writes is intentionally unknown |
 
-**Additional research-§16 probes answered this run (beyond §9's 12):** encoding leniency (§4.8), Photos-specific 4xx semantics (§4.9), Diff shapes (§4.10), FotoTeam mirror (§4.11), FileStation surface (§4.12), session lifecycle (§2). PENDING-INDEX list: populated Timeline/bucket shape, facet ids/values, rating semantics, AND/OR matrix, keyword matching, limit caps, deep-offset p50, thumbnail ready/stale/generating matrix, Download originals, Streaming quality matrix, video_meta/video_convert, get_exif shape, covers, sub-240px originals, EXIF-offset + 23:30 month-bucket (the crafted probe image must be RE-CREATED by the re-run — see §4.12; the kit re-probes it automatically).
+**Additional research-§16 probes answered across both runs:** encoding leniency (§4.8), Photos-specific 4xx semantics (§4.9), Diff shapes (§4.10), FotoTeam mirror (§4.11), FileStation surface (§4.12), session lifecycle (§2), keyword surface (§4.4), EXIF-offset probe image re-created + re-probed (§4.12 — sub-240px + generating states answered; the ÷1000 index transient captured live). Remaining honest-pending rows: facet VALUES (AWAITING-FACET-RECOMPUTE), album/rating fixtures (AWAITING-MANUAL-FIXTURES), the fresh-item EXIF-offset verdict (needs the metadata pass to correct the fresh upload's `time` — AWAITING-INDEX-PASS).
 
 ---
 
 ## 4. Official API reference (probed)
 
-### 4.1 `SYNO.Foto.Browse.Item` (v7)
+### 4.1 `SYNO.Foto.Browse.Item` (v7) — populated 2026-09-08
 
-- `list` / `list_with_filter`: `offset`, `limit`, optional `folder_id`, `album_id`/`id` (JSON array), `type` (photo|video|live), `sort_by`, `sort_direction`, `additional` (JSON array), filter keys per §4.3. Response `data.list[]` (base fields + `additional` blocks; `time` seconds, `indexed_time` milliseconds; `type` ∈ photo|video|live).
-- **Bad item id → `get` answers SUCCESS with an EMPTY list** (not a Photos-404). Gateways map empty-result → 404 themselves.
-- `get_exif`: method exists on v7; answers success even for a bad id (scalar `id` spelling) — response shape **PENDING-INDEX** (top unknown; fallback `list additional=["exif"]` verified present as a block).
-- `list_basic_timeline_info` / `list_basic_timeline_info_with_filter`: exist on v7, answer success; row shape PENDING-INDEX.
+- `list` / `list_with_filter`: `offset`, `limit`, optional `folder_id`, `album_id`/`id` (JSON array), `type` (photo|video|live), `sort_by`, `sort_direction`, `additional` (JSON array), filter keys per §4.3. Response `data.list[]` — bare row keys: `id, filename, filesize, time, indexed_time, owner_user_id, folder_id, type`. **`time` = epoch SECONDS, local-wall-clock-as-UTC (D12); `indexed_time` = epoch MILLISECONDS.** `type` ∈ photo|video|live (live pair = 1 item; `type=video` filter returns real MP4 rows).
+- `additional.thumbnail` = `{cache_key: "{unit_id}_{unix-sec}", sm, m, xl, preview, unit_id}` — statuses `"ready"|"broken"|"generating"`; **`unit_id` is a SEPARATE id space from `item.id`** (e.g. item 260945 ↔ unit 260729) and is what `Download.unit_id` keys on (§4.5). `preview` was `"broken"` on ready items — do not use.
+- `additional.video_meta` (populated): `{duration (MILLISECONDS), orientation, frame_bitrate, video_bitrate, audio_bitrate, framerate, resolution_x, resolution_y, video_codec: "h264", audio_codec, container_type: "mp4", video_profile, video_level, audio_frequency, audio_channel}`. `additional.video_convert` = `[]` (empty until a transcode exists).
+- `additional.exif` (block form): `{aperture, camera, exposure_time, focal_length, iso, lens}` — camera/lens populated for seeded EXIF, other fields empty strings when absent. **`get`/`list` rows carry NO top-level `rating`/`favorite` key** — rating is filter/facet-only on this build.
+- `get`: `id=[…]` (array) + `additional` → rows; **bad id → SUCCESS + EMPTY list** (map empty → 404 yourself).
+- `get_exif`: **resolved — `id=[<item id>]` (array) → `data.list[] = [{…, exif: [{key, value}, …]}]`** — raw EXIF tag pairs (`Manufacturer`, `Model`, `Orientation`, `Date and Time (original)`, `Lens Model`, …). The scalar-`id` spelling returns `{"list":[]}` (use the array).
+- `list_basic_timeline_info` / `_with_filter`: one row per FILE `{id, owner_user_id, time}` (20,066 rows ≈ 1.7 MB unfiltered); `_with_filter` honors `time` (357 rows for 2023-05 window).
 - Write methods exist (`set`, `add_tag`, `copy`, `delete`, `move`, `remove_tag`, `rename`) — **FORBIDDEN** for SynPhoNeo (whitelist 403).
 
-### 4.2 `SYNO.Foto.Browse.Timeline` (v6) — bucket API
+### 4.1bis FRESH-UPLOAD INDEX TRANSIENT (live-captured 2026-09-08 — matters for new-import visibility)
 
-- `get` / `get_with_filter` (params = the §4.3 filter keys). Response key on this build: **`data.section[]`** — each row year/month/count (PENDING-INDEX for the populated row shape). Fixtures: `timeline-get.json`, `timeline-get-with-filter.json`.
-- `Browse.RecentlyAdded get_timeline` (v6) also answers (candidate #3). `Browse.Item list_basic_timeline_info_with_filter` (v7) candidate #2.
+A freshly File-Station-uploaded file appears in the Photos index within ~20 s, **but its first-index `time` is WRONG: real-epoch ÷ 1000** (the fresh tiny item read `time=1685584` = 1970-01-20 for a 2023-06-01 file; the same transient ran across the whole library during the 2026-09-08 discovery pass and was corrected in place by the later metadata pass). `additional.exif` is empty strings at that stage too; the metadata pass corrects both hours later. Gateway consequences: a new import can surface with a 1970 `takenAt` (sorts to the very end of the timeline) until DSM's pass fixes it — the 60 s bucket refresh will see the item move once corrected. Do not "fix" the value client-side; display as-is (no fake data) and let the refresh pick up the correction.
 
-### 4.3 `SYNO.Foto.Search.Filter` (v4) — facets
+### 4.2 `SYNO.Foto.Browse.Timeline` (v6) — bucket API — POPULATED SHAPE RESOLVED 2026-09-08
 
-`list` → the 15 facet keys on this build: `aperture, camera, exposure_time_group, favorite, flash, focal_length_group, folder_filter, general_tag, geocoding, iso, item_type, lens, person, rating, time`. On the empty index every value is `[]` (fixture `search-filter-list.json`). Expected entry shapes when populated (Z-REPO-consistent): `camera/lens: [{id, name}]` · `person: [{cover, id, item_count, name, show}]` · `item_type: [{id, name}]` · `time: [{year, month, start_time, end_time}]` (UTC-midnight boundaries — D12) · `rating: []`-present-here.
+- **`get` / `get_with_filter` response = `data.section[]`, an array of PAGE CHUNKS:** `{offset: 0 (always, noise), limit: <varies, noise>, list: [{year, month, day, item_count}]}`. The bucket rows are **per-DAY entries nested one level down** — the gateway mapper must FLATTEN `section[].list[]`. On the final 20,066-item library: 190 chunks → 3,082 day-entries, **zero duplicates**, Σ item_count = 20,066 EXACT (per-year sums match the seeded distribution exactly: 2017:300 … 2026:1608).
+- **Mid-index transient:** while the index populates, DSM re-snapshots between chunk pages → the same (y,m,d) day-entry can appear in several chunks with GROWING item_counts (observed naive sum 213,768 vs true 20,066). **Aggregation MUST dedupe by (year, month, day) — first occurrence wins.** Final state is duplicate-free (dedupe is identity then).
+- **`get_with_filter` honors `time`** with the canonical facet encoding (JSON array of `{start_time, end_time}` epoch-seconds objects). **Boundary rule (proven): the end boundary is DAY-INCLUSIVE at the underlying day-index granularity** — `end=2023-06-01T00:00` scoped to 357 items (346 May + 11 June-1), while `end=2023-05-31T23:59:59` scoped to EXACTLY May (count=346; Timeline months=[2023-05] only, sum=346). **Gateway rule: send `end_time` = last second of the wanted end day** (when facet `time` values are unavailable, compute [month-start 00:00:00, month-end 23:59:59]).
+- `list_basic_timeline_info(_with_filter)` (Item v7): one row per FILE `{id, owner_user_id, time}`; filtered = 357 rows (honors the same day-inclusive window). Viable fallback but 1.7 MB unfiltered — prefer Timeline.
+- `Browse.RecentlyAdded get_timeline` (v6): returns a `data.section` with ALL items as ONE synthetic recency day-entry (`{day:8, month:9, year:2026, item_count:20066}`) — **NOT a month-bucket source; dropped from the fallback chain.**
+- Fixtures: `timeline-get.json` (populated, 366 KB), `timeline-get-with-filter.json`, `item-list-basic-timeline-info(-with-filter).json`, `recently-added-get-timeline.json`.
 
-Filter keys for `list_with_filter` / `count_with_filter` / `Timeline get_with_filter` = the same names; values JSON-encoded arrays (`time=[{start_time,end_time}]`, `rating=[1,2]`, `camera=[14]`, `folder_filter=[…]`).
+### 4.3 `SYNO.Foto.Search.Filter` (v4) — facets — populated state 2026-09-08
 
-### 4.4 `SYNO.Foto.Search.Search` (v7) — keyword (exclusive per D3)
+`list` → the 15 facet keys on this build: `aperture, camera, exposure_time_group, favorite, flash, focal_length_group, folder_filter, general_tag, geocoding, iso, item_type, lens, person, rating, time`. Populated-library values this run: **`rating: [0]`** (facet enumerates rating values PRESENT in the library — `0` = unrated; counts confirm `rating=[0]` matches ALL 20,066 items, `[1..5]`=0); `favorite: []`; **`camera`/`lens`/`general_tag`/`person`/`time`: 0 entries DESPITE complete item metadata** (item-level EXIF parses: camera "X-T5", lens "XF 23mm") — **DSM recomputes facet VALUES asynchronously; rows marked AWAITING-FACET-RECOMPUTE** (refresh at final delivery; record the real entry shapes + the facet `time` bucket bounds then).
 
-- `list_item`: `keyword` (bare or JSON-quoted both accepted), `offset`, `limit`, `timeline_group_unit` (day|month|year — accepted; grouped row shape PENDING-INDEX), `additional`. Response `data.list[]`.
-- `count_item`: `keyword` → `data = {count}`.
-- `suggest`: `keyword` → `data = {list: []}`.
-- Keyword surface (what it matches — filename vs EXIF vs tags): **PENDING-INDEX** (0 items to match; the seeded `synphoneo_*` names make this a 2-call re-run).
+Expected entry shapes when populated (Z-REPO-consistent): `camera/lens: [{id, name}]` · `person: [{cover, id, item_count, name, show}]` · `item_type: [{id, name}]` · `time: [{year, month, start_time, end_time}]` (D12: verify the exact bounds against the day-inclusive rule, §4.2) · `rating: [0]`-style value list.
 
-### 4.5 `SYNO.Foto.Thumbnail` (v2) / `SYNO.Foto.Download` (v2) / `SYNO.Foto.Streaming` (v2)
+Filter keys for `list_with_filter` / `count_with_filter` / `Timeline get_with_filter` = the same names; values JSON-encoded arrays (`time=[{start_time,end_time}]` — day-inclusive end, `rating=[0,1,2]`, `camera=[14]`, `folder_filter=[…]`).
 
-- `Thumbnail get`: params `id`, `cache_key` (`{id}_{unix-sec}`), `type="unit"`, `size` ∈ sm|m|xl (240/320/1280 short side per Z-REPO measurement), `_sid` in URL — **verified pattern** (kit binary path). Bad id → **HTTP 404, body text/html** (not the JSON envelope). Ready/stale/generating matrix + response `Cache-Control`: PENDING-INDEX.
-- `Download download`: `unit_id=[<id>]` (JSON array), `cache_key` optional-ness PENDING-INDEX; returns original bytes.
-- `Streaming streaming`: `id`, `quality` ∈ low|medium|high|original|mobile. Quality matrix + official-web-player trace (HLS vs progressive): **PENDING-INDEX** — requires a video item in the index. The kit sniffs MP4/Matroska/HLS-playlist/JSON per quality automatically on re-run.
+### 4.4 `SYNO.Foto.Search.Search` (v7) — keyword (exclusive per D3) — surface RESOLVED 2026-09-08
 
-### 4.6 `SYNO.Foto.Browse.Folder` (v2) / `Album` (v5) / `Person` (v3)
+- `list_item`: `keyword` (bare or JSON-quoted both accepted), `offset`, `limit`, `timeline_group_unit` (day|month|year — **accepted but rows stay PLAIN items**; no grouped row shape exists), `additional`. Response `data.list[]` (same row shape as Item list).
+- `count_item`: `keyword` → `data = {count}`. `suggest`: `keyword` → `data = {list: []}` (no suggestions for filename keywords).
+- **What keyword matches (populated evidence):** `synphoneo` → **40** (exactly the 40 seeded `synphoneo_*` filenames); `IMG` → 19,960 (filename matching, broad); `ILCE-7M4` → **0** — **keyword does NOT match EXIF/camera/lens data.** Surface = filenames (and presumably tags), not metadata.
+- Keyword-mode buckets: no bucket/timeline shape exists → PRD fallback (single pseudo-bucket from `count_item`, D3).
 
-- `Folder list id=<parent>` → `data.list[]` (`{id, name: "/YYYY" full path, parent, …}`); `Folder get id=` → row; bad id → **642**; `Folder count id=` → `data = {count}` (files directly in the folder).
-- `Album list` (+`additional=["thumbnail"]`, `offset/limit`) → `data.list[]`; manual fixture 「Mission Fixture」 not yet created → `[]` (PENDING-INDEX for cover shape).
-- `Person list` (+`additional=["thumbnail"]`) → `data.list[]` — empty (no faces; user manual checklist).
+### 4.5 `SYNO.Foto.Thumbnail` (v2) / `SYNO.Foto.Download` (v2) / `SYNO.Foto.Streaming` (v2) — populated 2026-09-08
+
+- `Thumbnail get`: params `id` (item id), `cache_key` (`{unit_id}_{unix-sec}` — matches `additional.thumbnail.cache_key`), `type="unit"`, `size` ∈ sm|m|xl, `_sid` in URL — **verified pattern** (kit binary path). **Populated matrix:** ready sm/m/xl → HTTP 200 `image/jpeg` (30/45/66 KB for a 640×480 original; NAS sends **NO `Cache-Control` header** — the gateway sets its own immutable header per §6.4). **Stale/wrong cache_key → HTTP 200 with the CURRENT thumb anyway (key NOT validated server-side)** — stale-key protection is gateway-side only (architecture §3). Bad id → **HTTP 404, body text/html (~12 KB error page)**. **Sub-240px original (200×150): HTTP 404 for ALL of sm/m/xl even when `additional.thumbnail` reports `ready`** — DSM does not upscale tiny originals; the UI shows the muted broken-image icon (still opens the lightbox with the original). Freshly indexed item mid-generation → also 404 text/html (the "generating" state is not distinguishable client-side from missing — rely on the DTO readiness flags).
+- `Download download`: **`unit_id` keys on `additional.thumbnail.unit_id`, NOT the item id** — proven: `unit_id=[260729]` → the item's own `IMG_20260828_233734.jpg` (64,664 B image/jpeg); `unit_id=[260839]` (video) → `VID_20260720_204209.mp4` (52,887 B `video/mp4`); the wrong space (`unit_id=[<item id>]`) returns a DIFFERENT file, and `id=<item id>` → HTTP 200 + JSON `{"error":{"code":117}}`. `cache_key` is OPTIONAL (200 without it). Bogus unit id → HTTP 200 + JSON error 117 (NOT a 4xx status — sniff the envelope).
+- `Streaming streaming`: `id` (item id AND unit id both accepted — both 404 for an untranscoded video), `quality` ∈ **low|medium|high|mobile — `original` is INVALID on this build (error 120 `errors.name=quality`)**. **Untranscoded video → HTTP 404 text/html for every valid quality** (no rendition exists until DSM transcodes; the official player triggers it on play). The quality ladder/HLS-vs-progressive trace of the official web player was not captured (headless DSM-web drive out of M0 scope) — the PRD §5.2 fallback already covers this: video plays via Streaming; 404 → 「原图」 download (`Download unit_id` works for MP4s). Re-probe at M3 with a video the official player has transcoded at least once.
+
+### 4.6 `SYNO.Foto.Browse.Folder` (v2) / `Album` (v5) / `Person` (v3) — populated 2026-09-08
+
+- `Folder list id=<parent>` → `data.list[]` (`{id, name: "/YYYY" full path, parent, owner_user_id, passphrase, shared, sort_by, sort_direction}`); root `id=0` → 11 year folders (`/2017` … `/2026` + `zz-probe-empty`); `/2023` → 12 month children. `Folder get id=` → `{folder: {…}}`; bad id → **642**; `Folder count id=` → `data = {count}` = files DIRECTLY in the folder (12 for `/2023` — months are folders).
+- `Album list` (+`additional=["thumbnail"]`, `offset/limit`) → `[]` on this account — **AWAITING-MANUAL-FIXTURES** (cover shape gets recorded when 「Mission Fixture」 exists).
+- `Person list` (+`additional=["thumbnail"]`) → `[]` — no faces in the synthetic library (user manual checklist).
 
 ### 4.7 `SYNO.Foto.Browse.Diff` (v7)
 
@@ -153,9 +165,9 @@ Filter keys for `list_with_filter` / `count_with_filter` / `Timeline get_with_fi
 | bogus version (`Browse.Item` v99) | **104** |
 | bogus API (`SYNO.Foto.DefinitelyNot`) | **102** |
 | `Browse.Item get id=[999999999]` | **success, empty list** (no error!) |
-| `Browse.Item get_exif id=999999999` | success (shape PENDING-INDEX) |
+| `Browse.Item get_exif id=999999999` | success (bad id is not an error — gateway maps empty/absent exif to 404; real shape §4.1) |
 | `Browse.Folder get id=999999999` | **642** (folder not found) |
-| `count_with_filter folder_filter=[999999999]` | success, `{count:0}` |
+| `count_with_filter folder_filter=[999999999]` | **success + WHOLE-LIBRARY count (bogus id silently ignored)** — empty-index round 1 read `{count:0}` which was just the then-empty library |
 | `Thumbnail get` bad id (HTTP) | **404, text/html body** |
 | scalar `album_id` on list_with_filter | **609** |
 | single-quoted string param | **120** |
@@ -179,9 +191,12 @@ Every real mirror API answers **error 801** for this account (no shared-space pe
 - **`CopyMove start` → 400 ALWAYS for this account** (live-exhaustively probed 2026-09-08): every version (1/2/3), transport (GET query / form POST / JSON body), param shape (plain + quoted JSON array, scalar, `folder_path` variant), with/without `overwrite`, any destination (including same-root). `start` with NO params returns the same 400; `status` works (599 for a bogus taskid) — the API is alive, its `start` is gated/broken for non-admin sessions on this build. Do NOT use.
 - **`Rename rename` (v2, `path` + `name` as JSON arrays) → ✅ works** with exactly the encodings CopyMove rejects. Used for the 2026-09-08 library relocation: the empty Photos-app folder was renamed aside (`/home/Photos` → `/home/zz-photos-app-empty`, app-created, still there, EMPTY) and the seeded root renamed into place (`/home/Photo` → `/home/Photos`) — zero deletions, library root now `/home/Photos` (D18).
 
-### 4.12 The crafted probe image (NOT on the NAS — re-create at the probe-kit re-run)
+### 4.12 The crafted probe image (re-created + re-probed 2026-09-08; deleted after)
 
-The 200×150 EXIF-offset probe image (`ZZ_probe_tiny_20230601_020000.jpg`, EXIF `DateTimeOriginal=2023:06:01 02:00:00` + `OffsetTimeOriginal=+08:00`) was uploaded to `/home/Photo/zz-probe-small/` on 2026-09-07 and **exact-path-deleted by that run's cleanup** (`zz-probe-small` + image gone — File-Station-verified 2026-09-08 by a full walk of all 120 month folders + top level; a `*probe*` recursive search also returns nothing). The PENDING-INDEX probes that need it (sub-240px originals, generating-thumb status, EXIF-offset month-bucket rule) require the probe-kit re-run to RE-CREATE it — `p_filestation.ts` now targets `/home/Photos/zz-probe-small` (D18 root). Once indexed it answers three open probes at once: sub-240px thumbnail behavior, generating-thumb HTTP status, and whether DSM subtracts EXIF offsets (`time` ≈ 2023-05-31 18:00Z ⇒ honored/May bucket vs 2023-06-01 02:00Z ⇒ ignored/June bucket) — plus the 23:30-local month-bucket rule via the boundary-item check in `p_timezone`.
+The 200×150 EXIF-offset probe image (`ZZ_probe_tiny_20230601_020000.jpg`, EXIF `DateTimeOriginal=2023:06:01 02:00:00` + `OffsetTimeOriginal=+08:00`, mtime = the same instant) was re-created at `/home/Photos/zz-probe-small/` by the 2026-09-08 runs and exact-path-deleted after probing. Findings from its full lifecycle:
+- **Index pickup ~20 s** after upload; **first-index `time` = real-epoch ÷ 1000** (the §4.1bis transient — captured live twice) and `additional.exif` = empty strings until the metadata pass corrects both. The EXIF-offset verdict (does DSM subtract `OffsetTimeOriginal`?) therefore stays **AWAITING-INDEX-PASS** — re-probe after a fresh upload has been indexed for hours (or on the next seeded refresh).
+- **Sub-240px thumbnails: 404 (text/html) for sm/m/xl in BOTH the generating state and the fully-ready state** (the item's `additional.thumbnail` reported `ready` for all three sizes while the GET still 404'd) — DSM does not upscale tiny originals.
+- `zz-probe-empty` (the persistent empty-folder UI fixture) lives at `/home/Photos/zz-probe-empty` post-relocation — CreateFolder tolerates its existence; validators rely on it.
 
 ---
 
@@ -193,48 +208,49 @@ The 200×150 EXIF-offset probe image (`ZZ_probe_tiny_20230601_020000.jpg`, EXIF 
 |---|---|---|
 | `id` | `id` | number |
 | `type` | `type` | photo\|video\|live pass-through |
-| `takenAt` | `time` | seconds; **local-time-encoded-as-UTC (D12)** — UTC formatting only |
+| `takenAt` | `time` | seconds; **local-time-encoded-as-UTC (D12, confirmed by the 23:41-in-May boundary item)** — UTC formatting only. Fresh uploads may carry the ÷1000 transient (§4.1bis) until DSM's metadata pass corrects them |
 | `folderId` | `folder_id` | number |
-| `cacheKey` | `additional.thumbnail.cache_key` | `{id}_{ts}` — immutable thumb key |
-| `thumb.sm/m/xl` | `additional.thumbnail.sm/m/xl` | `"ready"` ⇒ `true`; `broken`/`generating`/absent ⇒ `false` |
+| `cacheKey` | `additional.thumbnail.cache_key` | `{unit_id}_{ts}` — immutable thumb key |
+| `thumb.sm/m/xl` | `additional.thumbnail.sm/m/xl` | `"ready"` ⇒ `true`; `broken`/`generating`/absent ⇒ `false` (sub-240 originals: ready yet 404 — broken-image fallback) |
 | `width`/`height` | `additional.resolution.width/height` | optional |
 | `orientation` | `additional.orientation` | optional |
-| `rating` | PENDING-INDEX (`get additional` readability unknown — probe #8 of research) | optional field |
-| `duration` | `additional.video_meta` (shape PENDING-INDEX) | P1/video |
+| `rating` | **NOT readable via `get`/`list`** (no top-level key on this build) | filter/facet-only — no rating display in P0 |
+| `duration` | `additional.video_meta.duration` | **MILLISECONDS** — convert to seconds for the DTO |
 | — dropped | `filename`, `filesize`, `indexed_time`, `owner_user_id`, `additional.*` rest | never cross the DTO boundary (VAL-GW-002 negative list) |
 
-Gateway `additional` request set: `["thumbnail","resolution","orientation"]` (pages) / `+["exif","video_convert","video_meta","tag","description"]` where needed. Keyword pages come from `Search.Search list_item` rows — same mapping (fixture re-verified when populated).
+Gateway `additional` request set: `["thumbnail","resolution","orientation"]` (pages) / `+["exif","video_convert","video_meta","tag","description"]` where needed. Keyword pages come from `Search.Search list_item` rows — same mapping (verified populated: identical row shape). **`/api/original/:id` and the lightbox video download must map Asset.id → `additional.thumbnail.unit_id` before calling `Download`** (separate id space, §4.5).
 
-### Bucket ← `Browse.Timeline get` → `data.section[]`
+### Bucket ← `Browse.Timeline get(_with_filter)` → `data.section[].list[]`
 
 | DTO field | Official source |
 |---|---|
-| `year` / `month` / `count` | row fields (populated row shape PENDING-INDEX — mappers re-checked against `timeline-get.json` after the re-run) |
+| `year` / `month` | day-entry `year` / `month` |
+| `count` | Σ `item_count` over the month's day-entries — **after flattening `section[].list[]` and deduping by (year, month, day)** (mid-index duplicate transient, §4.2) |
 
-Fallback chain (PRD #6): `Timeline get_with_filter` → `Browse.Item list_basic_timeline_info_with_filter` → facet `time` + per-month `count_with_filter` (slow; risk note).
+Filtering: `get_with_filter time=[{start_time, end_time}]` with **`end_time` = last second of the wanted end day** (day-inclusive rule — §4.2 proven: end=May-31T23:59:59 → exact May 346; end=Jun-1 00:00 → 357 with June-1 bleed). Fallback chain from PRD #6 unnecessary (`list_basic_timeline_info_with_filter` works but 1.7 MB unfiltered; `RecentlyAdded` is not a bucket source).
 
 ### Facets ← `Search.Filter list` (v4)
 
 | DTO field | Official facet key | Mapping |
 |---|---|---|
-| `person[] {id,name,count,coverId?}` | `person` | `{id, name, item_count→count, cover→coverId}` |
-| `camera[] {id,name}` | `camera` | as-is |
-| `lens[] {id,name}` | `lens` | as-is |
-| `tag[] {id,name}` | `general_tag` | as-is |
-| `album[] {id,name,coverId?,coverCacheKey?,count?}` | `Browse.Album list` | cover fields from `additional.thumbnail` (shape PENDING-INDEX) |
-| `hasRating` | `'rating' in facets` | true on this build (key exists) |
+| `person[] {id,name,count,coverId?}` | `person` | `{id, name, item_count→count, cover→coverId}` (0 entries — no faces) |
+| `camera[] {id,name}` | `camera` | as-is (0 entries — AWAITING-FACET-RECOMPUTE) |
+| `lens[] {id,name}` | `lens` | as-is (0 entries — AWAITING-FACET-RECOMPUTE) |
+| `tag[] {id,name}` | `general_tag` | as-is (0 entries — AWAITING-FACET-RECOMPUTE) |
+| `album[] {id,name,coverId?,coverCacheKey?,count?}` | `Browse.Album list` | cover fields from `additional.thumbnail` (AWAITING-MANUAL-FIXTURES — no albums) |
+| `hasRating` | `'rating' in facets` | true on this build (value `[0]` = unrated present) |
 
 ### Filter → official params (encoding §4.8)
 
 | DTO field | Official param |
 |---|---|
-| `from`/`to` | `time=[{start_time,end_time}]` |
-| `folderId` (+`includeSub` if recursion confirmed) | `folder_filter=[id]` (recursion PENDING-INDEX; plain `folder_id` spelling also accepted on list) |
-| `albumIds` | `album_id=[…,…]` (JSON array — scalar ⇒ 609) |
-| `personIds` / `cameraIds` / `lensIds` / `tagIds` | `person=[…]` / `camera=[…]` / `lens=[…]` / `general_tag=[…]` |
-| `ratings` | `rating=[…]` (incl. `0` = unrated, semantics PENDING-INDEX) |
+| `from`/`to` | `time=[{start_time,end_time}]` — **`end_time` = last second of the wanted end day (day-inclusive rule, §4.2); honored on count_with_filter + list_with_filter + Timeline get_with_filter + list_basic_timeline_info_with_filter** |
+| `folderId` (+`includeSub`) | `folder_filter=[id]` — **RECURSIVE (confirmed)**; plain `folder_id` spelling is IGNORED on count_with_filter |
+| `albumIds` | `album_id=[…,…]` (JSON array — scalar ⇒ 609); real filtering AWAITING-MANUAL-FIXTURES |
+| `personIds` / `cameraIds` / `lensIds` / `tagIds` | `person=[…]` / `camera=[…]` / `lens=[…]` / `general_tag=[…]` (facet ids AWAITING-FACET-RECOMPUTE) |
+| `ratings` | `rating=[…]` — **`0` = unrated (confirmed: [0]=ALL on an unrated library, facet value `[0]`)** |
 | `itemType` | `item_type=[0|1]` (facet id: 0=photo, 1=video) |
-| `q` (non-empty) | routes to `Search.Search list_item/count_item` exclusively (D3); other conditions ignored |
+| `q` (non-empty) | routes to `Search.Search list_item/count_item` exclusively (D3); other conditions ignored; matches filenames only (§4.4) |
 
 ### Page / count
 
@@ -252,8 +268,14 @@ Fallback chain (PRD #6): `Timeline get_with_filter` → `Browse.Item list_basic_
 | D20 | 缩略图代理对 NAS 非 2xx/非图片响应一律按 404 处理（NAS 的 Thumbnail 404 是 text/html，不是 JSON envelope） | 实测 |
 | D21 | 会话并发：同账号第二个登录不中断首个会话（无 107）；网关仍按「每会话一个 sid」实现，119 唯一映射 401 | 实测 |
 | D22 | 过滤参数一律 JSON 数组（标量 `album_id` 被拒绝 609）；禁用单引号字符串（120） | 实测 |
+| D23 | **桶数据：`Timeline get(_with_filter)` 读 `data.section[].list[]`（日条目 {year,month,day,item_count}），聚合前先按 (y,m,d) 去重**（索引中途 DSM 分页重快照会产生重复日条目，总和膨胀——2026-09-08 实测 213,768 vs 20,066；终态无重复，去重恒等）。`time` 过滤的 end 边界按天包含：end_time 发「wanted end day 的 23:59:59」 | 实测（含边界判定：end=Jun-1 00:00 → 357，end=May-31 23:59:59 → 346 精确） |
+| D24 | **`Download.unit_id` / `Streaming.id` 使用 `additional.thumbnail.unit_id`（与 item.id 不同的 id 空间）**；cache_key 可省略；伪 id → HTTP 200 + JSON 117（嗅探 envelope，勿信状态码） | 实测：unit_id=[260729] 返回 item 自身文件；item id 空间返回错误 117 |
+| D25 | **`rating=[0]` = 未评分**（全部未评分库上 [0]=全部 20,066、[1..5]=0；facet 值 `[0]`）；`get`/`list` 行无 rating 字段 → 评分仅用于过滤/计数，P0 无星级展示 | 实测 |
+| D26 | **深分页 offset=20000 p50 = 1572 ms > 1 s ⇒ §5.3 按月降级模式启用**（注意：本机 NAS 基线 offset=0 也 ~1.5 s，深分页仅 +100 ms；门限按 PRD #10 绝对值执行）。limit 无截断（≤5000 实测），网关仍用 limit=200 | 实测（PRD #10） |
+| D27 | **缩略图陈旧保护在网关侧**：NAS 对错误/陈旧 cache_key 照样 200 返回当前缩略图（不校验），且响应无 Cache-Control——网关必须自行校验 cacheKey 并自设 immutable 头；子 240px 原图三种尺寸均 404（即使 DTO ready）→ 按损坏图占位 | 实测 |
+| D28 | **新导入可见性**：File Station 新上传 ~20 s 入索引，但首索引 `time` = epoch÷1000（1970 排尾）且 exif 为空串，元数据扫描数小时后修正——前端按原样展示（不伪造数据），60 s 桶刷新会看到修正后移动 | 实测（tiny 探针图两次捕获该瞬态） |
 
-*(PENDING-INDEX rows — deep-offset >1 s ⇒ §5.3 per-month degradation, rating=[0] semantics, folder_filter recursion, keyword surface, limit caps — get their §13 entries from the populated re-run of this kit.)*
+*(Honest-pending rows for the refresh passes: facet VALUES — camera/lens/general_tag/time entries + real facet ids + facet `time` bounds (AWAITING-FACET-RECOMPUTE); album list/filter/covers + rated-item counts (AWAITING-MANUAL-FIXTURES); EXIF-offset verdict on the fresh probe image (AWAITING-INDEX-PASS); Streaming quality ladder on a transcoded video (M3 re-probe).)*
 
 ---
 
@@ -261,24 +283,25 @@ Fallback chain (PRD #6): `Timeline get_with_filter` → `Browse.Item list_basic_
 
 | File | Answers |
 |---|---|
-| `api-info.json` | §1 version map |
-| `search-filter-list.json` | facet keys incl. `rating` (empty-index values) |
-| `item-list-bare.json` / `item-list-page.json` / `item-list-video-full-additional.json` | Item row shape (empty-index baselines; overwritten with populated pages on re-run) |
-| `item-get.json` / `item-get-exif.json` | get / get_exif shapes (PENDING-INDEX content) |
-| `timeline-get.json` / `timeline-get-with-filter.json` | **`data.section` key** + empty baseline |
-| `item-list-basic-timeline-info.json` / `-with-filter.json` / `recently-added-get-timeline.json` | bucket fallback candidates |
-| `search-count-item.json` / `search-list-item-keyword.json` / `search-list-item-grouped-month.json` / `search-suggest.json` | keyword surface |
-| `item-list-limit-caps.json` / `item-list-deep-offset-timings.json` | PRD #10 harness (values PENDING-INDEX) |
-| `filter-matrix-counts.json` | AND/OR matrix (values PENDING-INDEX) |
-| `folder-list.json` / `folder-list-children.json` / `folder-get.json` / `folder-count.json` | Folder shapes |
-| `album-list.json` / `person-list.json` | Album/Person shapes (manual fixture pending) |
-| `thumbnail-get-matrix.json` / `thumbnail-tiny-240.json` | Thumbnail matrix (PENDING-INDEX rows) |
-| `download-matrix.json` / `streaming-quality-matrix.json` | media probes (PENDING-INDEX) |
-| `diff-get-version.json` / `diff-get.json` | Diff shapes ✅ |
-| `error-codes.json` / `error-119-stale-sid.json` | error semantics ✅ |
+| `api-info.json` | §1 version map ✅ |
+| `search-filter-list.json` | facet keys incl. `rating:[0]` (values AWAITING-FACET-RECOMPUTE) |
+| `item-list-bare.json` / `item-list-page.json` / `item-list-video-full-additional.json` | **populated** Item row shapes (bare keys, gateway page, video_meta/video_convert full) |
+| `item-get.json` / `item-get-exif.json` | **populated** get (exif block, no rating key) / get_exif (`{list:[{exif:[{key,value}]}]}`) ✅ |
+| `timeline-get.json` / `timeline-get-with-filter.json` | **populated `data.section` chunks → day-entries** (366 KB; the mapper's ground truth) |
+| `item-list-basic-timeline-info.json` / `-with-filter.json` / `recently-added-get-timeline.json` | per-file fallback rows (20,066) / recency-blob verdict |
+| `search-count-item.json` / `search-list-item-keyword.json` / `search-list-item-grouped-month.json` / `search-suggest.json` | **populated keyword surface** (count=40, plain-item rows) |
+| `item-list-limit-caps.json` / `item-list-deep-offset-timings.json` | **populated PRD #10**: no truncation ≤5000; deep p50 1572 ms (§13 D26) |
+| `filter-time-window-counts.json` / `item-list-with-filter-time.json` | **time-filter honor + day-inclusive boundary evidence** |
+| `filter-matrix-counts.json` | rating semantics + whole-library counts (single-dim rows AWAITING-FACET-RECOMPUTE) |
+| `folder-list.json` / `folder-list-children.json` / `folder-get.json` / `folder-count.json` | **populated** Folder shapes (11 years, 12 months, get/count) |
+| `album-list.json` / `person-list.json` | empty states (AWAITING-MANUAL-FIXTURES / no faces) |
+| `thumbnail-get-matrix.json` / `thumbnail-tiny-240.json` | **populated** ready/stale/bad matrix (no Cache-Control, stale served) / sub-240 404s |
+| `download-matrix.json` / `streaming-quality-matrix.json` | unit-id evidence / streaming enum + 404 semantics |
+| `diff-get-version.json` / `diff-get.json` | Diff shapes ✅ (diff_version 43734, version_time ms) |
+| `error-codes.json` / `error-119-stale-sid.json` | error semantics ✅ (incl. count_with_filter bogus-folder whole-library) |
 | `fototeam-probes.json` | shared-space 801 semantics ✅ |
-| `filestation-info-getinfo.json` / `filestation-list-share.json` | FileStation surface ✅ |
-| `item-probe-tiny.json` / `timezone-boundary-item.json` / `timezone-offset-item.json` | crafted-image + D12 probes (PENDING-INDEX) |
+| `filestation-info-getinfo.json` / `filestation-list-share.json` | FileStation surface (list_share `[]` this run — round 1 saw `[home]`; do not rely on list_share) |
+| `item-probe-tiny.json` / `timezone-boundary-item.json` / `timezone-offset-item.json` | crafted-image lifecycle / **D12 boundary item (23:41-in-May)** / ÷1000 transient capture |
 
 ---
 
@@ -287,24 +310,24 @@ Fallback chain (PRD #6): `Timeline get_with_filter` → `Browse.Item list_basic_
 | §9 row | API_MAP section |
 |---|---|
 | 1 | §2 (login & session lifecycle) |
-| 2 | §3 row 2 + §4.3 (facet keys/rating) |
-| 3 | §3 row 3 + §4.3/§5 Filter |
+| 2 | §3 row 2 + §4.3 (facet keys, rating=[0]=unrated) |
+| 3 | §3 row 3 + §4.2 (time honored, day-inclusive) + §5 Filter |
 | 4 | §3 row 4 + §4.8 (album spellings, 609) |
-| 5 | §3 row 5 (count_with_filter `{count}`) |
-| 6 | §3 row 6 + §4.2 (`data.section`) |
-| 7 | §3 row 7 + §4.4 |
-| 8 | §3 row 8 (recursion pending) + §4.6 |
-| 9 | §3 row 9 + §4.5 (404 text/html) |
-| 10 | §3 row 10 (PENDING-INDEX; harness §7) |
-| 11 | §3 row 11 + §4.6/§5 Facets |
+| 5 | §3 row 5 (count_with_filter `{count}`, bogus-folder ignored) |
+| 6 | §3 row 6 + §4.2 (chunks → day-entries, dedupe, day-inclusive end) + §5 Bucket |
+| 7 | §3 row 7 + §4.4 (keyword = filenames, count=40, no bucket shape) |
+| 8 | §3 row 8 + §4.6 (folder_filter recursive ✓) |
+| 9 | §3 row 9 + §4.5 (ready/stale/404 matrix, no Cache-Control, sub-240) + D27 |
+| 10 | §3 row 10 + D26 (deep-offset p50 1572 ms → §5.3 on; caps ≤5000) |
+| 11 | §3 row 11 + §4.6/§5 Facets (AWAITING-MANUAL-FIXTURES) |
 | 12 | §3 row 12 (whitelist discipline) + §4.9 |
 
 ## 9. Re-running
 
 ```bash
 pnpm --filter synphoneo-tools build
-pnpm --filter synphoneo-tools probe                    # full kit (~7 min incl. index poll)
-pnpm --filter synphoneo-tools probe -- --only apiInfo,facets,filterMatrix,limits,timeline,keyword,thumbnail,download,streaming,timezone
+pnpm --filter synphoneo-tools probe                    # full kit (~10–15 min incl. tiny-image index poll)
+pnpm --filter synphoneo-tools probe -- --only apiInfo,facets,filterMatrix,limits,timeline,keyword,thumbnail,download,streaming,timezone,followup,d12boundary
 ```
 
-Serial calls only (NAS discipline ≤2 list-class); the runner logs in via the saved device token, scrubs sid/did/password/TOTP from every written byte, logs out, and writes `gateway/test/fixtures/*.json` + `.fixtures/probe-runs/<ts>/`. Update this file's PENDING-INDEX rows from the new summary — mappers in `gateway/src/mapping` follow API_MAP, never assumptions.
+Serial calls only (NAS discipline ≤2 list-class); the runner logs in via the saved device token, scrubs sid/did/password/TOTP from every written byte, logs out, and writes `gateway/test/fixtures/*.json` + `.fixtures/probe-runs/<ts>/`. `followup` closes the unit-id/get_exif/time-matrix/sub-240 gaps and re-creates the tiny probe image (cleanup runs at the end of every full run); `d12boundary` re-verifies the day-inclusive rule + D12 boundary item. Update this file's AWAITING-* rows from the new summary — mappers in `gateway/src/mapping` follow API_MAP, never assumptions.

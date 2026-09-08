@@ -1,3 +1,54 @@
 {
-  "list": []
+  "list": [
+    {
+      "id": 260945,
+      "filename": "IMG_20260828_233734.jpg",
+      "filesize": 64664,
+      "time": 1787960254,
+      "indexed_time": 1788890630360,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo"
+    },
+    {
+      "id": 260941,
+      "filename": "IMG_20260828_222857.jpg",
+      "filesize": 63613,
+      "time": 1787956137,
+      "indexed_time": 1788890629647,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo"
+    },
+    {
+      "id": 260926,
+      "filename": "IMG_20260828_191543.jpg",
+      "filesize": 60212,
+      "time": 1787944543,
+      "indexed_time": 1788890627222,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo"
+    },
+    {
+      "id": 260812,
+      "filename": "IMG_20260828_191122.jpg",
+      "filesize": 46504,
+      "time": 1787944282,
+      "indexed_time": 1788890609949,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo"
+    },
+    {
+      "id": 260932,
+      "filename": "IMG_20260828_160940.jpg",
+      "filesize": 51665,
+      "time": 1787933380,
+      "indexed_time": 1788890628307,
+      "owner_user_id": 2,
+      "folder_id": 10258,
+      "type": "photo"
+    }
+  ]
 }

@@ -1,17 +1,17 @@
 {
   "deepSamples": [
-    91,
-    100,
-    95,
-    92,
-    146
+    1640,
+    1540,
+    1531,
+    1572,
+    1599
   ],
   "baseSamples": [
-    96,
-    130,
-    122
+    1442,
+    1476,
+    1491
   ],
-  "deepP50": 95,
-  "baseP50": 122,
-  "itemsReturnedAtDeepOffset": 0
+  "deepP50": 1572,
+  "baseP50": 1476,
+  "itemsReturnedAtDeepOffset": 66
 }

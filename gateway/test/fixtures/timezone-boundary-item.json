@@ -1,0 +1,20 @@
+{
+  "id": 270596,
+  "filename": "IMG_20230528_234126.jpg",
+  "filesize": 63951,
+  "time": 1685317286,
+  "indexed_time": 1788891761244,
+  "owner_user_id": 2,
+  "folder_id": 10300,
+  "type": "photo",
+  "additional": {
+    "thumbnail": {
+      "m": "ready",
+      "xl": "ready",
+      "preview": "broken",
+      "sm": "ready",
+      "cache_key": "270380_1685317",
+      "unit_id": 270380
+    }
+  }
+}
