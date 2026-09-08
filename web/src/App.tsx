@@ -3,6 +3,7 @@ import './ui/tokens.css'
 import './App.css'
 import { setUnauthorizedHandler } from './api/client'
 import { LoginPage } from './features/auth/LoginPage'
+import { ReLoginDialog } from './features/auth/ReLoginDialog'
 import { TimelineGrid } from './features/timeline/TimelineGrid'
 import { TopBar } from './app/TopBar'
 import { useGlobalKeys } from './app/useGlobalKeys'
@@ -16,19 +17,23 @@ import { ToastHost } from './ui/Toast'
  * keys and the single-toast host appear. Dark tokens only, no UI library.
  * `.grid-area` stays THE scroll container — the timeline grid mounts into it
  * and resolves it as its own parent node.
+ *
+ * Session expiry (PRD §5.1, D4): a mid-session 401 opens the INLINE re-login
+ * dialog over the intact shell — the grid, scroll position, filters and an
+ * open lightbox survive; the failed request re-issues after re-login. No
+ * redirect, no silent re-login.
  */
 export default function App() {
   const authenticated = useAppStore((state) => state.authenticated)
+  const reloginOpen = useAppStore((state) => state.reloginOpen)
   const view = useAppStore((state) => state.view)
   const keywordRef = useRef<HTMLInputElement | null>(null)
   useGlobalKeys(keywordRef)
 
   useEffect(() => {
-    // Placeholder hook for the later inline re-login dialog (PRD §5.1 会话过期,
-    // D4 — the web-session-expiry feature replaces this body): a mid-session
-    // 401 tears the session down and returns to the login page. Never a
-    // silent re-login.
-    setUnauthorizedHandler(() => appActions.signOut())
+    // A mid-session 401 opens the inline re-login dialog (never signOut —
+    // that is the explicit 退出 path only, PRD §5.1 会话过期).
+    setUnauthorizedHandler(() => appActions.openRelogin())
     return () => {
       setUnauthorizedHandler(null)
     }
@@ -47,6 +52,7 @@ export default function App() {
       <TopBar keywordRef={keywordRef} />
       <main className="grid-area">{view === 'timeline' && <TimelineGrid />}</main>
       <ToastHost />
+      {reloginOpen && <ReLoginDialog />}
     </div>
   )
 }

@@ -9,6 +9,7 @@ import {
   getItems,
   login,
   logout,
+  notifyReloginSuccess,
   originalUrl,
   setUnauthorizedHandler,
   thumbUrl,
@@ -43,6 +44,14 @@ function stubFetch(implementation?: (...args: unknown[]) => Promise<Response>): 
   )
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
+}
+
+/** Releases the relogin gate and lets parked promises settle. */
+async function actNotify(): Promise<void> {
+  await Promise.resolve()
+  notifyReloginSuccess()
+  await Promise.resolve()
+  await Promise.resolve()
 }
 
 const emptyFilter: Filter = {
@@ -178,21 +187,108 @@ describe('api client', () => {
     expect(url).toBe('/health')
   })
 
-  describe('401 placeholder hook (setUnauthorizedHandler)', () => {
+  describe('401 → inline re-login re-issue (web-session-expiry, PRD §5.1 D4)', () => {
     afterEach(() => {
       setUnauthorizedHandler(null)
+      // Flush any relogin gate left open by a test so later suites start clean.
+      notifyReloginSuccess()
     })
 
-    it('fires the registered handler on a 401 from a data endpoint, then still rejects with ApiError', async () => {
-      stubFetch(async () => jsonResponse(401, { code: 401, message: '登录已过期，请重新登录' }))
+    it('parks a 401’d data request, fires the handler once, then re-fires the SAME request after notifyReloginSuccess (VAL-AUTH-013)', async () => {
+      const fetchDouble = stubFetch()
+      fetchDouble
+        .mockImplementationOnce(async () => jsonResponse(401, { code: 401, message: '登录已过期，请重新登录', nasCode: 119 }))
+        .mockImplementationOnce(async () => jsonResponse(200, { offset: 200, items: [{ id: 1 }] }))
       let fired = 0
       setUnauthorizedHandler(() => {
         fired += 1
       })
-      const error = (await getFacets('personal').catch((e: unknown) => e)) as ApiError
-      expect(error).toBeInstanceOf(ApiError)
-      expect(error.status).toBe(401)
+
+      let settled: { ok: boolean; value?: unknown; error?: unknown } = { ok: false }
+      const pending = getItems(emptyFilter, 200, 200).then(
+        (value) => (settled = { ok: true, value }),
+        (error: unknown) => (settled = { ok: false, error }),
+      )
+      // The failed request parks (does not reject) while the dialog flow runs.
+      await new Promise((resolve) => setTimeout(resolve, 0))
       expect(fired).toBe(1)
+      expect(settled.ok).toBe(false)
+
+      await actNotify()
+      await pending
+      expect(settled.ok).toBe(true)
+      expect((settled.value as { items: unknown[] }).items).toEqual([{ id: 1 }])
+      expect(fired).toBe(1) // handler fired exactly once for the one 401
+      // Exactly TWO transport calls: the failed one + the identical re-issue.
+      expect(fetchDouble).toHaveBeenCalledTimes(2)
+      const [url1, init1] = fetchDouble.mock.calls[0] as [string, RequestInit]
+      const [url2, init2] = fetchDouble.mock.calls[1] as [string, RequestInit]
+      expect(url1).toBe('/api/items')
+      expect(url2).toBe('/api/items')
+      expect(init1.body).toBe(init2.body) // identical Filter + offset + limit
+      // D4: no automatic login POST — only the user's dialog submit logs in.
+      for (const call of fetchDouble.mock.calls) {
+        expect(call[0]).not.toBe('/api/login')
+      }
+    })
+
+    it('re-fires exactly once even when the re-fired request 401s again — no loop (VAL-AUTH-013)', async () => {
+      const fetchDouble = stubFetch(async () =>
+        jsonResponse(401, { code: 401, message: '登录已过期，请重新登录' }),
+      )
+      let fired = 0
+      setUnauthorizedHandler(() => {
+        fired += 1
+      })
+
+      const pending = getFacets('personal')
+      await Promise.resolve()
+      await actNotify()
+      await expect(pending).rejects.toMatchObject({ status: 401 })
+      expect(fetchDouble).toHaveBeenCalledTimes(2) // original + one re-issue
+      expect(fired).toBe(2) // the second 401 re-opens the dialog (handler fires again)
+    })
+
+    it('parks concurrent 401’d requests on one gate; a single notify re-fires all of them', async () => {
+      const fetchDouble = stubFetch()
+      fetchDouble
+        .mockImplementationOnce(async () => jsonResponse(401, { code: 401, message: '登录已过期，请重新登录' }))
+        .mockImplementationOnce(async () => jsonResponse(401, { code: 401, message: '登录已过期，请重新登录' }))
+        .mockImplementationOnce(async () => jsonResponse(200, { total: 11 }))
+        .mockImplementationOnce(async () => jsonResponse(200, { total: 12 }))
+      setUnauthorizedHandler(() => {})
+
+      const first = getCount(emptyFilter)
+      const second = getCount(emptyFilter)
+      await Promise.resolve()
+      await actNotify()
+      await expect(first).resolves.toEqual({ total: 11 })
+      await expect(second).resolves.toEqual({ total: 12 })
+      expect(fetchDouble).toHaveBeenCalledTimes(4)
+    })
+
+    it('rejects an aborted parked request with AbortError and never re-fires', async () => {
+      const fetchDouble = stubFetch(async () =>
+        jsonResponse(401, { code: 401, message: '登录已过期，请重新登录' }),
+      )
+      setUnauthorizedHandler(() => {})
+      const controller = new AbortController()
+
+      const pending = getBuckets(emptyFilter, controller.signal)
+      await Promise.resolve()
+      controller.abort()
+      await actNotify()
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      expect(fetchDouble).toHaveBeenCalledTimes(1) // no re-issue after abort
+    })
+
+    it('does NOT park when no handler is registered (headless/test fallback)', async () => {
+      stubFetch(async () => jsonResponse(401, { code: 401, message: '登录已过期，请重新登录' }))
+      await expect(getFacets('personal')).rejects.toMatchObject({ status: 401 })
+    })
+
+    it('a notify with no parked requests is a no-op', async () => {
+      expect(() => notifyReloginSuccess()).not.toThrow()
     })
 
     it('does NOT fire for a 401 from /api/login (a disabled account renders copy, no session teardown)', async () => {

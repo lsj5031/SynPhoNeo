@@ -34,6 +34,19 @@ export interface AppState {
    * hint; a live HttpOnly cookie + any API call confirm or 401-flip it.
    */
   authenticated: boolean
+  /**
+   * Inline re-login dialog (PRD §5.1 会话过期): a mid-session 401 opens it
+   * OVER the intact main view — no redirect, no teardown (VAL-AUTH-012,
+   * VAL-UI-010). Not a session gate: `authenticated` stays true while it's
+   * open and the grid/scroll/filters/lightbox survive behind it.
+   */
+  reloginOpen: boolean
+  /**
+   * Bumped after every successful dialog re-login: the grid clears
+   * session-failure broken-thumbnail marks so cells retry exactly once
+   * (VAL-AUTH-013 — no broken-image loops).
+   */
+  sessionEpoch: number
 }
 
 function readAccountName(): string | null {
@@ -52,6 +65,8 @@ const store = createStore<AppState>({
   totalCount: null,
   accountName: readAccountName(),
   authenticated: readSessionHint(),
+  reloginOpen: false,
+  sessionEpoch: 0,
 })
 
 /** Selector hook for components. Selectors must return primitives/stable refs. */
@@ -103,7 +118,11 @@ export const appActions = {
     else clearSessionHint()
     store.setState(() => ({ authenticated }))
   },
-  /** Tear down session-scoped state after POST /api/logout (or a 401 hook). */
+  /**
+   * Tear down session-scoped state after POST /api/logout (the explicit
+   * 退出 path — a mid-session 401 must NOT reach here: it opens the inline
+   * re-login dialog instead and the main view stays mounted).
+   */
   signOut(): void {
     appActions.setAccountName(null)
     appActions.setAuthenticated(false)
@@ -112,6 +131,19 @@ export const appActions = {
       keyword: '',
       totalCount: null,
       view: 'timeline',
+      reloginOpen: false,
     }))
+  },
+  /** Mid-session 401 (PRD §5.1): show the inline dialog over the intact view. */
+  openRelogin(): void {
+    store.setState(() => ({ reloginOpen: true }))
+  },
+  /** Successful dialog re-login: close the dialog. */
+  closeRelogin(): void {
+    store.setState(() => ({ reloginOpen: false }))
+  },
+  /** Re-login succeeded: the grid retries session-failure broken thumbs once. */
+  bumpSessionEpoch(): void {
+    store.setState((prev) => ({ sessionEpoch: prev.sessionEpoch + 1 }))
   },
 }

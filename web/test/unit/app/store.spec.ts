@@ -135,6 +135,42 @@ describe('app store', () => {
     })
   })
 
+  describe('relogin slice (web-session-expiry, PRD §5.1 D4)', () => {
+    it('defaults to a closed dialog and epoch 0', async () => {
+      const { appStore } = await importStore()
+      expect(appStore.getState().reloginOpen).toBe(false)
+      expect(appStore.getState().sessionEpoch).toBe(0)
+    })
+
+    it('openRelogin/closeRelogin toggle the inline dialog flag without touching the session gate', async () => {
+      const { appStore, appActions } = await importStore()
+      appActions.setAuthenticated(true)
+      appActions.openRelogin()
+      expect(appStore.getState().reloginOpen).toBe(true)
+      expect(appStore.getState().authenticated).toBe(true) // the main view stays mounted
+      appActions.closeRelogin()
+      expect(appStore.getState().reloginOpen).toBe(false)
+      expect(appStore.getState().authenticated).toBe(true)
+    })
+
+    it('bumpSessionEpoch increments monotonically (grid thumb-retry signal)', async () => {
+      const { appStore, appActions } = await importStore()
+      appActions.bumpSessionEpoch()
+      expect(appStore.getState().sessionEpoch).toBe(1)
+      appActions.bumpSessionEpoch()
+      expect(appStore.getState().sessionEpoch).toBe(2)
+    })
+
+    it('signOut closes the dialog (explicit logout path resets the slice too)', async () => {
+      const { appStore, appActions } = await importStore()
+      appActions.setAuthenticated(true)
+      appActions.openRelogin()
+      appActions.signOut()
+      expect(appStore.getState().reloginOpen).toBe(false)
+      expect(appStore.getState().authenticated).toBe(false)
+    })
+  })
+
   it('notifies subscribers only when state actually changes', async () => {
     const { appStore, appActions } = await importStore()
     let calls = 0

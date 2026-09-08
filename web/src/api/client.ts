@@ -35,11 +35,12 @@ export class ApiError extends Error {
 const JSON_HEADERS = { 'content-type': 'application/json' }
 
 /**
- * Placeholder hook for session expiry (PRD §5.1; the inline re-login dialog is
- * the later web-session-expiry feature): every 401 from a non-login endpoint
- * surfaces here. The app registers a handler that tears the session down and
- * returns to the login page — never a silent re-login (D4). Non-blocking: the
- * request still rejects with ApiError, so callers fail gracefully.
+ * Session-expiry hook (PRD §5.1, D4): every 401 from a non-login endpoint
+ * surfaces here — the app opens the INLINE re-login dialog over the intact
+ * view. Never a silent re-login: no credential material exists in the browser
+ * beyond the HttpOnly cookie, and no /api/login POST happens without the
+ * user's dialog submit (VAL-AUTH-014). Non-blocking: the request parks (see
+ * below) instead of rejecting, so callers simply wait out the dialog.
  */
 let unauthorizedHandler: (() => void) | null = null
 
@@ -47,7 +48,34 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+/**
+ * Relogin gate (web-session-expiry): a 401'd request parks on this promise
+ * while the inline dialog is up; the dialog's successful login resolves it
+ * and every parked request re-fires ONCE with the renewed session cookie
+ * (VAL-AUTH-013 — same endpoint, same params, at most one re-issue). A
+ * re-fired request that 401s again rejects instead of looping.
+ */
+let reloginGate: Promise<void> | null = null
+let releaseRelogin: (() => void) | null = null
+
+function awaitRelogin(): Promise<void> {
+  if (reloginGate === null) {
+    reloginGate = new Promise<void>((resolve) => {
+      releaseRelogin = resolve
+    })
+  }
+  return reloginGate
+}
+
+/** Called by the re-login dialog after a successful login. */
+export function notifyReloginSuccess(): void {
+  const release = releaseRelogin
+  reloginGate = null
+  releaseRelogin = null
+  release?.()
+}
+
+async function requestJson<T>(url: string, init?: RequestInit, reissued = false): Promise<T> {
   let response: Response
   try {
     response = await fetch(url, { credentials: 'same-origin', ...init })
@@ -65,8 +93,21 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     // A 401 mid-session means the gateway session died. Login responses are
     // exempt: a login 401 (账号被停用) renders its copy on the login page and
-    // must not trigger session teardown.
-    if (response.status === 401 && !url.startsWith('/api/login')) unauthorizedHandler?.()
+    // must not trigger the re-login flow.
+    if (response.status === 401 && !url.startsWith('/api/login')) {
+      const handler = unauthorizedHandler
+      handler?.()
+      // Park until the inline dialog's successful login, then re-issue the
+      // EXACT request once (PRD §5.1: 重登成功后重发失败的那个请求). Without a
+      // registered handler there is no dialog to wait for — reject as before.
+      if (handler !== null && !reissued) {
+        await awaitRelogin()
+        if (init?.signal?.aborted) {
+          throw new DOMException('The request was aborted', 'AbortError')
+        }
+        return requestJson<T>(url, init, true)
+      }
+    }
     const envelope = body as { message?: string; nasCode?: number } | null
     throw new ApiError(
       response.status,

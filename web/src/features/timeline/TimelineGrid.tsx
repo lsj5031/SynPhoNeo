@@ -116,6 +116,20 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const erroredAssets = useRef(new Map<number, Asset>())
   const [, brokenTick] = useReducer((tick: number) => tick + 1, 0)
 
+  // Session re-login (PRD §5.1): a successful inline-dialog re-login bumps
+  // the epoch — clear the session-failure broken marks so those cells mount
+  // fresh <img> elements and retry exactly once (VAL-AUTH-013: the 401 was
+  // never cached, no broken-image loop). The re-issued DATA requests need no
+  // help here: the api client parks them on the relogin gate transparently.
+  const sessionEpoch = useAppStore((state) => state.sessionEpoch)
+  const epochRef = useRef(sessionEpoch)
+  useEffect(() => {
+    if (epochRef.current === sessionEpoch) return
+    epochRef.current = sessionEpoch
+    erroredAssets.current.clear()
+    brokenTick()
+  }, [sessionEpoch])
+
   // Lightbox open state: the GLOBAL offset of the clicked cell (the sparse
   // engine's takentime-desc order — navigation crosses month sections and
   // continues into freshly fetched pages, PRD §5.6).

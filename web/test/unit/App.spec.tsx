@@ -130,16 +130,26 @@ describe('App shell', () => {
       expect(document.querySelector('.login-card')).toBeNull()
     })
 
-    it('the 401 placeholder hook tears the session down to the login page (VAL-AUTH-012 seam)', () => {
+    it('a mid-session 401 opens the INLINE re-login dialog; the shell stays mounted (VAL-AUTH-012 seam)', () => {
       renderShell()
       expect(document.querySelector('.topbar')).toBeTruthy()
       const handler = capturedUnauthorized
       if (handler === null) throw new Error('App did not register the unauthorized handler')
       act(() => handler())
-      expect(appStore.getState().authenticated).toBe(false)
-      expect(localStorage.getItem('synphoneo.session')).toBeNull()
-      expect(document.querySelector('.login-card')).toBeTruthy()
-      expect(document.querySelector('.topbar')).toBeNull()
+      // The session is NOT torn down: the main view (top bar + grid area)
+      // stays mounted behind the dialog; no redirect to the login page.
+      expect(appStore.getState().reloginOpen).toBe(true)
+      expect(appStore.getState().authenticated).toBe(true)
+      expect(localStorage.getItem('synphoneo.session')).toBe('1')
+      expect(document.querySelector('.topbar')).toBeTruthy()
+      expect(document.querySelector('.grid-area')).toBeTruthy()
+      // No full-page login swap — the login PAGE (wrapper) never renders.
+      expect(document.querySelector('.login-page')).toBeNull()
+      expect(screen.getByRole('dialog', { name: '登录已过期' })).toBeTruthy()
+      // Closing the dialog returns to the untouched shell.
+      act(() => appActions.closeRelogin())
+      expect(screen.queryByRole('dialog', { name: '登录已过期' })).toBeNull()
+      expect(document.querySelector('.topbar')).toBeTruthy()
     })
   })
 

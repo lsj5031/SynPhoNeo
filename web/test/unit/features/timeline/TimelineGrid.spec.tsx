@@ -5,7 +5,7 @@ import { SparseListEngine } from '../../../../src/features/timeline/engine'
 import { GAP, HEADER, computeLayout, PAGE_SIZE } from '../../../../src/features/timeline/layout'
 import { TimelineGrid } from '../../../../src/features/timeline/TimelineGrid'
 import type { Asset, Bucket } from '../../../../src/api/types'
-import { appStore } from '../../../../src/app/store'
+import { appActions, appStore } from '../../../../src/app/store'
 import { boundaryBuckets, makeAssets } from './fixtures'
 
 /**
@@ -284,6 +284,32 @@ describe('TimelineGrid — cell rules (VAL-TL-015/019/017, VAL-UI-018)', () => {
       expect(document.querySelector('.cell-broken')).toBeNull()
     })
     // And a SECOND failure on the new object breaks it again (no auto-heal).
+    const img2 = document.querySelector('.grid-cell img') as HTMLImageElement
+    fireEvent.error(img2)
+    await waitFor(() => expect(document.querySelector('.cell-broken')).toBeTruthy())
+  })
+
+  it('a session-expiry broken mark recovers after the re-login epoch bump (VAL-AUTH-013, no broken-image loop)', async () => {
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    // Thumbs failing with the dead session (401/error) mark their cells broken.
+    const img = document.querySelector('.grid-cell img') as HTMLImageElement
+    fireEvent.error(img)
+    await waitFor(() => expect(document.querySelector('.cell-broken')).toBeTruthy())
+
+    // Re-login success bumps the session epoch: marks clear and the cells
+    // re-attempt ONCE (fresh <img> mount — the 401 response was never cached).
+    await act(async () => {
+      appActions.bumpSessionEpoch()
+    })
+    await waitFor(() => {
+      expect(document.querySelector('.grid-cell img')).toBeTruthy()
+      expect(document.querySelector('.cell-broken')).toBeNull()
+    })
+    // A genuinely broken thumb re-marks immediately after its single retry.
     const img2 = document.querySelector('.grid-cell img') as HTMLImageElement
     fireEvent.error(img2)
     await waitFor(() => expect(document.querySelector('.cell-broken')).toBeTruthy())
