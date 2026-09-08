@@ -172,6 +172,10 @@ export class SparseListEngine {
     this.itemAbort = null
     this.bucketAbort?.abort()
     this.bucketAbort = null
+    // The aborted pull's single-flight promise is dead (its result is
+    // discarded on abort) — drop it so this re-pull actually starts a fresh
+    // request instead of awaiting a promise that will never apply.
+    this.bucketPromise = null
     this.inflight.clear()
     this.shortPageRetried.clear()
     this.clearSettle()

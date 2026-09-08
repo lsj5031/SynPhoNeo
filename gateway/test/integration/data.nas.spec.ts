@@ -101,7 +101,7 @@ d('gateway data endpoints against the REAL NAS (seeded 20k library)', () => {
     expect(page.items.length).toBe(50)
 
     const allowed = new Set([
-      'id', 'type', 'takenAt', 'folderId', 'cacheKey', 'thumb', 'width', 'height', 'orientation', 'rating', 'duration',
+      'id', 'filename', 'type', 'takenAt', 'folderId', 'cacheKey', 'thumb', 'width', 'height', 'orientation', 'rating', 'duration',
     ])
     for (const item of page.items) {
       const keys = Object.keys(item)

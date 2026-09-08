@@ -1,0 +1,60 @@
+/* Timeline grid (PRD §6.1/§7.5): equal squares, gap 2px (--gap token),
+   placeholder #222 without shimmer, sticky 28px month headers.
+   Forbidden here: animations, transitions, hover overlays, hover zoom. */
+
+.timeline-content {
+  position: relative;
+  width: 100%;
+}
+
+/* Absolutely-positioned month band; the sticky header pins to the scroll
+   container for exactly the section's height (sticks, then scrolls away). */
+.month-section {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+.month-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  /* 28px — PRD §6.2/§7.1 (layout.ts HEADER constant). */
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: var(--font-size-aux);
+  user-select: none;
+}
+
+.grid-cell {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: var(--placeholder);
+  cursor: pointer;
+}
+
+.grid-cell.is-placeholder {
+  cursor: default;
+}
+
+/* Item cells are click targets even before/broken thumbs (VAL-TL-017). */
+.grid-cell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cell-broken {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}

@@ -14,6 +14,7 @@ describe('mapAssetRow — recorded fixtures (VAL-GW-002)', () => {
     const { asset } = mapAssetRow(pageFixture.list[0])
     expect(asset).toEqual({
       id: 260945,
+      filename: 'IMG_20260828_233734.jpg', // D30: display filename (PRD §7.8)
       type: 'photo',
       takenAt: 1787960254,
       folderId: 10258,
@@ -23,15 +24,24 @@ describe('mapAssetRow — recorded fixtures (VAL-GW-002)', () => {
       height: 480,
       orientation: 1,
     })
-    // No raw official fields cross the DTO boundary:
+    // No raw official fields cross the DTO boundary (D30 exception: filename):
     const keys = Object.keys(asset).sort()
     expect(keys).toEqual(
-      ['cacheKey', 'folderId', 'height', 'id', 'orientation', 'takenAt', 'thumb', 'type', 'width'],
+      ['cacheKey', 'filename', 'folderId', 'height', 'id', 'orientation', 'takenAt', 'thumb', 'type', 'width'],
     )
     const flat = JSON.stringify(asset)
-    for (const leaked of ['filename', 'filesize', 'indexed_time', 'owner_user_id', 'additional']) {
+    for (const leaked of ['filesize', 'indexed_time', 'owner_user_id', 'additional']) {
       expect(flat).not.toContain(leaked)
     }
+  })
+
+  it('D30: filename passes through as a display string, empty when absent', () => {
+    for (const row of [...pageFixture.list, ...keywordFixture.list]) {
+      const { asset } = mapAssetRow(row)
+      expect(typeof asset.filename).toBe('string')
+      expect(asset.filename.length).toBeGreaterThan(0)
+    }
+    expect(mapAssetRow({ id: 1, type: 'photo', time: 1, folder_id: 2 }).asset.filename).toBe('')
   })
 
   it('never carries a rating field (D25 — rows have none, none is synthesized)', () => {

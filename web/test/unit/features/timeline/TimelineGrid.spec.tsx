@@ -1,0 +1,328 @@
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { SparseListEngine } from '../../../../src/features/timeline/engine'
+import { GAP, HEADER, computeLayout, PAGE_SIZE } from '../../../../src/features/timeline/layout'
+import { TimelineGrid } from '../../../../src/features/timeline/TimelineGrid'
+import type { Asset, Bucket } from '../../../../src/api/types'
+import { appStore } from '../../../../src/app/store'
+import { boundaryBuckets, makeAssets } from './fixtures'
+
+/**
+ * Timeline grid component (PRD §5.2/§6.1/§7.5) against a REAL SparseListEngine
+ * fed with injected fetch doubles (D15: transport doubles only). jsdom cannot
+ * measure layout — the container's client dimensions are stubbed, and the
+ * geometry-sensitive rules (gap 2px, sticky, cell size) are CSS-file asserts
+ * here plus agent-browser computed-style checks in the feature handoff.
+ */
+
+const GRID_CSS = readFileSync('src/features/timeline/timelineGrid.css', 'utf8')
+
+function allReady(assets: Asset[]): Asset[] {
+  return assets.map((asset) => ({ ...asset, thumb: { sm: true, m: true, xl: true } }))
+}
+
+function stubContainer(width: number, height: number): HTMLDivElement {
+  const el = document.createElement('div')
+  Object.defineProperty(el, 'clientWidth', { value: width, configurable: true })
+  Object.defineProperty(el, 'clientHeight', { value: height, configurable: true })
+  document.body.appendChild(el)
+  return el
+}
+
+function setState(state: Partial<{ density: 120 | 160 | 240; keyword: string; totalCount: number | null; view: 'timeline' | 'folder' }>): void {
+  act(() => {
+    appStore.setState(() => ({ density: 160, keyword: '', keywordDraft: '', totalCount: null, view: 'timeline', ...state }))
+  })
+}
+
+interface Harness {
+  engine: SparseListEngine
+  container: HTMLDivElement
+  bucketCalls: number
+  itemCalls: { offset: number; limit: number }[]
+  resolveBuckets: (buckets: Bucket[]) => void
+}
+
+function mountGrid(options: {
+  assetsForPage?: (offset: number, limit: number) => Asset[] | Promise<Asset[]>
+  density?: 120 | 160 | 240
+  width?: number
+  height?: number
+  onOpenAsset?: (asset: Asset) => void
+} = {}): Harness {
+  const {
+    assetsForPage = (offset, limit) => allReady(makeAssets(offset, limit)),
+    density = 160,
+    width = 1200,
+    height = 800,
+    onOpenAsset,
+  } = options
+  // The grid resolves its scroll container as its own parent node — the
+  // stubbed container doubles as the testing-library render container.
+  const container = stubContainer(width, height)
+  const harness: Harness = {
+    engine: null as unknown as SparseListEngine,
+    container,
+    bucketCalls: 0,
+    itemCalls: [],
+    resolveBuckets: () => {},
+  }
+  let resolveBuckets: (buckets: Bucket[]) => void = () => {}
+  const bucketsPromise = new Promise<Bucket[]>((resolve) => {
+    resolveBuckets = resolve
+  })
+  const engine = new SparseListEngine(
+    {
+      fetchBuckets: () => {
+        harness.bucketCalls += 1
+        return bucketsPromise
+      },
+      fetchItems: (offset, limit) => {
+        harness.itemCalls.push({ offset, limit })
+        return Promise.resolve(assetsForPage(offset, limit))
+      },
+    },
+    { gap: GAP, header: HEADER },
+  )
+  harness.engine = engine
+  harness.resolveBuckets = resolveBuckets
+  setState({ density })
+  render(<TimelineGrid createEngine={() => engine} onOpenAsset={onOpenAsset} />, { container })
+  return harness
+}
+
+/** Descending-order fixture small enough for one window (VAL-TL-004). */
+const descendingBuckets: Bucket[] = [
+  { year: 2024, month: 1, count: 13 },
+  { year: 2023, month: 12, count: 7 },
+  { year: 2023, month: 11, count: 5 },
+  { year: 2023, month: 10, count: 0 },
+]
+
+beforeEach(() => {
+  setState({})
+})
+
+afterEach(() => {
+  cleanup()
+  document.body.innerHTML = ''
+  setState({})
+})
+
+describe('TimelineGrid — load order (VAL-TL-001/002)', () => {
+  it('fetches buckets first and fires NO items request before buckets resolve', async () => {
+    const h = mountGrid()
+    expect(h.bucketCalls).toBe(1)
+    expect(h.itemCalls).toEqual([])
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(h.itemCalls.length).toBeGreaterThan(0))
+    // First page request starts at offset 0 with the 200-item page size.
+    expect(h.itemCalls[0]).toEqual({ offset: 0, limit: PAGE_SIZE })
+  })
+
+  it('renders placeholder squares + section headers + full scroll height before items land', async () => {
+    const h = mountGrid({ assetsForPage: () => new Promise<Asset[]>(() => {}) }) // items never land
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.month-header').length).toBeGreaterThan(0))
+    const content = document.querySelector('.timeline-content') as HTMLElement
+    const expected = computeLayout(boundaryBuckets, Math.floor(1200 / (160 + GAP)), 160, GAP, HEADER).totalHeight
+    expect(content.style.height).toBe(`${expected}px`)
+    // Viewport ±1 screen → placeholders visible, zero images yet (VAL-UI-007).
+    expect(document.querySelectorAll('.grid-cell.is-placeholder').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.grid-cell img').length).toBe(0)
+  })
+
+  it('publishes the bucket-sum total to the app store (「约 N 项」)', async () => {
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(appStore.getState().totalCount).toBe(boundaryBuckets.reduce((sum, b) => sum + b.count, 0)))
+  })
+})
+
+describe('TimelineGrid — sections (VAL-TL-003/004/005)', () => {
+  it('renders headers in descending bucket order with exact copy and counts', async () => {
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets(descendingBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.month-header').length).toBe(4))
+    const headers = Array.from(document.querySelectorAll('.month-header')).map((el) => el.textContent)
+    expect(headers).toEqual([
+      '2024 年 1 月 · 13 项',
+      '2023 年 12 月 · 7 项',
+      '2023 年 11 月 · 5 项',
+      // Zero-count bucket: header renders, cells do not.
+      '2023 年 10 月 · 0 项',
+    ])
+  })
+
+  it('renders exactly count cells for a section fully inside the window', async () => {
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    const section = document.querySelector('.month-section[data-year="2023"][data-month="12"]') as HTMLElement
+    expect(section).toBeTruthy()
+    expect(section.querySelectorAll('.grid-cell').length).toBe(7)
+    expect(section.querySelector('.month-header')?.textContent).toBe('2023 年 12 月 · 7 项')
+  })
+
+  it('a month with count < cols renders exactly count cells, no fillers (VAL-TL-028)', async () => {
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets([{ year: 2017, month: 1, count: 3 }])
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell').length).toBe(3))
+    const cols = [...document.querySelectorAll('.grid-cell')].map((c) => (c as HTMLElement).style.left)
+    expect(cols).toEqual(['0px', `${160 + GAP}px`, `${2 * (160 + GAP)}px`])
+  })
+
+  it('keyword pseudo-bucket (0/0 sentinel) renders no month header (API_MAP §5)', async () => {
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets([{ year: 0, month: 0, count: 40 }])
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell').length).toBeGreaterThan(0))
+    expect(document.querySelector('.month-header')).toBeNull()
+  })
+})
+
+describe('TimelineGrid — cell rules (VAL-TL-015/019/017, VAL-UI-018)', () => {
+  it('uses the sm tier at density 160 and m at 240; never xl or original', async () => {
+    const h = mountGrid({ density: 160 })
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    for (const img of Array.from(document.querySelectorAll('.grid-cell img')) as HTMLImageElement[]) {
+      expect(img.src).toContain('/api/thumb/')
+      expect(img.src).toMatch(/\/sm$/)
+    }
+    // Density → 240: cell > 200 → m tier.
+    setState({ density: 240 })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img[src$="/m"]').length).toBeGreaterThan(0))
+    const allSrcs = Array.from(document.querySelectorAll('.grid-cell img')).map((img) => (img as HTMLImageElement).src)
+    expect(allSrcs.length).toBeGreaterThan(0)
+    for (const src of allSrcs) {
+      expect(src).not.toMatch(/\/xl$/)
+      expect(src).not.toContain('/api/original')
+    }
+  })
+
+  it('every img carries alt = filename and decoding = async (VAL-TL-019)', async () => {
+    const h = mountGrid()
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    const imgs = Array.from(document.querySelectorAll('.grid-cell img')) as HTMLImageElement[]
+    for (const img of imgs) {
+      expect(img.alt).toMatch(/^IMG_\d+\.jpg$/)
+      expect(img.getAttribute('decoding')).toBe('async')
+    }
+    const idFromSrc = Number(new URL(imgs[0].src).pathname.split('/')[3])
+    const expected = makeAssets(0, PAGE_SIZE).find((asset) => asset.id === idFromSrc)
+    expect(imgs[0].alt).toBe(expected?.filename)
+  })
+
+  it('a failed thumbnail shows the muted broken icon and keeps the cell clickable (VAL-TL-017)', async () => {
+    const onOpen = vi.fn()
+    const h = mountGrid({ onOpenAsset: onOpen })
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    const img = document.querySelector('.grid-cell img') as HTMLImageElement
+    const cell = img.closest('.grid-cell') as HTMLElement
+    fireEvent.error(img)
+    await waitFor(() => expect(document.querySelector('.cell-broken')).toBeTruthy())
+    // Still a clickable button wired to the open contract.
+    fireEvent.click(cell)
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('TimelineGrid — density and scroll mechanics', () => {
+  it('recomputes columns per cols = floor(width / (cell + gap)) on density change (VAL-TL-013)', async () => {
+    const container = stubContainer(1200, 800)
+    const engine = new SparseListEngine(
+      {
+        fetchBuckets: () => Promise.resolve(boundaryBuckets),
+        fetchItems: (offset, limit) => Promise.resolve(allReady(makeAssets(offset, limit))),
+      },
+      { gap: GAP, header: HEADER },
+    )
+    const setMetrics = vi.spyOn(engine, 'setMetrics')
+    setState({ density: 160 })
+    render(<TimelineGrid createEngine={() => engine} />, { container })
+    await waitFor(() => expect(document.querySelectorAll('.month-header').length).toBeGreaterThan(0))
+    setMetrics.mockClear()
+    setState({ density: 240 })
+    // 1200 / (240 + 2) → floor(4.96) = 4
+    expect(setMetrics).toHaveBeenCalledWith(4, 240)
+  })
+
+  it('coalesces scroll events into one rAF update and never builds an IntersectionObserver (VAL-TL-024)', async () => {
+    const container = stubContainer(1200, 800)
+    const engine = new SparseListEngine(
+      {
+        fetchBuckets: () => Promise.resolve(boundaryBuckets),
+        fetchItems: (offset, limit) => Promise.resolve(allReady(makeAssets(offset, limit))),
+      },
+      { gap: GAP, header: HEADER },
+    )
+    render(<TimelineGrid createEngine={() => engine} />, { container })
+    await waitFor(() => expect(document.querySelectorAll('.month-header').length).toBeGreaterThan(0))
+
+    const observerObserve = vi.fn()
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame')
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe = observerObserve
+        unobserve = vi.fn()
+        disconnect = vi.fn()
+      },
+    )
+    try {
+      rafSpy.mockClear()
+      for (let i = 0; i < 5; i++) {
+        container.scrollTop = 100 + i
+        container.dispatchEvent(new Event('scroll'))
+      }
+      expect(rafSpy).toHaveBeenCalledTimes(1) // rAF batching
+      expect(observerObserve).not.toHaveBeenCalled() // no per-cell observers
+    } finally {
+      vi.unstubAllGlobals()
+      rafSpy.mockRestore()
+    }
+    // Flush the pending rAF inside act so no update lands after the test.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+  })
+})
+
+describe('TimelineGrid — grid CSS rules (geometry verified live via agent-browser)', () => {
+  // Strip /* */ comments so the forbidden-pattern sweep only sees real rules.
+  const cssRules = GRID_CSS.replace(/\/\*[\s\S]*?\*\//g, '')
+
+  it('stylesheet: sticky 28px header, #222 placeholder, cover fit, no animations/transitions', () => {
+    expect(cssRules).toMatch(/\.month-header\s*{[^}]*position: sticky/)
+    expect(cssRules).toMatch(/\.month-header\s*{[^}]*height: 28px/)
+    expect(cssRules).toMatch(/\.grid-cell\s*{[^}]*background: var\(--placeholder\)/)
+    expect(cssRules).toMatch(/\.grid-cell img\s*{[^}]*object-fit: cover/)
+    expect(cssRules).not.toMatch(/animation|transition|@keyframes/)
+    expect(cssRules).not.toMatch(/:hover/)
+    // No per-cell margins — the 2px gap comes from layout math (--gap token).
+    expect(cssRules).not.toMatch(/margin/)
+  })
+})

@@ -47,12 +47,16 @@ export function seededLibraryBuckets(): Bucket[] {
 
 /** Deterministic Asset DTO factory for page doubles. */
 export function makeAssets(offset: number, count: number): Asset[] {
-  return Array.from({ length: count }, (_, i) => ({
-    id: offset + i,
-    type: 'photo' as const,
-    takenAt: 1_760_000_000 - (offset + i),
-    folderId: Math.floor((offset + i) / 100),
-    cacheKey: `${offset + i}_0`,
-    thumb: { sm: true, m: false, xl: false },
-  }))
+  return Array.from({ length: count }, (_, i) => {
+    const id = offset + i
+    return {
+      id,
+      filename: `IMG_${id}.jpg`,
+      type: 'photo' as const,
+      takenAt: 1_760_000_000 - id,
+      folderId: Math.floor(id / 100),
+      cacheKey: `${id}_0`,
+      thumb: { sm: true, m: false, xl: false },
+    }
+  })
 }

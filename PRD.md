@@ -635,6 +635,7 @@ facet 弹层、芯片、人物 / 相册 / 相机 / 镜头 / 标签 / 评分 / �
 | D27 | 缩略图陈旧保护在网关侧：NAS 对错误/陈旧 cache_key 照样 200 返回当前缩略图（不校验），且响应无 Cache-Control——网关自行校验 cacheKey 并自设 immutable 头；子 240px 原图三种尺寸均 404（即使 DTO ready）→ 按损坏图占位 | 实测（2026-09-08） |
 | D28 | 新导入可见性：File Station 新上传 ~20 s 入索引，但首索引 `time` = epoch÷1000（1970 排尾）且 exif 为空串，元数据扫描数小时后修正——按原样展示（不伪造数据），60 s 桶刷新会看到修正后移动 | 实测（tiny 探针图两次捕获该瞬态，2026-09-08） |
 | D29 | 本 DSM 构建上 3 组种子实况对永不合并（合成 MOV 缺 Apple 实况配对元数据；真实配对需 iOS 实拍）——Photos 索引把每对按独立行服务：20,003 照片 + 63 视频 = 20,066 项，无 `type:'live'`；网关 Asset mapper 原样透传 `type:'live'`，未来真实 iOS 实况照片自动流入、零代码改动；验证合同的 live 腿豁免（VAL-GW-003/VAL-TL-018/VAL-LB-016，video 腿仍是通过标准），实况照片 UI 验证移至用户手动清单（真机 iOS）；「实况对计一次」的 20,063 旧计数声明全部更正为 20,066 项 | 实测（2026-09-08，m0 用户测试 round 1 / flows/dto-encoding.json）：种子库中零 `type:'live'` 行，20,066 = 20,003 + 63；DSM 从未把同名 JPEG+MOV 配对——诚实记录，不在 mapper 里「修」实况配对 |
+| D30 | §8.3 Asset DTO 增加 `filename: string`（官方行原名的展示字符串；`filesize`/`indexed_time`/`owner_user_id`/`additional` 仍一律剥离）。§7.8 要求 `<img alt>` 用文件名，VAL-UI-018/VAL-TL-019 也以「DTO 显示的文件名」为核对基准——无此字段前端只能伪造名称，违反「不造假数据」约束 | 时间线网格实现需要（2026-09-08，timeline-grid-core）：DTO-only 边界不变，filename 是唯一为满足 §7.8 无障碍要求而放行的展示字段 |
 
 ---
 

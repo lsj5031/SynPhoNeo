@@ -375,3 +375,40 @@ describe('failure surface', () => {
     engine.close()
   })
 })
+
+describe('setFilter during an in-flight pull (StrictMode re-mount path)', () => {
+  it('starts a fresh pull after aborting one in flight and applies its result', async () => {
+    // Deferred bucket responses: neither pull settles before the re-entrant
+    // setFilter — the single-flight promise must not swallow the re-pull.
+    const calls: { signal: AbortSignal; resolve: (buckets: Bucket[]) => void }[] = []
+    const fetchBuckets = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<Bucket[]>((resolve) => {
+          calls.push({ signal, resolve })
+        }),
+    )
+    const fetchItems = vi.fn(async () => makeAssets(0, 200))
+    const engine = new SparseListEngine({ fetchBuckets, fetchItems })
+
+    engine.open(fullFilter) // pull#1 pending
+    engine.close() // StrictMode simulated unmount → abort pull#1
+    engine.open(fullFilter) // pull#2 pending (single-flight promise = pull#2)
+    engine.setFilter(fullFilter) // re-entrant path (passive-effect re-run): abort + re-pull
+
+    expect(calls.length).toBe(3) // the re-pull actually started
+    expect(calls[0].signal.aborted).toBe(true)
+    expect(calls[1].signal.aborted).toBe(true)
+    expect(calls[2].signal.aborted).toBe(false)
+
+    calls[2].resolve(seededLibraryBuckets())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(engine.getTotalItems()).toBe(seededLibraryBuckets().reduce((sum, b) => sum + b.count, 0))
+
+    // The page pipeline still works on the applied layout.
+    engine.onScroll(0, 800)
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchItems).toHaveBeenCalled()
+    engine.close()
+  })
+})

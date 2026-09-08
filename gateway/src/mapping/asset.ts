@@ -2,8 +2,10 @@ import type { Asset, AssetType } from '../dto.js'
 
 /**
  * Official Browse.Item / Search.Search row → Asset (API_MAP §5).
- * The DTO boundary strips everything else — filename, filesize, indexed_time,
- * owner_user_id and the raw `additional` blob never cross it (VAL-GW-002).
+ * The DTO boundary strips everything else — filesize, indexed_time,
+ * owner_user_id and the raw `additional` blob never cross it (VAL-GW-002;
+ * D30 is the one deliberate exception: `filename` passes through as a
+ * display string because PRD §7.8 requires the filename in `<img alt>`).
  * D25: rows carry no rating and none is ever synthesized. D28: `time` passes
  * through as-is (fresh-upload ÷1000 transient is the NAS's honest state).
  */
@@ -23,6 +25,7 @@ export interface MappedAsset {
 
 interface OfficialRow {
   id?: unknown
+  filename?: unknown
   type?: unknown
   time?: unknown
   folder_id?: unknown
@@ -65,6 +68,8 @@ export function mapAssetRow(row: unknown): MappedAsset {
 
   const asset: Asset = {
     id: typeof source.id === 'number' ? source.id : Number.NaN,
+    // D30: filename crosses the boundary as a display-only string (PRD §7.8).
+    filename: typeof source.filename === 'string' ? source.filename : '',
     type,
     takenAt: typeof source.time === 'number' ? source.time : Number.NaN,
     folderId: typeof source.folder_id === 'number' ? source.folder_id : Number.NaN,

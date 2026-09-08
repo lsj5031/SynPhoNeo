@@ -21,6 +21,10 @@ vi.mock('../../src/api/client', async (importOriginal) => {
       capturedUnauthorized = handler
       actual.setUnauthorizedHandler(handler)
     },
+    // The shell now mounts the timeline grid (timeline-grid-core); keep the
+    // shell specs hermetic — the grid has its own spec with engine doubles.
+    getBuckets: async () => [],
+    getItems: async () => ({ offset: 0, items: [] }),
   }
 })
 

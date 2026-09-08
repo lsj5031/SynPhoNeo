@@ -102,19 +102,25 @@ export function getFacets(space: Space): Promise<Facets> {
   return requestJson<Facets>(`/api/facets?space=${encodeURIComponent(space)}`)
 }
 
-export function getBuckets(filter: Filter): Promise<Bucket[]> {
+/**
+ * Optional AbortSignal params (PRD §6.3 切筛选 abort): the sparse engine
+ * aborts in-flight bucket/page pulls on filter changes and unmount.
+ */
+export function getBuckets(filter: Filter, signal?: AbortSignal): Promise<Bucket[]> {
   return requestJson<Bucket[]>('/api/buckets', {
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify(filter),
+    signal,
   })
 }
 
-export function getItems(filter: Filter, offset: number, limit: number): Promise<Page> {
+export function getItems(filter: Filter, offset: number, limit: number, signal?: AbortSignal): Promise<Page> {
   return requestJson<Page>('/api/items', {
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify({ ...filter, offset, limit }),
+    signal,
   })
 }
 

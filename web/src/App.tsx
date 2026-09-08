@@ -3,6 +3,7 @@ import './ui/tokens.css'
 import './App.css'
 import { setUnauthorizedHandler } from './api/client'
 import { LoginPage } from './features/auth/LoginPage'
+import { TimelineGrid } from './features/timeline/TimelineGrid'
 import { TopBar } from './app/TopBar'
 import { useGlobalKeys } from './app/useGlobalKeys'
 import { appActions, useAppStore } from './app/store'
@@ -13,9 +14,12 @@ import { ToastHost } from './ui/Toast'
  * ONLY the login page (VAL-AUTH-001 — no top bar, no grid, zero data
  * requests); after login the fixed 48px top bar, grid area, global `/`/Esc
  * keys and the single-toast host appear. Dark tokens only, no UI library.
+ * `.grid-area` stays THE scroll container — the timeline grid mounts into it
+ * and resolves it as its own parent node.
  */
 export default function App() {
   const authenticated = useAppStore((state) => state.authenticated)
+  const view = useAppStore((state) => state.view)
   const keywordRef = useRef<HTMLInputElement | null>(null)
   useGlobalKeys(keywordRef)
 
@@ -41,7 +45,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <TopBar keywordRef={keywordRef} />
-      <main className="grid-area" />
+      <main className="grid-area">{view === 'timeline' && <TimelineGrid />}</main>
       <ToastHost />
     </div>
   )

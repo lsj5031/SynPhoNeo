@@ -11,6 +11,9 @@ export type AssetType = 'photo' | 'video' | 'live'
 export interface Asset {
   id: number
   type: AssetType
+  /** D30: display filename (PRD §7.8 `<img alt>` 用文件名). Sanitized string only —
+   * the other raw row fields (filesize/indexed_time/owner_user_id) stay stripped. */
+  filename: string
   /** Seconds. Local-time-encoded-as-UTC — display via UTC methods only (PRD §8.4, D12). */
   takenAt: number
   folderId: number

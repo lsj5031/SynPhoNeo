@@ -11,6 +11,8 @@ export type AssetType = 'photo' | 'video' | 'live'
 
 export interface Asset {
   id: number
+  /** D30: display filename — PRD §7.8 `<img alt>` uses it verbatim. */
+  filename: string
   type: AssetType
   /** Seconds. Local-time-encoded-as-UTC — display via UTC methods only (PRD §8.4, D12). */
   takenAt: number

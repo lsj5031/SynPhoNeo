@@ -222,6 +222,8 @@ Gateway `additional` request set: `["thumbnail","resolution","orientation","vide
 
 **Bucket mapper conventions (implemented, D23):** flatten `section[].list[]` → dedupe day-entries by (y,m,d) first-occurrence-wins → Σ `item_count` per (year, month) → sort descending. `get_with_filter` when any filter condition exists, plain `get` otherwise; `time` end normalized to end-of-day 23:59:59. **Keyword mode has no bucket shape — single pseudo-bucket `{year: 0, month: 0, count}` from `count_item` (sentinel 0/0 = pseudo; UI renders keyword results without month headers).**
 
+**Asset DTO — D30 (2026-09-08, timeline-grid-core):** the §8.3 Asset gains `filename: string` (official row `filename`, display string only) because PRD §7.8 requires `<img alt>` = filename and VAL-UI-018/VAL-TL-019 cross-check against the DTO. Every other raw row field (`filesize`, `indexed_time`, `owner_user_id`, `additional`) stays stripped — VAL-GW-002's negative list holds except for this one deliberate, decision-recorded field.
+
 **Filter mapper conventions (implemented):** `folderId` → `folder_filter=[id]` always (recursive; no non-recursive spelling exists on this build, so `includeSub` is accepted but does not change the encoding — document in the UI instead of faking it). `ratings` passes through incl. `0`=unrated (D25). `to` → `end_of_day(to)` (D23).
 
 ### Bucket ← `Browse.Timeline get(_with_filter)` → `data.section[].list[]`

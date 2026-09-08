@@ -1,0 +1,325 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
+import { getBuckets, getItems, thumbUrl } from '../../api/client'
+import type { Asset, Filter } from '../../api/types'
+import { appActions, appStore, useAppStore } from '../../app/store'
+import type { EngineHooks } from './engine'
+import { SparseListEngine } from './engine'
+import { GAP, HEADER, PAGE_SIZE } from './layout'
+import { formatMonthHeader } from './monthHeader'
+import { visibleWindow } from './visibleWindow'
+import './timelineGrid.css'
+
+/** Viewport ±1 screen renders and prefetches (PRD §6.1 — DOM ≤ 3 screens). */
+const PREFETCH_SCREENS = 1
+
+/**
+ * Timeline grid (PRD §5.2/§6.1/§7.5): mounts the sparse-list engine, renders
+ * placeholder squares the instant buckets arrive and swaps in thumbnails as
+ * pages land. The scroll container is the app shell's `.grid-area` (single
+ * scroll listener + rAF batching; no per-cell observers, §6.1).
+ *
+ * The engine's page size is the network constant PAGE_SIZE (200); cell lookups
+ * key the engine's page cache with the same global page indexes.
+ */
+
+/** M1 filter: personal space, no conditions; keyword rides along (D3). */
+function buildFilter(keyword: string): Filter {
+  return {
+    space: 'personal',
+    albumIds: [],
+    personIds: [],
+    cameraIds: [],
+    lensIds: [],
+    tagIds: [],
+    ratings: [],
+    ...(keyword ? { q: keyword } : {}),
+  }
+}
+
+/** cols = floor(可用宽 / (格边 + gap)) (PRD §6.1); never below 1. */
+export function colsForWidth(width: number, cell: number): number {
+  return Math.max(1, Math.floor(width / (cell + GAP)))
+}
+
+/** Thumbnail tier (PRD §6.1): cell ≤ 200 → sm, else m. Never xl/original. */
+export function tierForCell(cell: number): 'sm' | 'm' {
+  return cell <= 200 ? 'sm' : 'm'
+}
+
+function defaultCreateEngine(filterRef: RefObject<Filter>): SparseListEngine {
+  return new SparseListEngine(
+    {
+      fetchBuckets: (signal) => getBuckets(filterRef.current, signal),
+      fetchItems: (offset, limit, signal) =>
+        getItems(filterRef.current, offset, limit, signal).then((page) => page.items),
+      // Request failures surface via onError; the toast/retry UX is the
+      // web-states feature (PRD §7.7) — loaded content simply stays for now.
+    } satisfies EngineHooks,
+    { gap: GAP, header: HEADER },
+  )
+}
+
+export interface TimelineGridProps {
+  /** Cell click — the lightbox feature replaces this stub (broken cells keep clicking). */
+  onOpenAsset?: (asset: Asset) => void
+  /** Test seam: build the engine (defaults to the gateway-backed instance). */
+  createEngine?: (filterRef: RefObject<Filter>) => SparseListEngine
+}
+
+export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
+  const density = useAppStore((state) => state.density)
+  const keyword = useAppStore((state) => state.keyword)
+  const filter = useMemo(() => buildFilter(keyword), [keyword])
+
+  const filterRef = useRef<Filter>(filter)
+  const [, storeTick] = useReducer((tick: number) => tick + 1, 0)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewport, setViewport] = useState({ width: 0, height: 0 })
+  const [brokenIds, setBrokenIds] = useState<Set<number>>(() => new Set())
+
+  const build = createEngine ?? defaultCreateEngine
+  // Lazy init once — the engine identity is stable for the lifetime of the
+  // mount even when the factory prop is re-created per render.
+  const engineRef = useRef<SparseListEngine | null>(null)
+  if (engineRef.current === null) engineRef.current = build(filterRef)
+  const engine = engineRef.current
+
+  /**
+   * The scroll container is the app shell's `.grid-area` — the PARENT of this
+   * component's root node. Resolving it via the committed DOM node (instead of
+   * a cross-component ref) guarantees the element exists in every effect: the
+   * shell's own ref can still be null while the login→shell flip commits
+   * (React 19 StrictMode ref timing), which silently disabled the scroll
+   * listener and ResizeObserver when the app boots straight into the shell.
+   */
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const scrollEl = useCallback((): HTMLElement | null => rootRef.current?.parentElement ?? null, [])
+
+  // Layout measurement happens before the first engine.pull (open below), so
+  // the initial layout already uses real columns.
+  useLayoutEffect(() => {
+    const el = scrollEl()
+    if (el !== null) {
+      engine.setMetrics(colsForWidth(el.clientWidth, appStore.getState().density), appStore.getState().density)
+      engine.onScroll(el.scrollTop, el.clientHeight)
+    }
+    engine.open(filterRef.current)
+    const unsubscribe = engine.subscribe(() => {
+      storeTick()
+      syncTotalCount(engine)
+    })
+    return () => {
+      unsubscribe()
+      engine.close()
+    }
+  }, [engine, scrollEl])
+
+  // THE single scroll listener (§6.1): rAF-coalesced into one update per frame.
+  useLayoutEffect(() => {
+    const el = scrollEl()
+    if (el === null) return
+    let frame: number | null = null
+    const onScroll = () => {
+      if (frame !== null) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        setScrollTop(el.scrollTop)
+        engine.onScroll(el.scrollTop, el.clientHeight)
+      })
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    // One container-level observer (not per-cell) feeds width/height changes.
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            setViewport({ width: el.clientWidth, height: el.clientHeight })
+          })
+    observer?.observe(el)
+    setViewport({ width: el.clientWidth, height: el.clientHeight })
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      if (frame !== null) cancelAnimationFrame(frame)
+      observer?.disconnect()
+    }
+  }, [engine, scrollEl])
+
+  // Density / width change (§6.2 last line) runs in two phases so the browser
+  // never clamps the anchored scroll position:
+  //   1. recompute the layout, then re-render — this commit carries the NEW
+  //      total height (the spacer below), and
+  //   2. move the container. Assigning scrollTop while the container still has
+  //      the old content height would clamp it (max = oldHeight − viewport)
+  //      and silently drop the anchor whenever the density grows the layout.
+  const [metricsTick, bumpMetrics] = useReducer((tick: number) => tick + 1, 0)
+  useLayoutEffect(() => {
+    const el = scrollEl()
+    if (el === null || viewport.width <= 0) return
+    engine.setMetrics(colsForWidth(viewport.width, density), density)
+    bumpMetrics()
+  }, [engine, density, viewport.width, scrollEl])
+
+  useLayoutEffect(() => {
+    const el = scrollEl()
+    if (el === null || viewport.width <= 0) return
+    void metricsTick // re-run after the phase-1 re-render commits the new height
+    el.scrollTop = engine.getScrollTop()
+    engine.onScroll(el.scrollTop, el.clientHeight)
+    setScrollTop(engine.getScrollTop())
+  }, [engine, metricsTick, viewport.width, scrollEl])
+
+  // Filter change (§5.5): abort + clear cache + re-pull + scroll to top. The
+  // first run is skipped — the mount effect's open(filter) already pulled.
+  const firstFilterRun = useRef(true)
+  useEffect(() => {
+    filterRef.current = filter
+    if (firstFilterRun.current) {
+      firstFilterRun.current = false
+      return
+    }
+    engine.setFilter(filter)
+    const el = scrollEl()
+    if (el !== null) el.scrollTop = 0
+    setScrollTop(0)
+  }, [engine, filter, scrollEl])
+
+  const handleBroken = useCallback((id: number) => {
+    setBrokenIds((prev) => {
+      if (prev.has(id)) return prev
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+  }, [])
+
+  const layout = engine.getLayout()
+  const sections = useMemo(
+    () => (layout === null ? [] : visibleWindow(layout, scrollTop, viewport.height, PREFETCH_SCREENS)),
+    [layout, scrollTop, viewport.height],
+  )
+
+  if (layout === null) {
+    return <div ref={rootRef} className="timeline-content" style={{ height: 0 }} />
+  }
+
+  return (
+    <div ref={rootRef} className="timeline-content" style={{ height: layout.totalHeight }}>
+      {sections.map(({ bucketIndex, cells }) => {
+        const bucket = layout.buckets[bucketIndex]
+        const header = formatMonthHeader(bucket.year, bucket.month, bucket.count)
+        return (
+          <section
+            key={bucketIndex}
+            className="month-section"
+            style={{ top: layout.top[bucketIndex], height: layout.height[bucketIndex] }}
+            data-year={bucket.year}
+            data-month={bucket.month}
+            data-count={bucket.count}
+          >
+            {header !== null && <header className="month-header">{header}</header>}
+            {cells.map((cell) => {
+              const asset = engine.getPage(cell.page)?.[cell.offset % PAGE_SIZE]
+              return (
+                <CellView
+                  key={cell.offset}
+                  cell={cell}
+                  bucketIndex={bucketIndex}
+                  layout={layout}
+                  scrollTop={scrollTop}
+                  viewportHeight={viewport.height}
+                  asset={asset}
+                  broken={asset !== undefined && brokenIds.has(asset.id)}
+                  onBroken={handleBroken}
+                  onOpen={onOpenAsset}
+                />
+              )
+            })}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+/** 「约 N 项」: the bucket sum IS the result-set total (exact, same filter). */
+function syncTotalCount(engine: SparseListEngine): void {
+  const total = engine.getTotalItems()
+  if (appStore.getState().totalCount !== total) appActions.setTotalCount(total)
+}
+
+interface CellViewProps {
+  bucketIndex: number
+  layout: NonNullable<ReturnType<SparseListEngine['getLayout']>>
+  scrollTop: number
+  viewportHeight: number
+  cell: { offset: number; row: number; col: number }
+  asset: Asset | undefined
+  broken: boolean
+  onBroken: (id: number) => void
+  onOpen?: (asset: Asset) => void
+}
+
+function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset, broken, onBroken, onOpen }: CellViewProps) {
+  const cellSize = layout.cell
+  const step = layout.cell + layout.gap
+  const style = {
+    top: layout.header + cell.row * step,
+    left: cell.col * step,
+    width: cellSize,
+    height: cellSize,
+  }
+
+  // Page not loaded yet → pure placeholder (§7.5 首屏占位, no skeleton).
+  if (asset === undefined) {
+    return <div className="grid-cell is-placeholder" style={style} data-offset={cell.offset} />
+  }
+
+  const tier = tierForCell(cellSize)
+  const ready = asset.thumb[tier]
+  // In-viewport cells load first; the ±1-screen prefetch band is low priority.
+  const y = layout.top[bucketIndex] + layout.header + cell.row * step
+  const prefetchBand = y < scrollTop || y >= scrollTop + viewportHeight
+
+  return (
+    <button
+      type="button"
+      className="grid-cell"
+      style={style}
+      data-asset-id={asset.id}
+      onClick={onOpen !== undefined ? () => onOpen(asset) : undefined}
+    >
+      {broken ? (
+        <span className="cell-broken">
+          <BrokenThumbIcon />
+        </span>
+      ) : ready ? (
+        <img
+          src={thumbUrl(asset.id, asset.cacheKey, tier)}
+          alt={asset.filename}
+          decoding="async"
+          {...(prefetchBand ? { fetchPriority: 'low' as const } : {})}
+          onError={() => onBroken(asset.id)}
+        />
+      ) : null}
+    </button>
+  )
+}
+
+/** Centered muted broken-image glyph (PRD §7.5 broken 缩略图). */
+function BrokenThumbIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6Z" />
+      <path d="m4 15 5-5 4 4 3-3 4 4" />
+      <circle cx="9.5" cy="8.5" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
