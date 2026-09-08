@@ -12,6 +12,7 @@ import { getBuckets, getItems, thumbUrl } from '../../api/client'
 import type { Asset, Filter } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
 import { BrokenIcon } from '../../ui/BrokenIcon'
+import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 import { AxisBar } from '../axis/AxisBar'
 import { Lightbox } from '../lightbox/Lightbox'
 import type { EngineHooks } from './engine'
@@ -59,16 +60,28 @@ export function tierForCell(cell: number): 'sm' | 'm' {
 }
 
 function defaultCreateEngine(filterRef: RefObject<Filter>): SparseListEngine {
-  return new SparseListEngine(
+  // The engine instance is needed inside its own hooks (the failure toast's
+  // 重试 refills the viewport) — captured through a stable holder.
+  const holder: { engine: SparseListEngine | null } = { engine: null }
+  const engine = new SparseListEngine(
     {
       fetchBuckets: (signal) => getBuckets(filterRef.current, signal),
       fetchItems: (offset, limit, signal) =>
         getItems(filterRef.current, offset, limit, signal).then((page) => page.items),
-      // Request failures surface via onError; the toast/retry UX is the
-      // web-states feature (PRD §7.7) — loaded content simply stays for now.
+      // PRD §7.7 failure lanes (features/states): 503 (NAS busy) and 401
+      // (re-login flow) never toast; everything else gets the engine's one
+      // automatic retry and then the 「加载失败 · 重试」 toast. 重试 re-pulls
+      // buckets + refetches the missing viewport pages; loaded content stays.
+      shouldAutoRetry: (err) => !isBusyError(err) && !isSessionError(err),
+      onError: (err) => {
+        if (isBusyError(err) || isSessionError(err)) return
+        showFailureToast(() => holder.engine?.refillViewport())
+      },
     } satisfies EngineHooks,
     { gap: GAP, header: HEADER },
   )
+  holder.engine = engine
+  return engine
 }
 
 export interface TimelineGridProps {

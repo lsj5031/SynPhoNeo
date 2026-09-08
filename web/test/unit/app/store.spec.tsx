@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render } from '@testing-library/react'
 
 /**
  * App-wide state store skeleton (shell feature). The store module reads a
@@ -12,7 +13,6 @@ const ACCOUNT_STORAGE_KEY = 'synphoneo.account'
 const SESSION_HINT_KEY = 'synphoneo.session'
 
 const importStore = () => import('../../../src/app/store')
-
 describe('app store', () => {
   beforeEach(() => {
     vi.resetModules()
@@ -106,6 +106,29 @@ describe('app store', () => {
     expect(state.keywordDraft).toBe('')
     expect(state.view).toBe('timeline')
     expect(state.density).toBe(240)
+  })
+
+  it('signOut dismisses an active failure toast — no stale toast on the login page (VAL-AUTH-025)', async () => {
+    // vi.resetModules() re-instantiates the store AND the toast module — both
+    // sides of the interaction must come from the SAME fresh registry.
+    const [{ appActions }, toast] = await Promise.all([
+      importStore(),
+      import('../../../src/ui/Toast'),
+    ])
+    render(<toast.ToastHost />)
+    try {
+      act(() => {
+        toast.showToast({ message: '加载失败' })
+      })
+      expect(document.querySelector('.toast')).toBeTruthy()
+      act(() => {
+        appActions.signOut()
+      })
+      expect(document.querySelector('.toast')).toBeNull()
+    } finally {
+      cleanup()
+      toast.dismissToast()
+    }
   })
 
   describe('authenticated slice (web-login)', () => {

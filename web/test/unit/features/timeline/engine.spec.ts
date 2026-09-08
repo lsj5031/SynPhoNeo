@@ -354,24 +354,87 @@ describe('density change (PRD §6.2 anchor + §5.2 grid)', () => {
   })
 })
 
-describe('failure surface', () => {
-  it('reports page-fetch failures via onError and allows a settle retry', async () => {
+describe('failure surface (PRD §7.7: ONE automatic retry, then onError)', () => {
+  it('auto-retries a failed page fetch exactly once, then reports via onError', async () => {
     const onError = vi.fn()
     const { engine, itemCalls } = makeEngine(
       seededLibraryBuckets(),
       () => Promise.reject(new Error('boom')),
-      {},
+      { retryDelayMs: 500 },
       onError,
     )
     engine.open(fullFilter)
     engine.onScroll(0, 800)
     await vi.advanceTimersByTimeAsync(100)
     await vi.advanceTimersByTimeAsync(0)
-    expect(onError).toHaveBeenCalledTimes(1)
+    expect(itemCalls).toHaveLength(1)
+    expect(onError).not.toHaveBeenCalled() // the automatic retry is still pending
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(itemCalls).toHaveLength(2) // original + the ONE automatic retry
+    expect(onError).toHaveBeenCalledTimes(1) // → the UI toasts now (PRD §7.7)
+    // A settle re-request after the final failure starts a fresh chain —
+    // which again gets one automatic retry, never a loop without end.
+    engine.onScroll(0, 800)
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(itemCalls).toHaveLength(4) // settle re-request + its one retry
+    expect(onError).toHaveBeenCalledTimes(2)
+    engine.close()
+  })
+
+  it('honours shouldAutoRetry = false — gateway 503 busy stays on the silent settle path', async () => {
+    const onError = vi.fn()
+    const fetchBuckets = vi.fn(async () => seededLibraryBuckets())
+    const fetchItems = vi.fn(() => Promise.reject<Asset[]>(new Error('busy')))
+    const engine = new SparseListEngine(
+      { fetchBuckets, fetchItems, shouldAutoRetry: () => false, onError },
+      { retryDelayMs: 500 },
+    )
+    engine.open(fullFilter)
+    engine.onScroll(0, 800)
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchItems).toHaveBeenCalledTimes(1) // NO automatic retry for 503
+    expect(onError).toHaveBeenCalledTimes(1) // surfaced immediately (UI: silent lane)
+    engine.close()
+  })
+
+  it('drops a pending automatic retry when the engine closes (logout teardown, VAL-AUTH-025)', async () => {
+    const { engine, itemCalls } = makeEngine(
+      seededLibraryBuckets(),
+      () => Promise.reject(new Error('boom')),
+      { retryDelayMs: 500 },
+    )
+    engine.open(fullFilter)
     engine.onScroll(0, 800)
     await vi.advanceTimersByTimeAsync(100)
     await vi.advanceTimersByTimeAsync(0)
-    expect(itemCalls).toHaveLength(2) // page was neither cached nor pinned in-flight
+    expect(itemCalls).toHaveLength(1)
+    engine.close() // sign-out aborts everything; the retry timer must not fire
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(itemCalls).toHaveLength(1)
+  })
+
+  it('auto-retries a failed bucket pull once, then reports via onError', async () => {
+    const onError = vi.fn()
+    const fetchBuckets = vi.fn(() => Promise.reject<Bucket[]>(new Error('no nas')))
+    const fetchItems = vi.fn(async () => makeAssets(0, 200))
+    const engine = new SparseListEngine(
+      { fetchBuckets, fetchItems, onError },
+      { retryDelayMs: 500 },
+    )
+    engine.open(fullFilter)
+    expect(fetchBuckets).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onError).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchBuckets).toHaveBeenCalledTimes(2) // original + the ONE retry
+    expect(onError).toHaveBeenCalledTimes(1)
     engine.close()
   })
 })
@@ -530,12 +593,16 @@ describe('ensurePage — lightbox page loads (PRD §5.6 page-edge)', () => {
     const { engine } = makeEngine(
       boundaryBuckets,
       () => Promise.reject(new Error('boom')),
-      {},
+      { retryDelayMs: 500 },
       () => {}, // onError: swallowed, the rejection still surfaces
     )
     engine.open(fullFilter)
     await vi.advanceTimersByTimeAsync(0)
-    await expect(engine.ensurePage(0)).rejects.toThrow('boom')
+    const pending = engine.ensurePage(0)
+    const expectation = expect(pending).rejects.toThrow('boom') // handler first
+    await vi.advanceTimersByTimeAsync(500) // the ONE automatic retry runs first
+    await vi.advanceTimersByTimeAsync(0)
+    await expectation
     engine.close()
   })
 

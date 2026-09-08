@@ -7,7 +7,7 @@
   z-index: 30;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 2px; /* the separator span's own spaces do the visual work */
   padding: 8px 12px;
   background: var(--surface);
   border: 1px solid var(--border);

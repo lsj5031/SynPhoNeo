@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { createStore } from './createStore'
 import { clearSessionHint, readSessionHint, writeSessionHint } from '../features/auth/sessionHint'
+import { dismissToast } from '../ui/Toast'
 
 /**
  * App-wide state store skeleton (architecture §5.2). Slices grow per feature;
@@ -121,11 +122,14 @@ export const appActions = {
   /**
    * Tear down session-scoped state after POST /api/logout (the explicit
    * 退出 path — a mid-session 401 must NOT reach here: it opens the inline
-   * re-login dialog instead and the main view stays mounted).
+   * re-login dialog instead and the main view stays mounted). Also dismisses
+   * an active failure toast: a stale 「加载失败」 must not follow the user to
+   * the login page (VAL-AUTH-025 — clean teardown, no stuck UI).
    */
   signOut(): void {
     appActions.setAccountName(null)
     appActions.setAuthenticated(false)
+    dismissToast()
     store.setState(() => ({
       keywordDraft: '',
       keyword: '',

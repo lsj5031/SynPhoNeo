@@ -24,8 +24,20 @@ export interface EngineHooks {
   fetchBuckets: (signal: AbortSignal) => Promise<Bucket[]>
   /** Pull one page of items (gateway POST /api/items); must honor the signal. */
   fetchItems: (offset: number, limit: number, signal: AbortSignal) => Promise<Asset[]>
-  /** Non-abort failures of bucket/page pulls — the UI layer toasts/retries (PRD §7.7). */
+  /**
+   * Final failure of a bucket/page pull — after the ONE automatic retry has
+   * also failed (PRD §7.7). The UI layer toasts (features/states); aborts
+   * never reach here. Gateway-503 busy pulls skip the retry (silent lane,
+   * §7.7) and surface here immediately.
+   */
   onError?: (err: unknown) => void
+  /**
+   * Whether a failed pull earns its ONE automatic retry (PRD §7.7). Default:
+   * always. The grid denies retries for gateway-503 (NAS busy — the scroll
+   * settle owns that recovery, silently) and 401 (the re-login dialog owns
+   * the dead session; no retry against it, VAL-AUTH-025).
+   */
+  shouldAutoRetry?: (err: unknown) => boolean
 }
 
 export interface EngineOptions {
@@ -40,6 +52,8 @@ export interface EngineOptions {
   maxPages?: number
   /** Scroll settle before fetching — 100ms (PRD §6.3). */
   settleMs?: number
+  /** Delay before the ONE automatic retry of a failed request (PRD §7.7). */
+  retryDelayMs?: number
   /** Bucket refresh interval — 60s (architecture §5.1). */
   refreshMs?: number
   /** Viewport ±N screens prefetch — 1 (PRD §6.1). */
@@ -54,6 +68,7 @@ const DEFAULTS: Required<EngineOptions> = {
   pageSize: PAGE_SIZE,
   maxPages: 40,
   settleMs: 100,
+  retryDelayMs: 1_000,
   refreshMs: 60_000,
   prefetchScreens: 1,
 }
@@ -74,6 +89,8 @@ export class SparseListEngine {
   private layout: Layout | null = null
   private scrollTop = 0
   private viewportHeight = 0
+  /** Set by close(): pending automatic-retry timers resolve empty instead of fetching. */
+  private closed = false
 
   private readonly inflight = new Map<number, InflightPage>()
   private itemAbort: AbortController | null = null
@@ -155,6 +172,7 @@ export class SparseListEngine {
 
   /** Opens the view: filter change path + 60s refresh interval + focus hook. */
   open(filter: Filter): void {
+    this.closed = false
     this.setFilter(filter)
     if (this.refreshHandle === null) {
       this.refreshHandle = setInterval(() => {
@@ -167,6 +185,7 @@ export class SparseListEngine {
   }
 
   close(): void {
+    this.closed = true
     if (this.refreshHandle !== null) {
       clearInterval(this.refreshHandle)
       this.refreshHandle = null
@@ -288,8 +307,29 @@ export class SparseListEngine {
 
   // --- internals ---
 
-  private pullBuckets(): void {
-    this.refreshBuckets().catch((err: unknown) => this.hooks.onError?.(err))
+  private pullBuckets(isAutoRetry = false): void {
+    this.refreshBuckets().catch((err: unknown) => {
+      // ONE automatic retry per failed pull (PRD §7.7) — aborts never land
+      // here (refreshBuckets swallows them).
+      if (!isAutoRetry && this.hooks.shouldAutoRetry?.(err) !== false) {
+        setTimeout(() => {
+          if (!this.closed) this.pullBuckets(true)
+        }, this.opts.retryDelayMs)
+        return
+      }
+      this.hooks.onError?.(err)
+    })
+  }
+
+  /**
+   * Manual retry surface (the toast's 重试 link, PRD §7.7): re-pull buckets
+   * AND refetch every missing page in the current viewport band. Loaded
+   * content and the scroll position are untouched.
+   */
+  refillViewport(): void {
+    if (this.closed) return
+    this.pullBuckets()
+    this.scheduleSettle(0)
   }
 
   private applyBuckets(buckets: Bucket[]): void {
@@ -355,7 +395,7 @@ export class SparseListEngine {
   }
 
   /** One in-flight request per page (§6.3): concurrent callers share the promise. */
-  private requestPage(page: number): Promise<Asset[]> {
+  private requestPage(page: number, isAutoRetry = false): Promise<Asset[]> {
     const cached = this.cache.get(page)
     if (cached) return Promise.resolve(cached)
     const pending = this.inflight.get(page)
@@ -375,11 +415,29 @@ export class SparseListEngine {
       .catch((err: unknown) => {
         if (this.inflight.get(page)?.promise === promise) this.inflight.delete(page)
         if (controller.signal.aborted) return []
+        // ONE automatic retry per failed request (PRD §7.7); the retry's own
+        // failure falls through to onError → the failure toast.
+        if (!isAutoRetry && this.hooks.shouldAutoRetry?.(err) !== false) {
+          return this.scheduleAutoRetry(page)
+        }
         this.hooks.onError?.(err)
         throw err
       })
     this.inflight.set(page, { controller, promise })
     return promise
+  }
+
+  /** The ONE automatic retry (PRD §7.7), after a short beat. */
+  private scheduleAutoRetry(page: number): Promise<Asset[]> {
+    return new Promise<Asset[]>((resolve, reject) => {
+      setTimeout(() => {
+        if (this.closed) {
+          resolve([]) // teardown (logout/unmount) — no request after close
+          return
+        }
+        this.requestPage(page, true).then(resolve, reject)
+      }, this.opts.retryDelayMs)
+    })
   }
 
   /**

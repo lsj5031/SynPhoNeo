@@ -49,16 +49,22 @@ export function ToastHost() {
     <div className="toast" role="status">
       <span className="toast-message">{toast.message}</span>
       {toast.actionLabel !== undefined && (
-        <button
-          type="button"
-          className="toast-action"
-          onClick={() => {
-            toast.onAction?.()
-            dismissToast()
-          }}
-        >
-          {toast.actionLabel}
-        </button>
+        <>
+          {/* The §7.7 failure toast reads exactly 加载失败 · 重试. */}
+          <span className="toast-sep" aria-hidden="true">
+            {' · '}
+          </span>
+          <button
+            type="button"
+            className="toast-action"
+            onClick={() => {
+              toast.onAction?.()
+              dismissToast()
+            }}
+          >
+            {toast.actionLabel}
+          </button>
+        </>
       )}
     </div>
   )

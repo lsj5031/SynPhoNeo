@@ -20,10 +20,22 @@ describe('toast infrastructure', () => {
   it('renders a single toast with message and optional action', () => {
     render(<ToastHost />)
     act(() => {
-      showToast({ message: '加载失败 · 重试', actionLabel: '重试', onAction: () => {} })
+      showToast({ message: '加载失败', actionLabel: '重试', onAction: () => {} })
     })
-    expect(screen.getByText('加载失败 · 重试')).toBeTruthy()
+    // The §7.7 failure toast reads exactly 加载失败 · 重试 (separator between
+    // message and action) with 重试 as the working link.
+    expect(document.querySelector('.toast')?.textContent).toBe('加载失败 · 重试')
     expect(screen.getByRole('button', { name: '重试' })).toBeTruthy()
+  })
+
+  it('renders a message-only toast without a separator or action', () => {
+    render(<ToastHost />)
+    act(() => {
+      showToast({ message: '网络连接失败，请检查网络' })
+    })
+    expect(screen.getByText('网络连接失败，请检查网络')).toBeTruthy()
+    expect(document.querySelector('.toast-action')).toBeNull()
+    expect(document.querySelector('.toast')?.textContent).toBe('网络连接失败，请检查网络')
   })
 
   it('never stacks: a second toast replaces the first', () => {
@@ -42,16 +54,16 @@ describe('toast infrastructure', () => {
   it('auto-dismisses after the default 4000ms', () => {
     render(<ToastHost />)
     act(() => {
-      showToast({ message: '加载失败 · 重试' })
+      showToast({ message: '加载失败' })
     })
     act(() => {
       vi.advanceTimersByTime(3999)
     })
-    expect(screen.getByText('加载失败 · 重试')).toBeTruthy()
+    expect(screen.getByText('加载失败')).toBeTruthy()
     act(() => {
       vi.advanceTimersByTime(1)
     })
-    expect(screen.queryByText('加载失败 · 重试')).toBeNull()
+    expect(screen.queryByText('加载失败')).toBeNull()
   })
 
   it('resets the timer when replaced mid-flight', () => {
@@ -79,11 +91,11 @@ describe('toast infrastructure', () => {
     render(<ToastHost />)
     let clicked = 0
     act(() => {
-      showToast({ message: '加载失败 · 重试', actionLabel: '重试', onAction: () => (clicked += 1) })
+      showToast({ message: '加载失败', actionLabel: '重试', onAction: () => (clicked += 1) })
     })
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(clicked).toBe(1)
-    expect(screen.queryByText('加载失败 · 重试')).toBeNull()
+    expect(screen.queryByText('加载失败')).toBeNull()
   })
 
   it('renders nothing when no toast is active', () => {
