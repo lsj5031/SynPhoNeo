@@ -12,6 +12,7 @@ import dataRoutes from './routes/data.js'
 import exifRoutes from './routes/exif.js'
 import facetRoutes from './routes/facets.js'
 import folderRoutes from './routes/folders.js'
+import mediaRoutes from './routes/media.js'
 import { SessionStore } from './sessions.js'
 
 /** pino destination for captured log lines (tests). */
@@ -125,6 +126,7 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   app.register(facetRoutes)
   app.register(folderRoutes)
   app.register(exifRoutes)
+  app.register(mediaRoutes)
 
   return app
 }

@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest'
+import { loadConfig } from '../../../src/config.js'
+import { DsmClient } from '../../../src/dsm/client.js'
+import type { AssetSideEntry } from '../../../src/mapping/asset.js'
+import { buildApp } from '../../../src/server.js'
+import { SESSION_COOKIE } from '../../../src/sessions.js'
+import { createTransportDouble, silentLogger, type TransportDouble } from '../helpers/fakeDsm.js'
+
+/**
+ * Media-proxy unit matrix (transport doubles at the dsm/calls boundary —
+ * architecture §7, D15): readiness + cacheKey validation resolve from the
+ * page-DTO side cache BEFORE any NAS byte (PRD §6.6, D27); binary NAS
+ * responses are never trusted by status alone (D20/D24).
+ */
+
+const ITEM_ID = 260945
+const UNIT_ID = 260729
+const CACHE_KEY = '260729_1756399054'
+/** side entry as a page response would have cached it (xl NOT ready). */
+const SIDE: AssetSideEntry = {
+  unitId: UNIT_ID,
+  cacheKey: CACHE_KEY,
+  thumb: { sm: true, m: true, xl: false },
+}
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+const IMMUTABLE = 'public, max-age=31536000, immutable'
+
+function appWith(steps: Parameters<TransportDouble['enqueue']> = [], side: AssetSideEntry | null = SIDE) {
+  const double = createTransportDouble()
+  double.enqueue(...steps)
+  const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
+  const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
+  const app = buildApp(config, { dsm })
+  if (side !== null) app.recentAssets.remember(ITEM_ID, side)
+  const cookie = app.sessions.createSession({ sid: 'SID-MEDIA' })
+  const inject = (url: string) =>
+    app.inject({ method: 'GET', url, headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
+  return { app, double, inject }
+}
+
+function thumbUrl(id: number | string, cacheKey: string, size: string): string {
+  return `/api/thumb/${id}/${cacheKey}/${size}`
+}
+
+describe('GET /api/thumb/:id/:cacheKey/:size', () => {
+  it('serves a ready size as image bytes with the EXACT immutable header (VAL-GW-018/017)', async () => {
+    const { inject, double } = appWith([
+      { kind: 'bytes', status: 200, bytes: JPEG, contentType: 'image/jpeg' },
+    ])
+    const res = await inject(thumbUrl(ITEM_ID, CACHE_KEY, 'sm'))
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe(IMMUTABLE)
+    expect(res.headers['content-type']).toBe('image/jpeg')
+    expect(Buffer.compare(res.rawPayload, JPEG)).toBe(0)
+
+    // Wire shape (PRD §8.2 + API_MAP §4.5): GET entry.cgi, item id in the
+    // id param, cache_key from the DTO, type=unit, size, _sid in the URL only.
+    expect(double.calls.length).toBe(1)
+    const call = double.calls[0]
+    expect(call.method).toBe('GET')
+    const query = double.queryOf(call)
+    expect(query.api).toBe('SYNO.Foto.Thumbnail')
+    expect(query.method).toBe('get')
+    expect(query.id).toBe(String(ITEM_ID))
+    expect(query.cache_key).toBe(CACHE_KEY)
+    expect(query.type).toBe('unit')
+    expect(query.size).toBe('sm')
+    expect(query._sid).toBe('SID-MEDIA')
+  })
+
+  it('checks readiness from the cached DTO BEFORE the NAS — not-ready size → 404 with ZERO transport calls (VAL-GW-019)', async () => {
+    const { inject, double } = appWith()
+    const res = await inject(thumbUrl(ITEM_ID, CACHE_KEY, 'xl'))
+    expect(res.statusCode).toBe(404)
+    expect(double.calls.length).toBe(0)
+    expect(res.json()).toMatchObject({ code: 404 })
+    expect(res.body).not.toContain('stack')
+  })
+
+  it('rejects a stale/foreign cacheKey without a NAS call — gateway-side stale protection (VAL-GW-020, D27)', async () => {
+    const { inject, double } = appWith()
+    const res = await inject(thumbUrl(ITEM_ID, `${UNIT_ID}_999999999`, 'sm'))
+    expect(res.statusCode).toBe(404)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it.each(['huge', '200', 'XL', 'medium'])('rejects size %s with 4xx before any NAS request (VAL-GW-020)', async (size) => {
+    const { inject, double } = appWith()
+    const res = await inject(thumbUrl(ITEM_ID, CACHE_KEY, size))
+    expect([400, 404]).toContain(res.statusCode)
+    expect(res.statusCode).toBe(400)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it('404s ids never seen in a page response (side-cache miss) without a NAS call', async () => {
+    const { inject, double } = appWith()
+    const res = await inject(thumbUrl(999999999, '999999999_0', 'sm'))
+    expect(res.statusCode).toBe(404)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it.each(['abc', '-1', '1.5'])('malformed id %s → 400 with ZERO NAS calls (VAL-GW-029)', async (id) => {
+    const { inject, double } = appWith()
+    const res = await inject(thumbUrl(id, 'whatever_1', 'sm'))
+    expect(res.statusCode, id).toBe(400)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it('maps NAS 404 text/html (bad id / sub-240px original) to the clean 404 envelope (D20, D27)', async () => {
+    const { inject } = appWith([
+      { kind: 'raw', status: 404, body: '<html>not found</html>', contentType: 'text/html' },
+    ])
+    const res = await inject(thumbUrl(ITEM_ID, CACHE_KEY, 'm'))
+    expect(res.statusCode).toBe(404)
+    expect(res.headers['content-type']).toContain('application/json')
+    expect(res.json()).toMatchObject({ code: 404 })
+    expect(res.body).not.toContain('html')
+    expect(res.body).not.toContain('stack')
+  })
+
+  it('sniffs a NAS JSON error envelope riding on HTTP 200 instead of trusting the status (D24)', async () => {
+    const { inject } = appWith([
+      {
+        kind: 'bytes',
+        status: 200,
+        bytes: Buffer.from(JSON.stringify({ error: { code: 117 }, success: false })),
+        contentType: 'application/json',
+      },
+    ])
+    const res = await inject(thumbUrl(ITEM_ID, CACHE_KEY, 'sm'))
+    expect(res.statusCode).toBe(404)
+    expect(res.json()).toMatchObject({ code: 404 })
+  })
+
+  it('maps a NAS 119 envelope on the media path to HTTP 401', async () => {
+    const { inject } = appWith([
+      {
+        kind: 'bytes',
+        status: 200,
+        bytes: Buffer.from(JSON.stringify({ error: { code: 119 }, success: false })),
+        contentType: 'application/json',
+      },
+    ])
+    const res = await inject(thumbUrl(ITEM_ID, CACHE_KEY, 'sm'))
+    expect(res.statusCode).toBe(401)
+  })
+
+  it('no session → 401 before anything else', async () => {
+    const { app, double } = appWith()
+    const res = await app.inject({ method: 'GET', url: thumbUrl(ITEM_ID, CACHE_KEY, 'sm') })
+    expect(res.statusCode).toBe(401)
+    expect(double.calls.length).toBe(0)
+  })
+})
+
+describe('GET /api/original/:id', () => {
+  it('downloads the ORIGINAL via unit_id (NOT the item id) and forwards NAS bytes + headers (VAL-GW-021, D24)', async () => {
+    const disposition = 'inline; filename="IMG_20260718_121430.jpg"'
+    const { inject, double } = appWith([
+      { kind: 'bytes', status: 200, bytes: JPEG, contentType: 'image/jpeg', disposition },
+    ])
+    const res = await inject(`/api/original/${ITEM_ID}`)
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toBe('image/jpeg')
+    expect(res.headers['content-disposition']).toBe(disposition)
+    expect(Buffer.compare(res.rawPayload, JPEG)).toBe(0)
+
+    expect(double.calls.length).toBe(1)
+    const call = double.calls[0]
+    expect(call.method).toBe('GET')
+    const query = double.queryOf(call)
+    expect(query.api).toBe('SYNO.Foto.Download')
+    expect(query.method).toBe('download')
+    expect(query.unit_id).toBe(`[${UNIT_ID}]`)
+    expect(query.id).toBeUndefined()
+  })
+
+  it('serves video originals with their media content type (VAL-GW-021)', async () => {
+    const mp4 = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypisom', 'latin1'), Buffer.alloc(16)])
+    const { inject } = appWith([
+      { kind: 'bytes', status: 200, bytes: mp4, contentType: 'video/mp4', disposition: 'inline; filename="VID_20260720_204209.mp4"' },
+    ])
+    const res = await inject(`/api/original/${ITEM_ID}`)
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toBe('video/mp4')
+    expect(res.body.length).toBe(mp4.length)
+  })
+
+  it('maps the HTTP 200 + JSON error 117 envelope to a clean 404 — sniff the envelope, never the status (D24)', async () => {
+    const { inject } = appWith([
+      {
+        kind: 'bytes',
+        status: 200,
+        bytes: Buffer.from(JSON.stringify({ error: { code: 117 }, success: false })),
+        contentType: 'application/json',
+      },
+    ])
+    const res = await inject(`/api/original/${ITEM_ID}`)
+    expect(res.statusCode).toBe(404)
+    expect(res.headers['content-type']).toContain('application/json')
+    expect(res.json()).toMatchObject({ code: 404 })
+    // No raw NAS passthrough — the envelope never echoes the NAS shape:
+    expect(res.body).not.toContain('success')
+    expect(res.body).not.toContain('stack')
+  })
+
+  it('maps a NAS 404 text/html to the clean 404 envelope (D20)', async () => {
+    const { inject } = appWith([
+      { kind: 'raw', status: 404, body: '<html>not found</html>', contentType: 'text/html' },
+    ])
+    const res = await inject(`/api/original/${ITEM_ID}`)
+    expect(res.statusCode).toBe(404)
+    expect(res.json()).toMatchObject({ code: 404 })
+  })
+
+  it('side-cache miss → 404 without any NAS call', async () => {
+    const { inject, double } = appWith()
+    const res = await inject('/api/original/999999999')
+    expect(res.statusCode).toBe(404)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it.each(['abc', '-1', '1.5'])('malformed id %s → 400 with ZERO NAS calls (VAL-GW-029)', async (id) => {
+    const { inject, double } = appWith()
+    const res = await inject(`/api/original/${id}`)
+    expect(res.statusCode, id).toBe(400)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it('no session → 401 before anything else', async () => {
+    const { app, double } = appWith()
+    const res = await app.inject({ method: 'GET', url: `/api/original/${ITEM_ID}` })
+    expect(res.statusCode).toBe(401)
+    expect(double.calls.length).toBe(0)
+  })
+})

@@ -205,6 +205,96 @@ describe('semaphore wiring (PRD §6.6)', () => {
   })
 })
 
+describe('binary endpoints — Thumbnail get / Download download (D20/D24)', () => {
+  it('binary calls use the kit-verified GET + _sid-in-URL pattern with JSON-literal array params', async () => {
+    const { client, double } = makeClient([
+      { kind: 'bytes', status: 200, bytes: Buffer.from([0xff, 0xd8]), contentType: 'image/jpeg' },
+    ])
+    const res = await client.callBinary(
+      'SYNO.Foto.Thumbnail',
+      'get',
+      { id: 260945, cache_key: '260729_1', type: 'unit', size: 'sm' },
+      { sid: 'SIDVAL' },
+    )
+    expect(res.statusCode).toBe(200)
+    expect(double.calls.length).toBe(1)
+    const call = double.calls[0]
+    expect(call.method).toBe('GET')
+    expect(call.path.startsWith('/webapi/entry.cgi?')).toBe(true)
+    const query = double.queryOf(call)
+    expect(query.api).toBe('SYNO.Foto.Thumbnail')
+    expect(query.method).toBe('get')
+    expect(query.id).toBe('260945')
+    expect(query.cache_key).toBe('260729_1')
+    expect(query.type).toBe('unit')
+    expect(query.size).toBe('sm')
+    expect(query._sid).toBe('SIDVAL')
+  })
+
+  it('Download unit_id rides as a JSON literal array', async () => {
+    const { client, double } = makeClient([
+      { kind: 'bytes', status: 200, bytes: Buffer.alloc(4), contentType: 'video/mp4' },
+    ])
+    await client.callBinary('SYNO.Foto.Download', 'download', { unit_id: [260729] }, { sid: 'SIDVAL' })
+    expect(double.queryOf(double.calls[0]).unit_id).toBe('[260729]')
+  })
+
+  it('returns the RAW response — no envelope parsing, no status-based guessing (D24)', async () => {
+    const { client } = makeClient([
+      {
+        kind: 'bytes',
+        status: 200,
+        bytes: Buffer.from(JSON.stringify({ error: { code: 117 }, success: false })),
+        contentType: 'application/json',
+      },
+    ])
+    const res = await client.callBinary('SYNO.Foto.Download', 'download', { unit_id: [1] })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body.toString('utf8'))).toMatchObject({ error: { code: 117 } })
+  })
+
+  it('the whitelist still guards binary calls before any transport byte (VAL-GW-007)', async () => {
+    const { client, double } = makeClient()
+    await expect(
+      client.callBinary('SYNO.Foto.Download', 'upload', { unit_id: [1] }),
+    ).rejects.toBeInstanceOf(WhitelistError)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it('binary calls ride the THUMB semaphore — transport concurrency never exceeds 8', async () => {
+    const double = createTransportDouble()
+    double.setDefault({ success: true, data: {} }, 30)
+    const tracked = trackConcurrency(double.transport)
+    const client = new DsmClient({
+      config: loadConfig({ NAS_URL: 'https://nas.test:5001', LOG_LEVEL: 'silent' }),
+      logger: silentLogger,
+      transport: tracked.wrapped,
+    })
+    await Promise.all(
+      Array.from({ length: 12 }, () =>
+        client.callBinary('SYNO.Foto.Thumbnail', 'get', { id: 1, size: 'sm' }),
+      ),
+    )
+    expect(tracked.max()).toBe(8)
+  })
+
+  it('logs binary calls with the thumb class and in-flight counters (VAL-GW-012 evidence)', async () => {
+    const rec = recordingLogger()
+    const { client } = makeClient(
+      [{ kind: 'bytes', status: 200, bytes: Buffer.from([0xff, 0xd8]) }],
+      { logger: rec.logger },
+    )
+    await client.callBinary('SYNO.Foto.Thumbnail', 'get', { id: 1, size: 'sm' }, { sid: 'SIDVAL' })
+    const line = rec.records.find((r) => r.api === 'SYNO.Foto.Thumbnail')
+    expect(line).toBeDefined()
+    expect(line).toMatchObject({ api: 'SYNO.Foto.Thumbnail', method: 'get', klass: 'thumb', result: 'ok' })
+    expect('inFlight' in (line ?? {})).toBe(true)
+    // Params are names-only, never values — the sid/cache_key stay out:
+    expect(JSON.stringify(rec.records)).not.toContain('SIDVAL')
+    expect(JSON.stringify(rec.records)).not.toContain('260729_1')
+  })
+})
+
 describe('per-call structured logging (PRD §6.6)', () => {
   it('logs api/method/class/duration/result/in-flight without any param or secret', async () => {
     const rec = recordingLogger()

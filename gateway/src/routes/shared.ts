@@ -30,6 +30,8 @@ export const API = {
   album: 'SYNO.Foto.Browse.Album',
   filter: 'SYNO.Foto.Search.Filter',
   search: 'SYNO.Foto.Search.Search',
+  thumb: 'SYNO.Foto.Thumbnail',
+  download: 'SYNO.Foto.Download',
 } as const
 
 /** Page `additional` set: thumbnails + display metadata + video duration (API_MAP §5). */

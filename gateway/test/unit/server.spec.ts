@@ -17,4 +17,23 @@ describe('app factory', () => {
     const res = await testApp().inject({ method: 'GET', url: '/nope' })
     expect(res.statusCode).toBe(404)
   })
+
+  it('VAL-GW-001: invented /api/* routes return 404 (never routed to the NAS)', async () => {
+    const app = testApp()
+    for (const [method, url] of [
+      ['GET', '/api/unknown'],
+      ['GET', '/api/unknown/sub'],
+      ['POST', '/api/admin'],
+      ['POST', '/api/delete'],
+      ['DELETE', '/api/items'],
+    ] as const) {
+      const res = await app.inject({ method, url })
+      expect(res.statusCode, `${method} ${url}`).toBe(404)
+    }
+  })
+
+  it('VAL-GW-001: method mismatch on a known route is rejected (recorded: 405)', async () => {
+    const res = await testApp().inject({ method: 'GET', url: '/api/items' })
+    expect([404, 405]).toContain(res.statusCode)
+  })
 })

@@ -27,12 +27,16 @@ export interface DsmTransportRequest {
   path: string
   body: string
   signal: AbortSignal
+  /** JSON calls POST form-encoded; binary endpoints GET with params in the URL (API_MAP §4.5 kit-verified pattern). */
+  method?: 'POST' | 'GET'
 }
 
 export interface DsmTransportResponse {
   statusCode: number
-  body: string
+  /** Raw response bytes — JSON envelopes are the UTF-8 text of this buffer. */
+  body: Buffer
   contentType?: string
+  contentDisposition?: string
 }
 
 export type DsmTransport = (request: DsmTransportRequest) => Promise<DsmTransportResponse>
@@ -179,6 +183,41 @@ export class DsmClient {
     params: Record<string, unknown> = {},
     options: CallOptions = {},
   ): Promise<unknown> {
+    const klass = options.klass ?? 'list'
+    return this.execute(api, method, params, options, klass, () =>
+      this.send(api, method, params, options, klass),
+    )
+  }
+
+  /**
+   * Binary endpoint call (Thumbnail get / Download download): returns the RAW
+   * transport response — NO envelope parsing, NO status-based guessing.
+   * NAS binary endpoints answer failures as text/html 404 (Thumbnail) or as a
+   * JSON error envelope riding on HTTP 200 (Download, D24) — the route sniffs
+   * the body and maps it (D20/D24). Media bytes ride the thumb semaphore
+   * (≤8; the list class stays free for metadata calls) with the thumb timeout.
+   */
+  async callBinary(
+    api: string,
+    method: string,
+    params: Record<string, unknown> = {},
+    options: CallOptions = {},
+  ): Promise<DsmTransportResponse> {
+    const klass = options.klass ?? 'thumb'
+    return this.execute(api, method, params, options, klass, () =>
+      this.sendBinary(api, method, params, options, klass),
+    )
+  }
+
+  /** Shared call boundary: whitelist → semaphore → send → structured log (PRD §6.6). */
+  private async execute<T>(
+    api: string,
+    method: string,
+    params: Record<string, unknown>,
+    options: CallOptions,
+    klass: DsmCallClass,
+    run: () => Promise<T>,
+  ): Promise<T> {
     const started = performance.now()
     let semaphore: Semaphore | null = null
     let result: string | number = 'ok'
@@ -187,13 +226,12 @@ export class DsmClient {
       // Rejections are logged too — the whitelist is security-relevant.
       assertReadMethod(api, method)
 
-      const klass = options.klass ?? 'list'
       semaphore =
         klass === 'list' ? this.semaphores.list : klass === 'thumb' ? this.semaphores.thumb : null
       if (semaphore !== null) await semaphore.acquire()
       const held = semaphore
       try {
-        return await this.send(api, method, params, options, klass)
+        return await run()
       } finally {
         held?.release()
       }
@@ -205,7 +243,7 @@ export class DsmClient {
         {
           api,
           method,
-          klass: options.klass ?? 'list',
+          klass,
           durationMs: Math.round(performance.now() - started),
           result,
           inFlight: semaphore?.inFlight ?? 0,
@@ -311,22 +349,14 @@ export class DsmClient {
     const sid = options.sid
     const path = `/webapi/entry.cgi${sid !== undefined ? `?_sid=${encodeURIComponent(sid)}` : ''}`
     const timeoutMs = options.timeoutMs ?? this.timeouts[timeoutClassFor(klass)]
-    const signal = AbortSignal.timeout(timeoutMs)
-
-    let response: DsmTransportResponse
-    try {
-      // Client-side deadline race on top of the abort signal: the deadline is
-      // the gateway's contract (10s list / 15s thumb) regardless of what the
-      // transport does with the signal (VAL-GW-014).
-      response = await withDeadline(this.transport({ path, body: body.toString(), signal }), timeoutMs)
-    } catch (err) {
-      if (isConnectError(err)) throw new NasUnreachableError(this.config.nasUrl, err)
-      throw classifyTransportError(err, this.config.nasUrl)
-    }
+    const response = await this.transportCall(
+      { path, body: body.toString(), signal: AbortSignal.timeout(timeoutMs), method: 'POST' },
+      timeoutMs,
+    )
 
     let parsed: unknown
     try {
-      parsed = JSON.parse(response.body) as unknown
+      parsed = JSON.parse(response.body.toString('utf8')) as unknown
     } catch (err) {
       // NAS binary/error endpoints answer text/html on failure (API_MAP §4.5).
       throw new NasBadResponseError(err)
@@ -336,6 +366,41 @@ export class DsmClient {
       throw errorForNasCode(api, method, envelope.error?.code ?? -1)
     }
     return envelope.data
+  }
+
+  /** Binary endpoints: GET entry.cgi with ALL params (incl. _sid) in the URL — the kit-verified pattern (API_MAP §4.5). */
+  private async sendBinary(
+    api: string,
+    method: string,
+    params: Record<string, unknown>,
+    options: CallOptions,
+    klass: DsmCallClass,
+  ): Promise<DsmTransportResponse> {
+    const version = options.version ?? this.versionFor(api)
+    const search = new URLSearchParams({ api, version: String(version), method })
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined) continue
+      search.set(key, encodeParamValue(value))
+    }
+    const sid = options.sid
+    if (sid !== undefined) search.set('_sid', sid)
+    const timeoutMs = options.timeoutMs ?? this.timeouts[timeoutClassFor(klass)]
+    return this.transportCall(
+      { path: `/webapi/entry.cgi?${search.toString()}`, body: '', signal: AbortSignal.timeout(timeoutMs), method: 'GET' },
+      timeoutMs,
+    )
+  }
+
+  /** Client-side deadline race on top of the abort signal + transport-error mapping. */
+  private async transportCall(request: DsmTransportRequest, timeoutMs: number): Promise<DsmTransportResponse> {
+    try {
+      // The deadline is the gateway's contract (10s list / 15s thumb)
+      // regardless of what the transport does with the signal (VAL-GW-014).
+      return await withDeadline(this.transport(request), timeoutMs)
+    } catch (err) {
+      if (isConnectError(err)) throw new NasUnreachableError(this.config.nasUrl, err)
+      throw classifyTransportError(err, this.config.nasUrl)
+    }
   }
 }
 
@@ -374,18 +439,21 @@ function makePool(config: GatewayConfig): Pool {
 
 function makePoolTransport(pool: Pool): DsmTransport {
   return async (request) => {
+    const method = request.method ?? 'POST'
     const response = await pool.request({
-      method: 'POST',
+      method,
       path: request.path,
-      body: request.body,
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      ...(method === 'POST'
+        ? { body: request.body, headers: { 'content-type': 'application/x-www-form-urlencoded' } }
+        : {}),
       signal: request.signal,
     })
-    const text = await response.body.text()
+    const body = Buffer.from(await response.body.arrayBuffer())
     return {
       statusCode: response.statusCode,
-      body: text,
+      body,
       contentType: response.headers['content-type']?.toString(),
+      contentDisposition: response.headers['content-disposition']?.toString(),
     }
   }
 }

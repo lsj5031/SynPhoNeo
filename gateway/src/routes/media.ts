@@ -1,0 +1,119 @@
+import type { FastifyInstance, FastifyReply } from 'fastify'
+import { GatewayError, SessionExpiredError } from '../errors.js'
+import { API, pathId, requireSession } from './shared.js'
+
+/**
+ * GET /api/thumb/:id/:cacheKey/:size · GET /api/original/:id (PRD §8.3).
+ *
+ * Both routes resolve Asset.id → { unitId, cacheKey, thumb readiness } from
+ * the page-DTO side cache BEFORE any NAS byte (D24: unit_id is a DIFFERENT id
+ * space retained server-side from page responses; PRD §6.6: readiness from
+ * the DTO, non-ready → 404 without touching the NAS). Stale-URL protection
+ * and the immutable header are gateway-side (D27: the NAS validates neither).
+ * NAS binary answers are never trusted by status alone (D20/D24): a JSON
+ * error envelope can ride on HTTP 200 — the body is sniffed.
+ */
+
+const IMMUTABLE = 'public, max-age=31536000, immutable'
+const THUMB_NOT_FOUND_COPY = '缩略图不存在或未就绪'
+const ORIGINAL_NOT_FOUND_COPY = '原文件不存在'
+
+type ThumbSize = 'sm' | 'm' | 'xl'
+
+function thumbSize(raw: string): ThumbSize {
+  if (raw === 'sm' || raw === 'm' || raw === 'xl') return raw
+  throw new GatewayError(400, 'size 必须是 sm、m 或 xl')
+}
+
+interface NasJsonEnvelope {
+  success?: unknown
+  error?: { code?: unknown }
+}
+
+/** True when the buffer looks like a NAS JSON envelope (D24 sniffing). */
+function sniffEnvelope(body: Buffer): NasJsonEnvelope | null {
+  if (!body.subarray(0, 1).toString('utf8').startsWith('{')) return null
+  try {
+    const parsed = JSON.parse(body.toString('utf8')) as unknown
+    if (parsed === null || typeof parsed !== 'object') return null
+    const env = parsed as NasJsonEnvelope
+    return typeof env.success === 'boolean' || env.error !== undefined ? env : null
+  } catch {
+    return null
+  }
+}
+
+/** Maps a sniffed failure envelope: 119 → 401 re-login; anything else → the route's 404. */
+function throwForEnvelope(env: NasJsonEnvelope, notFoundCopy: string): never {
+  if (env.error?.code === 119) throw new SessionExpiredError()
+  throw new GatewayError(404, notFoundCopy)
+}
+
+export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/thumb/:id/:cacheKey/:size', async (request, reply: FastifyReply) => {
+    const session = requireSession(app, request)
+    const { id, cacheKey, size: rawSize } = request.params as {
+      id: string
+      cacheKey: string
+      size: string
+    }
+    const itemId = pathId(id)
+    const size = thumbSize(rawSize)
+    if (cacheKey === '') throw new GatewayError(400, '无效的 cacheKey')
+
+    // Validation order is the security/behavior contract: size + id shape
+    // (400) → side-cache presence + cacheKey match + readiness (404, zero NAS
+    // calls) → only then the NAS proxy (VAL-GW-019/020/029).
+    const side = app.recentAssets.lookup(itemId)
+    if (side === undefined) throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
+    if (cacheKey !== side.cacheKey) {
+      throw new GatewayError(404, '缩略图地址已过期，请刷新后重试')
+    }
+    if (side.thumb[size] !== true) throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
+
+    const bytes = await app.dsm.callBinary(
+      API.thumb,
+      'get',
+      { id: itemId, cache_key: side.cacheKey, type: 'unit', size },
+      { sid: session.sid },
+    )
+    const env = sniffEnvelope(bytes.body)
+    if (env !== null && env.success !== true) throwForEnvelope(env, THUMB_NOT_FOUND_COPY)
+    if (bytes.statusCode !== 200 || !(bytes.contentType ?? '').startsWith('image/')) {
+      // D20: NAS thumbnail failures are text/html — always the clean 404
+      // (includes the sub-240px-original 404 even when the DTO said ready, D27).
+      throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
+    }
+    reply.type(bytes.contentType ?? 'image/jpeg')
+    reply.header('cache-control', IMMUTABLE)
+    return reply.send(bytes.body)
+  })
+
+  app.get('/api/original/:id', async (request, reply: FastifyReply) => {
+    const session = requireSession(app, request)
+    const { id } = request.params as { id: string }
+    const itemId = pathId(id)
+
+    const side = app.recentAssets.lookup(itemId)
+    if (side === undefined) throw new GatewayError(404, ORIGINAL_NOT_FOUND_COPY)
+
+    // D24: Download keys on unit_id (cache_key optional) — original bytes work
+    // for photos AND videos regardless of thumbnail readiness.
+    const bytes = await app.dsm.callBinary(
+      API.download,
+      'download',
+      { unit_id: [side.unitId] },
+      { sid: session.sid },
+    )
+    const env = sniffEnvelope(bytes.body)
+    if (env !== null && env.success !== true) throwForEnvelope(env, ORIGINAL_NOT_FOUND_COPY)
+    if (bytes.statusCode !== 200 || (bytes.contentType ?? '').startsWith('text/')) {
+      throw new GatewayError(404, ORIGINAL_NOT_FOUND_COPY)
+    }
+    if (bytes.contentType !== undefined) reply.type(bytes.contentType)
+    if (bytes.contentDisposition !== undefined) {
+      reply.header('content-disposition', bytes.contentDisposition)
+    }
+    return reply.send(bytes.body)
+  })
+}

@@ -12,6 +12,15 @@ import type { LoggerLike } from '../../../src/log.js'
 export type ScriptedStep =
   | { kind: 'json'; status?: number; envelope: unknown; delayMs?: number }
   | { kind: 'raw'; status: number; body: string; contentType?: string; delayMs?: number }
+  /** Binary endpoint responses (Thumbnail/Download): arbitrary raw bytes. */
+  | {
+      kind: 'bytes'
+      status: number
+      bytes: Buffer
+      contentType?: string
+      disposition?: string
+      delayMs?: number
+    }
   | { kind: 'throw'; error: unknown; delayMs?: number }
 
 export interface TransportDouble {
@@ -22,6 +31,8 @@ export interface TransportDouble {
   /** Response used when the script queue is empty. */
   setDefault(envelope: unknown, delayMs?: number): void
   bodyOf(req: DsmTransportRequest): Record<string, string>
+  /** Query params of the request (binary endpoints ride GET URLs). */
+  queryOf(req: DsmTransportRequest): Record<string, string>
 }
 
 export function createTransportDouble(): TransportDouble {
@@ -38,11 +49,23 @@ export function createTransportDouble(): TransportDouble {
     }
     if (step.delayMs) await sleep(step.delayMs)
     if (step.kind === 'raw') {
-      return { statusCode: step.status, body: step.body, contentType: step.contentType }
+      return {
+        statusCode: step.status,
+        body: Buffer.from(step.body, 'utf8'),
+        contentType: step.contentType,
+      }
+    }
+    if (step.kind === 'bytes') {
+      return {
+        statusCode: step.status,
+        body: step.bytes,
+        contentType: step.contentType,
+        contentDisposition: step.disposition,
+      }
     }
     return {
       statusCode: step.status ?? 200,
-      body: JSON.stringify(step.envelope),
+      body: Buffer.from(JSON.stringify(step.envelope), 'utf8'),
       contentType: 'application/json',
     }
   }
@@ -55,6 +78,10 @@ export function createTransportDouble(): TransportDouble {
       defaultStep = { kind: 'json', envelope, delayMs }
     },
     bodyOf: (req) => Object.fromEntries(new URLSearchParams(req.body)),
+    queryOf: (req) => {
+      const q = req.path.indexOf('?')
+      return Object.fromEntries(new URLSearchParams(q >= 0 ? req.path.slice(q + 1) : ''))
+    },
   }
 }
 
