@@ -136,6 +136,73 @@ export function SearchDimensionPopover({ anchor, onClose, dimension, committed }
   )
 }
 
+export interface FolderPopoverProps {
+  anchor: HTMLElement | null
+  onClose: () => void
+  /** Single-select committed folder id; null = no folder condition. */
+  committed: number | null
+}
+
+/**
+ * Folder dimension (VAL-FLT-016): SINGLE-select — clicking a row replaces the
+ * previous selection (never accumulates); clicking the selected row clears it.
+ * Applies immediately (no 300ms debounce: single-select has no draft set to
+ * coalesce — VAL-FLT-008's debounce is for multi-select checking).
+ */
+export function FolderPopover({ anchor, onClose, committed }: FolderPopoverProps) {
+  const [facets, setFacets] = useState<Facets | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [draft, setDraft] = useState<number | null>(committed)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    loadFacets('personal')
+      .then((data) => {
+        if (!active) return
+        setFacets(data)
+        setLoading(false)
+      })
+      .catch(() => {
+        if (!active) return
+        setFacets(null)
+        setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const rows = useMemo(() => {
+    const raw = (facets?.folder ?? []).map((entry) => ({ id: entry.id, name: entry.name }))
+    const query = search.trim().toLowerCase()
+    return query === '' ? raw : raw.filter((row) => row.name.toLowerCase().includes(query))
+  }, [facets, search])
+
+  const toggle = (id: number): void => {
+    const next = draft === id ? null : id // single-select: replace, never accumulate
+    setDraft(next)
+    appActions.setFolderId(next)
+  }
+
+  return (
+    <FilterPopover anchor={anchor} onClose={onClose}>
+      <SearchableList
+        search={search}
+        onSearch={setSearch}
+        searchPlaceholder="文件夹搜索"
+        loading={loading}
+        rows={rows}
+        checked={draft !== null ? new Set([draft]) : new Set()}
+        onToggle={toggle}
+        emptyCopy="暂无文件夹"
+        singleSelect
+      />
+    </FilterPopover>
+  )
+}
+
 function conditionKey(dimension: DimensionPopoverProps['dimension']): ConditionDimension {
   switch (dimension) {
     case 'person':

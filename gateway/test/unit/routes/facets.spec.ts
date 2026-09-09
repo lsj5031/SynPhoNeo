@@ -11,6 +11,7 @@ const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(`test/fixtures/${name}`, 'utf8')) as unknown
 
 const facetsFixture = fixture('search-filter-list.json')
+const folderFixture = fixture('folder-list.json')
 
 interface Call {
   api: string
@@ -28,10 +29,13 @@ function appWith(
   options: { envelope?: unknown; delayMs?: number; facetTtlSeconds?: number; queueFixtures?: boolean } = {},
 ) {
   const double = createTransportDouble()
-  // FIFO: call 1 = Search.Filter list (facets). Browse.Album is NOT called on
-  // this path since D31 (album dimension hidden).
+  // FIFO: call 1 = Search.Filter list (facets), call 2 = Folder list id=0
+  // (folder facet). Browse.Album is NOT called since D31 (album hidden).
   if (options.queueFixtures !== false) {
-    double.enqueue({ kind: 'json', envelope: { success: true, data: facetsFixture } })
+    double.enqueue(
+      { kind: 'json', envelope: { success: true, data: facetsFixture } },
+      { kind: 'json', envelope: { success: true, data: folderFixture } },
+    )
   }
   double.setDefault(options.envelope ?? { success: true, data: facetsFixture }, options.delayMs)
   const config = loadConfig({
@@ -51,15 +55,22 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     const { inject, double } = appWith()
     const first = await inject('/api/facets?space=personal')
     expect(first.statusCode).toBe(200)
-    const facets = first.json() as { camera: Array<{ name: string }>; hasRating: boolean }
+    const facets = first.json() as {
+      camera: Array<{ name: string }>
+      folder: Array<{ id: number; name: string }>
+      hasRating: boolean
+    }
     expect(facets.camera.some((c) => c.name.includes('ILCE-7M4'))).toBe(true)
     expect(facets.hasRating).toBe(true)
+    expect(facets.folder).toHaveLength(11)
+    expect(facets.folder[0]).toEqual({ id: 10370, name: '2017' })
     // D31: the album dimension is hidden — no album key, no Browse.Album call.
     expect('album' in facets).toBe(false)
 
     const second = await inject('/api/facets?space=personal')
     expect(second.body).toBe(first.body)
     expect(callsOf(double).filter((c) => c.method === 'list' && c.api.endsWith('Search.Filter')).length).toBe(1)
+    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Folder')).length).toBe(1)
     expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Album')).length).toBe(0)
   })
 
@@ -96,6 +107,7 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
       camera: [],
       lens: [],
       tag: [],
+      folder: [],
       hasRating: false,
     })
     await inject('/api/facets?space=shared')

@@ -45,6 +45,8 @@ export interface Facets {
   // gateway omits the key (VAL-FLT-002 hides the button). Shape kept for the
   // documented re-enable path (PRD §13 D31).
   album?: { id: number; name: string; coverId?: number; coverCacheKey?: string; count?: number }[]
+  /** Folder dimension (VAL-FLT-016): root folder list (year folders) from Folder list id=0. */
+  folder?: { id: number; name: string }[]
   hasRating: boolean
 }
 

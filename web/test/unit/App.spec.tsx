@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { appActions, appStore } from '../../src/app/store'
@@ -56,14 +56,18 @@ describe('App shell', () => {
     renderShell()
     expect(document.querySelector('.topbar')).toBeTruthy()
     expect(document.querySelector('.grid-area')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '时间线' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '文件夹' })).toBeTruthy()
+    // Scope to the view-switch group: the filter chip bar also has a 文件夹
+    // dimension button (VAL-FLT-016) — same label, different role group.
+    const viewSwitch = within(screen.getByRole('group', { name: '视图切换' }))
+    expect(viewSwitch.getByRole('button', { name: '时间线' })).toBeTruthy()
+    expect(viewSwitch.getByRole('button', { name: '文件夹' })).toBeTruthy()
   })
 
   it('switching the view moves aria-pressed', () => {
     renderShell()
-    const timeline = screen.getByRole('button', { name: '时间线' })
-    const folder = screen.getByRole('button', { name: '文件夹' })
+    const viewSwitch = within(screen.getByRole('group', { name: '视图切换' }))
+    const timeline = viewSwitch.getByRole('button', { name: '时间线' })
+    const folder = viewSwitch.getByRole('button', { name: '文件夹' })
     expect(timeline.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(folder)
     expect(folder.getAttribute('aria-pressed')).toBe('true')

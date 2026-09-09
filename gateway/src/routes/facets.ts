@@ -12,12 +12,21 @@ import { API, apiFor, requireSession, spaceOf, withSharedGrace } from './shared.
 export default async function facetRoutes(app: FastifyInstance): Promise<void> {
   async function loadFacets(session: SessionData, space: 'personal' | 'shared') {
     return withSharedGrace(space, () => emptyFacets(), async () => {
-      // One NAS call: Search.Filter list (the album facet is NOT fetched —
-      // D31 hides the album dimension; no Browse.Album call on this path).
+      // Sequential: the list-class semaphore caps NAS concurrency at 2, and
+      // the facet payload needs both calls before the DTO is complete. The
+      // album facet is NOT fetched (D31 hides the album dimension).
       const filterData = await app.dsm.call(apiFor(API.filter, space), 'list', {}, {
         sid: session.sid,
       })
-      return mapFacets(filterData)
+      // Folder facet (VAL-FLT-016): root year folders. `offset` is REQUIRED
+      // on this build (omitting it → error 120, API_MAP §4.6).
+      const folderData = await app.dsm.call(
+        apiFor(API.folder, space),
+        'list',
+        { id: 0, offset: 0, limit: 100 },
+        { sid: session.sid },
+      )
+      return mapFacets(filterData, folderData)
     })
   }
 

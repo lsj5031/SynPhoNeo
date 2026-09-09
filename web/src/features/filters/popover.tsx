@@ -82,6 +82,8 @@ export interface SearchableListProps {
   onToggle: (id: number) => void
   /** Honest empty-list copy when rows is empty and not loading. */
   emptyCopy: string
+  /** Single-select dimension (folder, VAL-FLT-016): listbox is not multi-selectable. */
+  singleSelect?: boolean
 }
 
 /**
@@ -98,6 +100,7 @@ export function SearchableList({
   checked,
   onToggle,
   emptyCopy,
+  singleSelect = false,
 }: SearchableListProps) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -150,7 +153,7 @@ export function SearchableList({
         value={search}
         onChange={(event) => onSearch(event.target.value)}
       />
-      <div ref={listRef} className="filter-popover-list" role="listbox" aria-multiselectable="true">
+      <div ref={listRef} className="filter-popover-list" role="listbox" aria-multiselectable={!singleSelect}>
         {loading ? (
           <>
             <div className="filter-row-placeholder" />

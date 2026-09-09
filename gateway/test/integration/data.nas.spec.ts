@@ -255,6 +255,7 @@ d('gateway data endpoints against the REAL NAS (seeded 20k library)', () => {
       lens: Array<{ name: string }>
       tag: unknown[]
       person: unknown[]
+      folder: Array<{ id: number; name: string }>
       hasRating: boolean
     }
     expect(facets.camera.some((c) => c.name.includes('ILCE-7M4'))).toBe(true)
@@ -263,6 +264,8 @@ d('gateway data endpoints against the REAL NAS (seeded 20k library)', () => {
     expect(facets.hasRating).toBe(true)
     expect(Array.isArray(facets.tag)).toBe(true)
     expect(Array.isArray(facets.person)).toBe(true)
+    // VAL-FLT-016: folder facet present with the fixture year folders.
+    expect(facets.folder.some((f) => f.name === '2023')).toBe(true)
     // D31: the album dimension is hidden — the key must be absent (UI rule
     // VAL-FLT-002 hides the button), never an empty array pretending.
     expect('album' in facets).toBe(false)
@@ -378,7 +381,9 @@ d('gateway data endpoints against the REAL NAS (seeded 20k library)', () => {
     expect(apis.has('SYNO.Foto.Search.Search count_item')).toBe(true)
     expect(apis.has('SYNO.Foto.Browse.Folder list')).toBe(true)
     expect(apis.has('SYNO.Foto.Browse.Item get_exif')).toBe(true)
-    expect(apis.has('SYNO.Foto.Browse.Album list')).toBe(true)
+    // D31: the album dimension is hidden — the personal data flow never calls
+    // the album API (no album-items method exists on this DSM build).
+    expect(apis.has('SYNO.Foto.Browse.Album list')).toBe(false)
   })
 
   it('no secrets anywhere in the log across the whole data flow (VAL-GW-025)', () => {

@@ -44,6 +44,8 @@ export interface AppState {
   /** Date range (seconds, UTC-encoded §8.4); null = unbounded. */
   dateFrom: number | null
   dateTo: number | null
+  /** Folder dimension (VAL-FLT-016): single-select folder id; null = none. */
+  folderId: number | null
   /**
    * Session gate (web-login): false renders the login page ONLY (no top bar,
    * no data requests — VAL-AUTH-001). Booted from the non-credential session
@@ -88,6 +90,7 @@ const store = createStore<AppState>({
   ratings: [],
   dateFrom: null,
   dateTo: null,
+  folderId: null,
   authenticated: readSessionHint(),
   reloginOpen: false,
   sessionEpoch: 0,
@@ -133,6 +136,10 @@ export const appActions = {
   setDateRange(dateFrom: number | null, dateTo: number | null): void {
     store.setState(() => ({ dateFrom, dateTo }))
   },
+  /** Folder dimension (VAL-FLT-016): single-select — replace or clear. */
+  setFolderId(folderId: number | null): void {
+    store.setState(() => ({ folderId }))
+  },
   /** 「清空」/「清空筛选」: drop every condition AND the keyword (PRD §7.3). */
   clearConditions(): void {
     store.setState(() => ({
@@ -144,6 +151,7 @@ export const appActions = {
       ratings: [],
       dateFrom: null,
       dateTo: null,
+      folderId: null,
       keywordDraft: '',
       keyword: '',
     }))
@@ -193,6 +201,7 @@ export const appActions = {
       ratings: [],
       dateFrom: null,
       dateTo: null,
+      folderId: null,
       view: 'timeline',
       reloginOpen: false,
     }))

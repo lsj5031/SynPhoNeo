@@ -41,6 +41,12 @@ const fullFacets: Facets = {
   ],
   tag: [],
   album: [{ id: 9, name: 'Mission Fixture', count: 13, coverId: 260776, coverCacheKey: '260776_1787892' }],
+  folder: [
+    { id: 10370, name: '2017' },
+    { id: 10357, name: '2018' },
+    { id: 10344, name: '2019' },
+    { id: 10331, name: '2023' },
+  ],
   hasRating: true,
 }
 
@@ -63,6 +69,7 @@ function resetState(): void {
       ratings: [],
       dateFrom: null,
       dateTo: null,
+      folderId: null,
       totalCount: null,
     }))
   })
@@ -98,7 +105,7 @@ describe('filter chip bar', () => {
 
   it('renders one button per available dimension (VAL-FLT-001)', async () => {
     render(<ChipBar />)
-    for (const label of ['日期', '人物', '相册', '相机', '镜头', '标签', '评分']) {
+    for (const label of ['日期', '人物', '相册', '相机', '镜头', '标签', '评分', '文件夹']) {
       expect(screen.getByRole('button', { name: label })).toBeTruthy()
     }
     // No photo/video (item_type) chip exists (§7.3).
@@ -373,6 +380,38 @@ describe('filter chip bar', () => {
     ]
     expect(computeChipFit(chips, 300, 6)).toEqual({ visible: ['a', 'b'], overflow: ['c', 'd'] })
     expect(computeChipFit(chips.slice(0, 2), 300, 6)).toEqual({ visible: ['a', 'b'], overflow: [] })
+  })
+
+  it('folder is single-select: picking replaces, clicking the selected row clears (VAL-FLT-016)', async () => {
+    render(<ChipBar />)
+    fireEvent.click(screen.getByRole('button', { name: '文件夹' }))
+    await act(async () => {})
+    // No facets fetch for folder either (session cache).
+    fireEvent.click(screen.getByRole('option', { name: /2023/ }))
+    expect(appStore.getState().folderId).toBe(10331)
+    expect(screen.getByRole('button', { name: '2023 ×' })).toBeTruthy()
+
+    // Selecting a different folder REPLACES — never accumulates.
+    fireEvent.click(screen.getByRole('option', { name: /2017/ }))
+    expect(appStore.getState().folderId).toBe(10370)
+    expect(screen.getByRole('button', { name: '2017 ×' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '2023 ×' })).toBeNull()
+
+    // Clicking the selected row clears the folder condition.
+    fireEvent.click(screen.getByRole('option', { name: /2017/ }))
+    expect(appStore.getState().folderId).toBeNull()
+    expect(screen.queryByRole('button', { name: /×/ })).toBeNull()
+  })
+
+  it('removing the folder chip clears only the folder condition (VAL-FLT-016/028)', async () => {
+    render(<ChipBar />)
+    fireEvent.click(screen.getByRole('button', { name: '文件夹' }))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('option', { name: /2023/ }))
+    expect(appStore.getState().folderId).toBe(10331)
+    fireEvent.click(screen.getByRole('button', { name: '2023 ×' }))
+    expect(appStore.getState().folderId).toBeNull()
+    expect(screen.getByRole('button', { name: '文件夹' })).toBeTruthy() // plain label, no badge
   })
 
   it('date quick item applies an immediate date range (今年/去年/近 30 天)', async () => {

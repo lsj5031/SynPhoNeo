@@ -4,7 +4,7 @@ import type { Facets } from '../../api/types'
 import { appActions, useAppStore } from '../../app/store'
 import { hasAnyCondition } from './conditions'
 import { getCachedFacets, subscribeFacets } from './facetsCache'
-import { DatePopover, RatingPopover, SearchDimensionPopover } from './DimensionPopovers'
+import { DatePopover, FolderPopover, RatingPopover, SearchDimensionPopover } from './DimensionPopovers'
 
 /**
  * Filter chip bar (PRD §7.3): one button per available dimension — a
@@ -16,13 +16,13 @@ import { DatePopover, RatingPopover, SearchDimensionPopover } from './DimensionP
  * 「关键词搜索暂不能叠加其他条件」 and makes them no-ops (VAL-FLT-021).
  */
 
-export type DimensionId = 'date' | 'person' | 'album' | 'camera' | 'lens' | 'tag' | 'rating'
+export type DimensionId = 'date' | 'person' | 'album' | 'camera' | 'lens' | 'tag' | 'rating' | 'folder'
 
 interface DimensionDef {
   id: DimensionId
   label: string
   /** Facets key backing this dimension; undefined = always available. */
-  facetKey?: 'person' | 'album' | 'camera' | 'lens' | 'tag'
+  facetKey?: 'person' | 'album' | 'camera' | 'lens' | 'tag' | 'folder'
 }
 
 const DIMENSIONS: readonly DimensionDef[] = [
@@ -33,6 +33,7 @@ const DIMENSIONS: readonly DimensionDef[] = [
   { id: 'lens', label: '镜头', facetKey: 'lens' },
   { id: 'tag', label: '标签', facetKey: 'tag' },
   { id: 'rating', label: '评分' },
+  { id: 'folder', label: '文件夹', facetKey: 'folder' },
 ]
 
 function dimensionAvailable(dim: DimensionDef, facets: Facets | null): boolean {
@@ -128,6 +129,7 @@ export function ChipBar() {
       lens: selection.lensIds.length,
       tag: selection.tagIds.length,
       rating: selection.ratings.length,
+      folder: selection.folderId !== null ? 1 : 0,
     }
     return counts
   }, [selection])
@@ -287,13 +289,15 @@ function OpenPopover({
       return <SearchDimensionPopover anchor={anchor} onClose={onClose} dimension="lens" committed={selection.lensIds} />
     case 'tag':
       return <SearchDimensionPopover anchor={anchor} onClose={onClose} dimension="tag" committed={selection.tagIds} />
+    case 'folder':
+      return <FolderPopover anchor={anchor} onClose={onClose} committed={selection.folderId} />
   }
 }
 
 /** Selected values → removable chips (name from facets; rating/date are static). */
 function buildChips(selection: AppState, facets: Facets | null): Chip[] {
   const chips: Chip[] = []
-  const facetName = (dimension: 'person' | 'album' | 'camera' | 'lens' | 'tag', id: number): string | null => {
+  const facetName = (dimension: 'person' | 'album' | 'camera' | 'lens' | 'tag' | 'folder', id: number): string | null => {
     const entry = facets?.[dimension]?.find((row) => row.id === id)
     return entry?.name ?? null
   }
@@ -334,6 +338,10 @@ function buildChips(selection: AppState, facets: Facets | null): Chip[] {
       push(`tag-${id}`, name, () =>
         appActions.setCondition('tagIds', selection.tagIds.filter((entry) => entry !== id)),
       )
+  }
+  if (selection.folderId !== null) {
+    const name = facetName('folder', selection.folderId)
+    if (name !== null) push(`folder-${selection.folderId}`, name, () => appActions.setFolderId(null))
   }
   for (const rating of selection.ratings) {
     push(`rating-${rating}`, String(rating), () =>

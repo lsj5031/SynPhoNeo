@@ -6,6 +6,7 @@ const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(`test/fixtures/${name}`, 'utf8')) as unknown
 
 const facetsFixture = fixture('search-filter-list.json') as Record<string, unknown>
+const folderFixture = fixture('folder-list.json')
 
 describe('mapFacets — recorded populated facets fixture (VAL-GW-005)', () => {
   it('maps camera/lens ids+names and derives hasRating from the rating KEY (D25)', () => {
@@ -30,6 +31,17 @@ describe('mapFacets — recorded populated facets fixture (VAL-GW-005)', () => {
   it('D31: never emits an album key — the album dimension is hidden (no fake data)', () => {
     const facets = mapFacets(facetsFixture)
     expect('album' in facets).toBe(false)
+  })
+
+  it('maps the folder facet from Folder list id=0 — year folders, leading slash stripped (VAL-FLT-016)', () => {
+    const facets = mapFacets(facetsFixture, folderFixture)
+    expect(facets.folder).toHaveLength(11)
+    expect(facets.folder?.[0]).toEqual({ id: 10370, name: '2017' })
+    expect(facets.folder?.some((f) => f.name === '2023')).toBe(true)
+  })
+
+  it('absent folder data → honest empty folder list', () => {
+    expect(mapFacets(facetsFixture).folder).toEqual([])
   })
 
   it('absent rating key → hasRating false', () => {
@@ -61,6 +73,7 @@ describe('emptyFacets — shared-space 801 grace shape (VAL-GW-011)', () => {
       camera: [],
       lens: [],
       tag: [],
+      folder: [],
       hasRating: false,
     })
     expect('album' in emptyFacets()).toBe(false)

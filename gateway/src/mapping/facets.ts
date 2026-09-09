@@ -11,6 +11,10 @@ import type { Facets } from '../dto.js'
  * silently ignores album_id on every with_filter API and exposes no
  * album-items method, so the facet key is omitted and the UI hides the
  * dimension (VAL-FLT-002). Re-enable per PRD §13 D31.
+ *
+ * The folder dimension (VAL-FLT-016) maps from `Folder list id=0` — the root
+ * year folders (/2017…/2026); `folder_filter=[id]` is recursive (M0 #8), so
+ * selecting a year folder filters to that year's whole subtree.
  */
 
 interface FacetEntry {
@@ -28,6 +32,23 @@ interface OfficialFacets {
   rating?: unknown
 }
 
+interface FolderRow {
+  id?: unknown
+  name?: unknown
+}
+
+function folderRows(folderData: unknown): { id: number; name: string }[] {
+  const out: { id: number; name: string }[] = []
+  const list = (folderData ?? {}) as { list?: FolderRow[] | unknown }
+  if (!Array.isArray(list.list)) return out
+  for (const row of list.list as FolderRow[]) {
+    if (typeof row?.id !== 'number' || typeof row?.name !== 'string') continue
+    // Official names carry a leading slash ("/2023"); display as "2023".
+    out.push({ id: row.id, name: row.name.replace(/^\//, '') })
+  }
+  return out
+}
+
 function idNameEntries(entries: FacetEntry[] | undefined): { id: number; name: string }[] {
   if (!Array.isArray(entries)) return []
   const out: { id: number; name: string }[] = []
@@ -38,7 +59,7 @@ function idNameEntries(entries: FacetEntry[] | undefined): { id: number; name: s
   return out
 }
 
-export function mapFacets(filterData: unknown): Facets {
+export function mapFacets(filterData: unknown, folderData?: unknown): Facets {
   const facets = (filterData ?? {}) as OfficialFacets
 
   const person: Facets['person'] = []
@@ -59,11 +80,12 @@ export function mapFacets(filterData: unknown): Facets {
     camera: idNameEntries(facets.camera),
     lens: idNameEntries(facets.lens),
     tag: idNameEntries(facets.general_tag),
+    folder: folderRows(folderData),
     hasRating: facets.rating !== undefined,
   }
 }
 
 /** The graceful shared-space shape (FotoTeam 801 → 200 + empty DTO, API_MAP §4.10). */
 export function emptyFacets(): Facets {
-  return { person: [], camera: [], lens: [], tag: [], hasRating: false }
+  return { person: [], camera: [], lens: [], tag: [], folder: [], hasRating: false }
 }

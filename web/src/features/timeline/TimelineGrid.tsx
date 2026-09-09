@@ -52,6 +52,7 @@ function buildFilter(state: {
   ratings: number[]
   dateFrom: number | null
   dateTo: number | null
+  folderId: number | null
 }): Filter {
   const filter: Filter = {
     space: 'personal',
@@ -63,6 +64,7 @@ function buildFilter(state: {
     ratings: state.ratings,
     ...(state.dateFrom !== null ? { from: state.dateFrom } : {}),
     ...(state.dateTo !== null ? { to: state.dateTo } : {}),
+    ...(state.folderId !== null ? { folderId: state.folderId } : {}),
     ...(state.keyword.trim() !== '' ? { q: state.keyword.trim() } : {}),
   }
   return filter
@@ -124,9 +126,11 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const ratings = useAppStore((state) => state.ratings)
   const dateFrom = useAppStore((state) => state.dateFrom)
   const dateTo = useAppStore((state) => state.dateTo)
+  const folderId = useAppStore((state) => state.folderId)
   const filter = useMemo(
-    () => buildFilter({ keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo }),
-    [keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo],
+    () =>
+      buildFilter({ keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId }),
+    [keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId],
   )
 
   const filterRef = useRef<Filter>(filter)
