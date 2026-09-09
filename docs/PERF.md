@@ -126,6 +126,40 @@ the close-settle (img srcs cleared), force-GC. Artifacts: `lightbox-heap.json`.
 
 **Result: PASS** (±10 MB budget; measured 0 MB, ≤0.3 MB).
 
+## VAL-PERF-005 — Filter response — first screen ≤2s
+
+**Procedure** (`perf filter --runs 3`): login once (warm gateway), then per
+run: cold-cache the browser and boot the app; for each single condition
+change (date range 2023, camera ILCE-7M4) record the wall clock at the apply
+interaction (last date-range input change / camera-row click — the 300 ms
+popover debounce is part of the user-perceived pipeline and is included), then
+the max `responseEnd` of in-viewport `/api/thumb/*` resource entries started
+after the apply. The tag condition is unmeasurable on this fixture (no DSM
+auto year-tags — see `misc-tag-fixture-limitation`).
+Artifacts: `filter.json`.
+
+**Conditions:** 20,066 items; thumbs ready; warm gateway; cold browser cache
+per run; 1920×1080; default density; headless CDP.
+
+**Recorded runs (2026-09-10):**
+
+| Run | Condition | Apply→last visible thumb (ms) | In-viewport thumbs | Budget |
+|---|---|---|---|---|
+| 1 | date 2023 | 4817 | 76 | ≤2000 — **BREACH** |
+| 2 | date 2023 | 3528 | 76 | ≤2000 — **BREACH** |
+| 3 | date 2023 | 3677 | 76 | ≤2000 — **BREACH** |
+| 1 | camera ILCE-7M4 | 3368 | 75 | ≤2000 — **BREACH** |
+| 2 | camera ILCE-7M4 | 3204 | 75 | ≤2000 — **BREACH** |
+| 3 | camera ILCE-7M4 | 3212 | 75 | ≤2000 — **BREACH** |
+
+**Result: FAIL — same root-cause family as VAL-PERF-001/006** (see
+`perf-budget-followup`): the change pipeline is bucket (`Timeline
+get_with_filter` ~650 ms) → one items page (`Item list_with_filter` ~0.7–1.5 s)
+→ ~77 cold thumbs (~100–300 ms each at the gateway's ≤8 thumbnail semaphore),
+serial NAS round trips that exceed 2 s on this hardware. The client-side
+pipeline itself is healthy (exactly one bucket + one list page; count comes
+from the bucket sum — no extra calls; see VAL-PERF-011).
+
 ## VAL-PERF-006 — Axis jump to 2018 ≤1.5s, no blank flash
 
 **Procedure** (`perf axis-jump --runs 3`): each run starts from a fresh
@@ -201,6 +235,36 @@ conditions. Time budgets carry all three runs (VAL-PERF-013); deterministic
 budgets carry their single runs. Assertions VAL-PERF-001..004/006/008/009/012
 all contribute their numbers here. NAS model/version: **user-supplied — see
 Deferred manual notes.**
+
+## VAL-PERF-011 — Filter-change request frugality — exactly bucket + count + one page + viewport thumbs
+
+**Procedure** (`perf filter` run + gateway-log reduction): for a single
+condition change (date 2023 canonical), the change window (apply interaction →
+first screen load complete) must show exactly the expected NAS calls. The
+count「约 N 项」comes from the bucket sum (`TimelineGrid` comment: “the bucket
+sum IS the result-set total”) — there is no separate `/api/count` call in the
+change pipeline, so the budget's “bucket + count” is the single bucket pull.
+
+**Recorded (2026-09-10, narrow change windows from the same `filter.json`
+runs, plus a dedicated CDP request-body trace):**
+
+| Run | Condition | Timeline get_with_filter | Item list_with_filter | Result |
+|---|---|---|---|---|
+| 1 | date 2023 | 1 | 1 | PASS |
+| 2 | date 2023 | 1 | 1 | PASS |
+| 3 | date 2023 | 1 | 1 | PASS |
+| trace | camera ILCE-7M4 | 1 | 1 (offset=0, same Filter) | PASS |
+
+Additional list calls observed in the perf-run windows for the camera
+condition (2–3 vs 1) are **aborted-but-logged leftovers of the previous
+filter state** (the 清空 reset immediately before the measurement — the NAS
+call completes server-side after the client aborts) and are excluded per the
+contract note (“key the analysis on the Filter params”); the clean trace
+(camera applied directly from a settled boot) shows exactly 1 bucket + 1 items
+page (offset 0) + viewport thumbs. No duplicate bucket calls in any clean
+change window.
+
+**Result: PASS.**
 
 ## VAL-CROSS-011 — Robustness interleave (scroll × axis drag × density switch)
 

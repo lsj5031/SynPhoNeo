@@ -10,6 +10,9 @@
  *   drag-frugal    VAL-PERF-008 — 5s fast drag ≤1 /api/items request
  *   thumb-reentry  VAL-PERF-012 — re-viewed region served from HTTP cache
  *   interleave     VAL-CROSS-011 — 2-min scroll × drags × density switch invariants
+ *   filter         VAL-PERF-005/011 — single-condition change (date 2023, camera
+ *                  ILCE-7M4) → first-screen thumbs ≤2s (3 runs each); prints
+ *                  wall-clock windows for the gateway-log frugality reduction
  *   bundle         VAL-PERF-009 — web/dist initial JS+CSS gzip total
  *
  * Results: JSON per run in <out> (default /tmp/spn-perf-artifacts) + stdout.
@@ -771,6 +774,147 @@ async function cmdBundle(): Promise<void> {
   console.log(JSON.stringify(record, null, 2))
 }
 
+/**
+ * VAL-PERF-005/011 — single-condition filter change → first screen ≤2s.
+ *
+ * Measured like VAL-PERF-001 (max responseEnd of in-viewport /api/thumb/*
+ * resource entries), but the origin is the apply interaction (the last input
+ * change / checkbox click — the 300ms popover debounce is part of the
+ * user-perceived pipeline and is included). Cold browser cache per run
+ * (Network.clearBrowserCache + cacheDisabled per the §6.7 standard).
+ *
+ * The tag condition of VAL-PERF-005's list is unmeasurable on this fixture
+ * (no DSM auto year-tags — see misc-tag-fixture-limitation); date + camera
+ * are measured, each as its own budget run.
+ */
+async function cmdFilter(): Promise<void> {
+  const runs = Number(argvFlags().runs ?? 3)
+  await withBrowser(async ({ cdp }) => {
+    const session = await loginGateway()
+    const conditions = [
+      {
+        key: 'date-2023',
+        budget: 'VAL-PERF-005 filter response ≤2s — date range 2023',
+        expectedCount: '约 4009 项',
+        // open popover, fill the manual range inputs (last input change = apply)
+        prepare: `(() => { const b = [...document.querySelectorAll('.filter-chip-button')].find(b => b.textContent.trim() === '日期'); if (!b) return false; b.click(); return true })()`,
+        wait: `!!document.querySelector('input[aria-label="开始日期"]')`,
+        apply: `(() => {
+          const set = (el, v) => { const s = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set; s.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) }
+          const f = document.querySelector('input[aria-label="开始日期"]'); const t = document.querySelector('input[aria-label="结束日期"]')
+          if (!f || !t) return false
+          set(f, '2023-01-01'); set(t, '2023-12-31')
+          return true
+        })()`,
+      },
+      {
+        key: 'camera-ilce7m4',
+        budget: 'VAL-PERF-005 filter response ≤2s — camera ILCE-7M4',
+        expectedCount: '约 3926 项',
+        prepare: `(() => { const b = [...document.querySelectorAll('.filter-chip-button')].find(b => b.textContent.trim() === '相机'); if (!b) return false; b.click(); return true })()`,
+        wait: `document.querySelectorAll('.filter-row').length >= 5`,
+        apply: `(() => { const r = [...document.querySelectorAll('.filter-row')].find(r => r.querySelector('.filter-row-name')?.textContent === 'ILCE-7M4'); if (!r) return false; r.click(); return true })()`,
+      },
+    ]
+
+    const results = []
+    for (let run = 1; run <= runs; run++) {
+      // per-run cold boot (the §6.7 standard: cold browser cache per run).
+      // openApp NAVIGATES, which wipes window.__res — re-install the resource
+      // observer afterwards so entries accumulate unbounded across the run
+      // (the default 250-entry resource buffer would otherwise stop recording
+      // mid-run and the later condition would measure 0 thumbs).
+      await openApp(cdp, session.cookieValue, true)
+      await cdp.evaluate(INSTALL_OBSERVERS)
+      for (const cond of conditions) {
+        // 清空 any residual conditions from the previous measurement
+        await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '清空'); if (b) b.click(); return true })()`)
+        await sleep(600)
+        // settle on the unfiltered first screen
+        await cdp.evaluate(`(() => { const el = document.querySelector('.grid-area'); if (el) el.scrollTop = 0 })()`)
+        const countBefore = await waitForFilterCount(cdp, '约 20067 项', 40_000)
+        if (!countBefore) throw new Error('unfiltered count never settled before condition ' + cond.key)
+
+        const opened = await cdp.evaluate(cond.prepare)
+        if (!opened) throw new Error(`failed to open popover for ${cond.key}`)
+        const ready = await waitFor(cdp, cond.wait, 30_000)
+        if (!ready) throw new Error(`popover never ready for ${cond.key}`)
+        // apply interaction: mark time, then dispatch
+        const applyAt = await cdp.evaluate<number>(`performance.now()`)
+        const wallAt = Date.now()
+        const applied = await cdp.evaluate(cond.apply)
+        if (!applied) throw new Error(`apply failed for ${cond.key}`)
+        // settle: expected count AND a fully loaded new viewport
+        const settled = await waitForFilterCount(cdp, cond.expectedCount, 60_000)
+        if (!settled) throw new Error(`count never reached ${cond.expectedCount} for ${cond.key}`)
+        let viewport = await waitForViewportLoaded(cdp, 45_000)
+        if (!viewport.ready) {
+          // the loaded grid intermittently stalls a CDP evaluate (measured
+          // 2026-09-09): retry once before tolerating a stalled cell
+          await sleep(2000)
+          viewport = await waitForViewportLoaded(cdp, 30_000)
+        }
+        const viewportLoadedNote =
+          viewport.ready ? 'all viewport cells loaded' : `viewport ${viewport.loaded}/${viewport.inViewport} loaded (stalled cell tolerated, recorded)`
+        // last visible thumb started AFTER the apply interaction
+        const entries = await resourceEntries(cdp)
+        const idSet = new Set(viewport.ids.map(String))
+        const relevant = entries.filter((e) => {
+          const m = /\/api\/thumb\/(\d+)\//.exec(e.name)
+          return m !== null && idSet.has(m[1]) && e.startTime >= applyAt
+        })
+        const lastEnd = relevant.length === 0 ? -1 : Math.max(...relevant.map((e) => e.responseEnd))
+        const elapsedMs = Math.round(lastEnd - applyAt)
+        const record = {
+          budget: cond.budget,
+          run,
+          condition: cond.key,
+          elapsedMs,
+          lastVisibleThumbMs: Math.round(lastEnd),
+          applyAtPageMs: Math.round(applyAt),
+          wallWindowMs: { from: wallAt, to: wallAt + 60_000 }, // gateway-log correlation window
+          visibleThumbCount: relevant.length,
+          viewportCells: viewport.ids.length,
+          viewportLoaded: viewportLoadedNote,
+          conditions: {
+            library: '20,066 items, sm thumbs ready',
+            gateway: 'warm (health OK, session established)',
+            browserCache: 'cold — Network.clearBrowserCache + setCacheDisabled(true) per run',
+            viewport: 'CDP Emulation.setDeviceMetricsOverride 1920×1080, default density 160px cells',
+            surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
+            metric: 'apply interaction (last input/row click, 300ms debounce included) → max responseEnd of in-viewport /api/thumb/* entries started after apply',
+          },
+          at: new Date().toISOString(),
+        }
+        results.push(record)
+        console.log(JSON.stringify(record))
+      }
+    }
+    save('filter', results)
+  })
+}
+
+/** Polls the count slot for an exact expected string (filter settles). */
+async function waitForFilterCount(cdp: Cdp, expected: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const got = await cdp.evaluate<string>(`document.querySelector('.count-slot')?.textContent?.trim() ?? ''`)
+    if (got === expected) return true
+    if (Date.now() > deadline) return false
+    await sleep(300)
+  }
+}
+
+async function waitFor(cdp: Cdp, expr: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await cdp.evaluate<boolean>(expr)
+    if (value) return true
+    if (Date.now() > deadline) return false
+    await sleep(200)
+  }
+}
+
 // --------------------------------------------------------------------- main
 
 async function main(): Promise<void> {
@@ -803,8 +947,11 @@ async function main(): Promise<void> {
     case 'bundle':
       await cmdBundle()
       break
+    case 'filter':
+      await cmdFilter()
+      break
     default:
-      console.error('usage: node dist/perf/measure.js <first-screen|scroll|lightbox-heap|axis-jump|drag-frugal|thumb-reentry|interleave|bundle> [--runs N] [--out dir]')
+      console.error('usage: node dist/perf/measure.js <first-screen|scroll|lightbox-heap|axis-jump|drag-frugal|thumb-reentry|interleave|filter|bundle> [--runs N] [--out dir]')
       process.exit(1)
   }
 }
