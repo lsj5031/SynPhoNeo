@@ -40,7 +40,11 @@ export interface Facets {
   camera: { id: number; name: string }[]
   lens: { id: number; name: string }[]
   tag: { id: number; name: string }[]
-  album: { id: number; name: string; coverId?: number; coverCacheKey?: string; count?: number }[]
+  // D31: the gateway omits `album` — the album dimension is hidden (this DSM
+  // build silently ignores album_id on every with_filter API). The popover
+  // code for it stays (re-enable per PRD §13 D31) but is unreachable while
+  // the key is absent (VAL-FLT-002: missing facet key → button not rendered).
+  album?: { id: number; name: string; coverId?: number; coverCacheKey?: string; count?: number }[]
   hasRating: boolean
 }
 

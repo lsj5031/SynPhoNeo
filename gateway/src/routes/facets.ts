@@ -9,22 +9,15 @@ import { API, apiFor, requireSession, spaceOf, withSharedGrace } from './shared.
  * within the window → exactly one Search.Filter list NAS call).
  */
 
-function albumListParams(): Record<string, unknown> {
-  return { additional: ['thumbnail'], offset: 0, limit: 1000 }
-}
-
 export default async function facetRoutes(app: FastifyInstance): Promise<void> {
   async function loadFacets(session: SessionData, space: 'personal' | 'shared') {
     return withSharedGrace(space, () => emptyFacets(), async () => {
-      // Sequential: the list-class semaphore caps NAS concurrency at 2, and
-      // the facet payload needs both calls before the DTO is complete.
+      // One NAS call: Search.Filter list (the album facet is NOT fetched —
+      // D31 hides the album dimension; no Browse.Album call on this path).
       const filterData = await app.dsm.call(apiFor(API.filter, space), 'list', {}, {
         sid: session.sid,
       })
-      const albumData = await app.dsm.call(apiFor(API.album, space), 'list', albumListParams(), {
-        sid: session.sid,
-      })
-      return mapFacets(filterData, albumData)
+      return mapFacets(filterData)
     })
   }
 

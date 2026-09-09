@@ -11,7 +11,6 @@ const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(`test/fixtures/${name}`, 'utf8')) as unknown
 
 const facetsFixture = fixture('search-filter-list.json')
-const albumFixture = fixture('album-list.json')
 
 interface Call {
   api: string
@@ -29,12 +28,10 @@ function appWith(
   options: { envelope?: unknown; delayMs?: number; facetTtlSeconds?: number; queueFixtures?: boolean } = {},
 ) {
   const double = createTransportDouble()
-  // FIFO: call 1 = Search.Filter list (facets), call 2 = Browse.Album list.
+  // FIFO: call 1 = Search.Filter list (facets). Browse.Album is NOT called on
+  // this path since D31 (album dimension hidden).
   if (options.queueFixtures !== false) {
-    double.enqueue(
-      { kind: 'json', envelope: { success: true, data: facetsFixture } },
-      { kind: 'json', envelope: { success: true, data: albumFixture } },
-    )
+    double.enqueue({ kind: 'json', envelope: { success: true, data: facetsFixture } })
   }
   double.setDefault(options.envelope ?? { success: true, data: facetsFixture }, options.delayMs)
   const config = loadConfig({
@@ -54,15 +51,16 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     const { inject, double } = appWith()
     const first = await inject('/api/facets?space=personal')
     expect(first.statusCode).toBe(200)
-    const facets = first.json() as { camera: Array<{ name: string }>; hasRating: boolean; album: unknown[] }
+    const facets = first.json() as { camera: Array<{ name: string }>; hasRating: boolean }
     expect(facets.camera.some((c) => c.name.includes('ILCE-7M4'))).toBe(true)
     expect(facets.hasRating).toBe(true)
-    expect(facets.album).toEqual([])
+    // D31: the album dimension is hidden — no album key, no Browse.Album call.
+    expect('album' in facets).toBe(false)
 
     const second = await inject('/api/facets?space=personal')
     expect(second.body).toBe(first.body)
     expect(callsOf(double).filter((c) => c.method === 'list' && c.api.endsWith('Search.Filter')).length).toBe(1)
-    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Album')).length).toBe(1)
+    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Album')).length).toBe(0)
   })
 
   it('one TTL window = one Search.Filter list call per space; different space fetches separately', async () => {
@@ -77,7 +75,7 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
 
   it('FACET_TTL expiry refetches (class semantics: expired entries drop)', async () => {
     const cache = new FacetCache(20)
-    const value = { person: [], camera: [], lens: [], tag: [], album: [], hasRating: true }
+    const value = { person: [], camera: [], lens: [], tag: [], hasRating: true }
     cache.set('personal', value)
     expect(cache.get('personal')).toBe(value)
     await new Promise((resolve) => setTimeout(resolve, 40))
@@ -98,12 +96,13 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
       camera: [],
       lens: [],
       tag: [],
-      album: [],
       hasRating: false,
     })
     await inject('/api/facets?space=shared')
-    // The graceful empty result caches like any other: exactly one fetch pair.
+    // The graceful empty result caches like any other: exactly one fetch, no
+    // Browse.Album call on this path (D31).
     expect(callsOf(double).filter((c) => c.api.endsWith('Search.Filter')).length).toBe(1)
+    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Album')).length).toBe(0)
   })
 
   it('bad space → 400 without a NAS call', async () => {

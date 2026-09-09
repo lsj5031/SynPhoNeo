@@ -1,11 +1,16 @@
 import type { Facets } from '../dto.js'
 
 /**
- * Search.Filter list + Browse.Album list → Facets (API_MAP §4.3/§5).
+ * Search.Filter list → Facets (API_MAP §4.3/§5).
  * Facet VALUES may legitimately be empty (DSM recomputes them asynchronously
  * — the AWAITING-FACET-RECOMPUTE rows): map the honest empty shape, no
  * special-casing. hasRating derives from the facet `rating` KEY being present
  * (its VALUE lists rating levels present in the library, 0 = unrated — D25).
+ *
+ * D31: the album dimension is deliberately NOT mapped — this DSM build
+ * silently ignores album_id on every with_filter API and exposes no
+ * album-items method, so the facet key is omitted and the UI hides the
+ * dimension (VAL-FLT-002). Re-enable per PRD §13 D31.
  */
 
 interface FacetEntry {
@@ -23,13 +28,6 @@ interface OfficialFacets {
   rating?: unknown
 }
 
-interface AlbumRow {
-  id?: unknown
-  name?: unknown
-  item_count?: unknown
-  additional?: { thumbnail?: { cache_key?: unknown; unit_id?: unknown } | null } | null
-}
-
 function idNameEntries(entries: FacetEntry[] | undefined): { id: number; name: string }[] {
   if (!Array.isArray(entries)) return []
   const out: { id: number; name: string }[] = []
@@ -40,7 +38,7 @@ function idNameEntries(entries: FacetEntry[] | undefined): { id: number; name: s
   return out
 }
 
-export function mapFacets(filterData: unknown, albumData: unknown): Facets {
+export function mapFacets(filterData: unknown): Facets {
   const facets = (filterData ?? {}) as OfficialFacets
 
   const person: Facets['person'] = []
@@ -56,33 +54,16 @@ export function mapFacets(filterData: unknown, albumData: unknown): Facets {
     }
   }
 
-  const album: Facets['album'] = []
-  const albumList = (albumData ?? {}) as { list?: AlbumRow[] | unknown }
-  if (Array.isArray(albumList.list)) {
-    for (const row of albumList.list as AlbumRow[]) {
-      if (typeof row?.id !== 'number' || typeof row?.name !== 'string') continue
-      const thumbnail = row.additional?.thumbnail
-      album.push({
-        id: row.id,
-        name: row.name,
-        ...(typeof row.item_count === 'number' ? { count: row.item_count } : {}),
-        ...(typeof thumbnail?.unit_id === 'number' ? { coverId: thumbnail.unit_id } : {}),
-        ...(typeof thumbnail?.cache_key === 'string' ? { coverCacheKey: thumbnail.cache_key } : {}),
-      })
-    }
-  }
-
   return {
     person,
     camera: idNameEntries(facets.camera),
     lens: idNameEntries(facets.lens),
     tag: idNameEntries(facets.general_tag),
-    album,
     hasRating: facets.rating !== undefined,
   }
 }
 
 /** The graceful shared-space shape (FotoTeam 801 → 200 + empty DTO, API_MAP §4.10). */
 export function emptyFacets(): Facets {
-  return { person: [], camera: [], lens: [], tag: [], album: [], hasRating: false }
+  return { person: [], camera: [], lens: [], tag: [], hasRating: false }
 }

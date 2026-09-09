@@ -247,7 +247,7 @@ d('gateway data endpoints against the REAL NAS (seeded 20k library)', () => {
     expect(withDuration[0].duration).toBeLessThanOrEqual(30) // 10 s clips — seconds, not ms
   })
 
-  it('VAL-GW-005: facets DTO — cameras/lenses present, hasRating true (album pending manual fixture)', { timeout: 60_000 }, async () => {
+  it('VAL-GW-005: facets DTO — cameras/lenses present, hasRating true, NO album key (D31)', { timeout: 60_000 }, async () => {
     const res = await get('/api/facets?space=personal')
     expect(res.statusCode).toBe(200)
     const facets = res.json() as {
@@ -255,7 +255,6 @@ d('gateway data endpoints against the REAL NAS (seeded 20k library)', () => {
       lens: Array<{ name: string }>
       tag: unknown[]
       person: unknown[]
-      album: unknown[]
       hasRating: boolean
     }
     expect(facets.camera.some((c) => c.name.includes('ILCE-7M4'))).toBe(true)
@@ -264,7 +263,9 @@ d('gateway data endpoints against the REAL NAS (seeded 20k library)', () => {
     expect(facets.hasRating).toBe(true)
     expect(Array.isArray(facets.tag)).toBe(true)
     expect(Array.isArray(facets.person)).toBe(true)
-    expect(Array.isArray(facets.album)).toBe(true) // manual album fixture may be absent — shape asserted, not contents
+    // D31: the album dimension is hidden — the key must be absent (UI rule
+    // VAL-FLT-002 hides the button), never an empty array pretending.
+    expect('album' in facets).toBe(false)
   })
 
   it('VAL-GW-015: facet cache — repeated calls stay at ONE Search.Filter list NAS call', { timeout: 30_000 }, async () => {

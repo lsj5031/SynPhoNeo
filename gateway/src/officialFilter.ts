@@ -11,6 +11,10 @@ import { GatewayError } from './errors.js'
  *  - folder_filter=[id] is RECURSIVE; the scalar folder_id spelling is IGNORED (§3 #8)
  *  - keyword mode (q non-empty) routes exclusively to Search.Search and drops
  *    every other condition (D3)
+ *  - albumIds is REJECTED (400) — this DSM build silently ignores album_id on
+ *    every with_filter API and exposes no album-items method (D31). Non-empty
+ *    albumIds would otherwise return the UNFILTERED library: explicit 400,
+ *    never silent wrong data.
  */
 
 const DAY_SECONDS = 86_400
@@ -72,6 +76,16 @@ export function normalizeFilter(input: unknown): Filter {
   if (body.q !== undefined && typeof body.q !== 'string') {
     throw new GatewayError(400, '筛选参数 q 必须是字符串')
   }
+  // D31: album filtering is unsupported on this DSM build (album_id silently
+  // ignored; no album-items API). Reject loudly instead of returning the
+  // unfiltered library as if the album were applied.
+  const albumIds = normalizeIds(body.albumIds, 'albumIds')
+  if (albumIds.length > 0) {
+    throw new GatewayError(
+      400,
+      '相册筛选暂不可用：本 DSM 的 with_filter 接口静默忽略 album_id 且无相册条目接口（PRD §13 D31）；请勿依赖相册条件',
+    )
+  }
 
   const q = typeof body.q === 'string' ? body.q.trim() : undefined
   return {
@@ -80,7 +94,7 @@ export function normalizeFilter(input: unknown): Filter {
     ...(body.to !== undefined ? { to: body.to as number } : {}),
     ...(body.folderId !== undefined ? { folderId: body.folderId as number } : {}),
     ...(body.includeSub !== undefined ? { includeSub: body.includeSub as boolean } : {}),
-    albumIds: normalizeIds(body.albumIds, 'albumIds'),
+    albumIds,
     personIds: normalizeIds(body.personIds, 'personIds'),
     cameraIds: normalizeIds(body.cameraIds, 'cameraIds'),
     lensIds: normalizeIds(body.lensIds, 'lensIds'),
@@ -133,7 +147,8 @@ export function officialFilterParams(filter: Filter): Record<string, unknown> {
   // IGNORED by count_with_filter (API_MAP §3 #8). includeSub has no distinct
   // official spelling on this build — folder_filter is always recursive.
   if (filter.folderId !== undefined) params.folder_filter = [filter.folderId]
-  if (filter.albumIds.length > 0) params.album_id = [...filter.albumIds]
+  // album_id is deliberately never emitted (D31): non-empty albumIds already
+  // 400'd in normalizeFilter, so no honest filter reaches this point with one.
   if (filter.personIds.length > 0) params.person = [...filter.personIds]
   if (filter.cameraIds.length > 0) params.camera = [...filter.cameraIds]
   if (filter.lensIds.length > 0) params.lens = [...filter.lensIds]

@@ -6,11 +6,10 @@ const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(`test/fixtures/${name}`, 'utf8')) as unknown
 
 const facetsFixture = fixture('search-filter-list.json') as Record<string, unknown>
-const albumFixture = fixture('album-list.json')
 
 describe('mapFacets — recorded populated facets fixture (VAL-GW-005)', () => {
   it('maps camera/lens ids+names and derives hasRating from the rating KEY (D25)', () => {
-    const facets = mapFacets(facetsFixture, albumFixture)
+    const facets = mapFacets(facetsFixture)
     expect(facets.camera).toEqual([
       { id: 180, name: 'Canon EOS R6' },
       { id: 182, name: 'ILCE-7M4' },
@@ -23,27 +22,24 @@ describe('mapFacets — recorded populated facets fixture (VAL-GW-005)', () => {
   })
 
   it('maps tag from general_tag and honest empty person (no faces in the library)', () => {
-    const facets = mapFacets(facetsFixture, albumFixture)
+    const facets = mapFacets(facetsFixture)
     expect(Array.isArray(facets.tag)).toBe(true)
     expect(facets.person).toEqual([])
   })
 
-  it('maps the empty album state honestly (AWAITING-MANUAL-FIXTURES)', () => {
-    const facets = mapFacets(facetsFixture, albumFixture)
-    expect(facets.album).toEqual([])
+  it('D31: never emits an album key — the album dimension is hidden (no fake data)', () => {
+    const facets = mapFacets(facetsFixture)
+    expect('album' in facets).toBe(false)
   })
 
   it('absent rating key → hasRating false', () => {
-    const facets = mapFacets({ camera: [{ id: 1, name: 'X' }] }, albumFixture)
+    const facets = mapFacets({ camera: [{ id: 1, name: 'X' }] })
     expect(facets.hasRating).toBe(false)
     expect(facets.camera).toEqual([{ id: 1, name: 'X' }])
   })
 
   it('facet VALUES may legitimately be empty — mapped as honest empty arrays', () => {
-    const facets = mapFacets(
-      { camera: [], lens: [], general_tag: [], person: [], rating: [0] },
-      albumFixture,
-    )
+    const facets = mapFacets({ camera: [], lens: [], general_tag: [], person: [], rating: [0] })
     expect(facets.camera).toEqual([])
     expect(facets.lens).toEqual([])
     expect(facets.tag).toEqual([])
@@ -53,38 +49,20 @@ describe('mapFacets — recorded populated facets fixture (VAL-GW-005)', () => {
   it('maps facet time entries only through hasRating — time bounds stay official', () => {
     // The DTO has no time field; facet time bounds are NOT exposed (the UI
     // builds ranges from its own date inputs, §5.5). Assert no leakage.
-    const flat = JSON.stringify(mapFacets(facetsFixture, albumFixture))
+    const flat = JSON.stringify(mapFacets(facetsFixture))
     expect(flat).not.toContain('start_time')
   })
 })
 
-describe('album cover mapping (AWAITING-MANUAL-FIXTURES shape per API_MAP §5)', () => {
-  it('maps album rows: item_count → count, thumbnail unit_id/cache_key → cover fields', () => {
-    const facets = mapFacets(facetsFixture, {
-      list: [
-        {
-          id: 7,
-          name: 'Mission Fixture',
-          item_count: 10,
-          additional: { thumbnail: { cache_key: '261000_1788000', unit_id: 261000 } },
-        },
-      ],
-    })
-    expect(facets.album).toEqual([
-      { id: 7, name: 'Mission Fixture', count: 10, coverId: 261000, coverCacheKey: '261000_1788000' },
-    ])
-  })
-})
-
 describe('emptyFacets — shared-space 801 grace shape (VAL-GW-011)', () => {
-  it('well-formed empty DTO with hasRating present', () => {
+  it('well-formed empty DTO with hasRating present and no album key (D31)', () => {
     expect(emptyFacets()).toEqual({
       person: [],
       camera: [],
       lens: [],
       tag: [],
-      album: [],
       hasRating: false,
     })
+    expect('album' in emptyFacets()).toBe(false)
   })
 })

@@ -40,7 +40,11 @@ export interface Facets {
   camera: { id: number; name: string }[]
   lens: { id: number; name: string }[]
   tag: { id: number; name: string }[]
-  album: { id: number; name: string; coverId?: number; coverCacheKey?: string; count?: number }[]
+  // D31: the album dimension is HIDDEN — this DSM build silently ignores
+  // album_id on every with_filter API and has no album-items method, so the
+  // gateway omits the key (VAL-FLT-002 hides the button). Shape kept for the
+  // documented re-enable path (PRD §13 D31).
+  album?: { id: number; name: string; coverId?: number; coverCacheKey?: string; count?: number }[]
   hasRating: boolean
 }
 

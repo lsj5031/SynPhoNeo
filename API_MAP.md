@@ -73,17 +73,17 @@ api=SYNO.API.Auth&version=6&method=login&format=sid
 | 1 | `Auth login` + `enable_device_token`; 2nd login with `did` skips OTP | ✅ Device-token login works; concurrent sessions coexist; logout kills the sid (119) | login p50 3337–4712 ms | none — recipe as planned |
 | 2 | `Search.Filter list` facets; rating?; 「未评分」 | ✅ 15 facet keys (§4.3); **`rating` facet value = `[0]` on a fully-unrated library → facet enumerates rating values PRESENT, `0` = unrated**; `count_with_filter rating=[0]`=20,066 (ALL), `[1..5]`=0, `[0..5]`=ALL → **`rating=[0]`=unrated CONFIRMED**. camera/lens/general_tag/time VALUES still 0 entries — AWAITING-FACET-RECOMPUTE (item-level EXIF parses fine: X-T5 / XF 23mm) | facet list ~1.2 s; count 0.9 s | 「未评分」 chip viable (rating=[0]); rated-item counts AWAITING-MANUAL-FIXTURES |
 | 3 | `list_with_filter` `time+person+camera+lens` intersection | **`time` honored everywhere with the canonical facet encoding** (JSON array of `{start_time,end_time}` seconds; §4.2 boundary rule). camera/lens/person/tag single-dim + AND-OR rows **AWAITING-FACET-RECOMPUTE** (facet ids don't exist yet → nothing to intersect); param-shape plumbing verified | count 0.9–1.8 s; list ~1.5 s | re-run matrix rows when facets populate; if intersection still fails → PRD #3 fallback |
-| 4 | `list_with_filter` + `album_id` | **Spellings re-confirmed populated:** `album_id=[…]` array accepted; scalar → **609**; `id=` scalar+array both accepted (weak: bogus-id acceptance probes, limit=1). album+time combo + real filtering **AWAITING-MANUAL-FIXTURES** (no album exists) | ~90 ms | gateway always sends JSON arrays (§4.8) |
+| 4 | `list_with_filter` + `album_id` | ✅ **DETERMINED (2026-09-09, Mission Fixture id=9 present):** spellings accepted (`album_id`/`album`/`id` arrays; scalar → **609**) but **SILENTLY IGNORED** — `list_with_filter album_id=[9]` returns the whole library (13-item album → 20+ rows; takentime-desc surfaces album photos first, masking the ignore), `count_with_filter album_id=[9]` → 20067, `Timeline get_with_filter` → 116 full-library buckets. **No album-items method exists** (`Album list_item` → 103 across every version; `Album.get` metadata-only; community docs agree). ⇒ §13 **D31**: album dimension hidden | ~90 ms | gateway: non-empty `albumIds` → 400 (D31); never emit `album_id` |
 | 5 | `count_with_filter` same params | ✅ `{count: 20066}` whole-library 915 ms; honors `time` (357/346 — §4.2); **bogus `folder_filter` id is silently IGNORED (returns whole-library count)** | 0.9–1.8 s | 「约 N 项」 viable |
 | 6 | `Browse.Timeline get` vs `list_basic_timeline_info_with_filter` buckets | ✅ **RESOLVED — populated shape captured.** `Timeline get` → `data.section[]` = CHUNKS `{offset:0, limit:<noise>, list:[{year,month,day,item_count}]}` — flatten `list[]`, one row per DAY, dedupe by (y,m,d) (mid-index transient duplicates, final state clean). `get_with_filter` honors `time` (2023-05 → months=[2023-05] only, sum 346 = count). `list_basic_timeline_info(_with_filter)` → one row per FILE `{id, owner_user_id, time}` (20,066 rows / 1.7 MB unfiltered; filtered 357 rows — also honors time). `RecentlyAdded get_timeline` = ALL items as ONE synthetic recency day — NOT a bucket source | Timeline get ~1.2 s; basic-info ~2 s (20,066 rows) | **Gateway buckets: `Timeline get(_with_filter)` reading `data.section[].list[]`; fallback chain unnecessary.** Day-entries → month buckets client-side |
 | 7 | `Search.Search list_item` + facet param | ✅ keyword `synphoneo` → **count=40 (exactly the 40 seeded `synphoneo_*` files)**; `IMG` → 19,960 (filename matching, broad); `ILCE-7M4` → 0 (**keyword does NOT match EXIF/camera data**). `timeline_group_unit` day/month/year accepted but rows stay PLAIN items (no grouped shape) — keyword mode has NO bucket shape → PRD fallback (single pseudo-bucket from count). facet param acceptance with real ids: AWAITING-FACET-RECOMPUTE | count/list ~0.2–1.2 s | D3 keyword-exclusive unchanged; keyword-mode buckets = pseudo-bucket |
 | 8 | `folder_filter` recursion | ✅ **RECURSIVE CONFIRMED:** `folder_filter=[/2023]` → 4008 = Σ 12 month-children exactly. `folder_id=<scalar>` spelling is IGNORED on count_with_filter (whole-library count) — use `folder_filter=[…]` | ~0.9 s/count | 「含下级」 switch viable (PRD §5.4) |
 | 9 | `Thumbnail get` `_sid`+`cache_key`; broken xl; headers | ✅ **Full matrix (§4.5):** ready sm/m/xl → HTTP 200 image/jpeg (30/45/66 KB); **NAS sends NO Cache-Control** (gateway sets its own); **stale/wrong cache_key SERVED ANYWAY (200, same bytes)** — stale-key protection is gateway-side only; bad id → 404 text/html; **sub-240px original (200×150): 404 for ALL sizes even when `additional.thumbnail` reports sm/m/xl `ready`** | ready 70–1470 ms (first cold); 404 ~0.2 s | gateway: readiness from DTO (§6.6) AND never trust a NAS error body; tiny originals → broken-image icon fallback |
 | 10 | `limit` cap; `offset=20000` p50 | ✅ **No truncation up to limit=5000** (200/500/1000/2000/5000 all honored; 1745–3144 ms). **offset=20000 p50 = 1572 ms** (5 samples, returned 66) vs offset=0 p50 1476 ms → **> 1 s ⇒ §5.3 per-month degradation ENABLED** (PRD #10) | deep-offset p50 1572 ms | §13 D26: degradation on; note the NAS baseline is ~1.5 s regardless — deep offset adds only ~100 ms |
-| 11 | 人物 / 相册封面缩略图 | Album list → `[]` (AWAITING-MANUAL-FIXTURES); Person list → `[]` (no faces — expected, user manual checklist). Cover-addressing path identified (`additional.thumbnail` / facet `cover` → Thumbnail get) — unexercised without fixtures | — | if covers unusable when fixtures land → 首字缩写占位 fallback (PRD #11) |
+| 11 | 人物 / 相册封面缩略图 | ✅ **Album cover shape captured (2026-09-09):** `Album list +additional=["thumbnail"]` on 「Mission Fixture」 id=9 → `additional.thumbnail.{cache_key,unit_id}` → DTO coverId/coverCacheKey (fixture `album-list.json`, 13 items); Person list → `[]` (no faces — expected, user manual checklist). The album dimension itself is **hidden per D31** (no filter data path) | — | cover addressing re-usable if the album dimension returns (D31 re-enable) |
 | 12 | 写方法在白名单外 → 网关 403 | ✅ **Kit-side determination:** the write surface (`Browse.Item set/add_tag/copy/delete/move/rename/remove_tag`, `Album set_*`, …) was enumerated and **never called** (read-only discipline). The gateway's 403-at-whitelist is asserted by gateway-core tests (VAL-GW-007/008) | — | gateway: whitelist-only proxy; NAS-side behavior of writes is intentionally unknown |
 
-**Additional research-§16 probes answered across both runs:** encoding leniency (§4.8), Photos-specific 4xx semantics (§4.9), Diff shapes (§4.10), FotoTeam mirror (§4.11), FileStation surface (§4.12), session lifecycle (§2), keyword surface (§4.4), EXIF-offset probe image re-created + re-probed (§4.12 — sub-240px + generating states answered; the ÷1000 index transient captured live). Remaining honest-pending rows: facet VALUES (AWAITING-FACET-RECOMPUTE), album/rating fixtures (AWAITING-MANUAL-FIXTURES), the fresh-item EXIF-offset verdict (needs the metadata pass to correct the fresh upload's `time` — AWAITING-INDEX-PASS).
+**Additional research-§16 probes answered across both runs:** encoding leniency (§4.8), Photos-specific 4xx semantics (§4.9), Diff shapes (§4.10), FotoTeam mirror (§4.11), FileStation surface (§4.12), session lifecycle (§2), keyword surface (§4.4), EXIF-offset probe image re-created + re-probed (§4.12 — sub-240px + generating states answered; the ÷1000 index transient captured live). Remaining honest-pending rows: facet VALUES — camera/lens/time captured in the 2026-09-09 refresh, general_tag still 0 entries (AWAITING-FACET-RECOMPUTE); the fresh-item EXIF-offset verdict (needs the metadata pass to correct the fresh upload's `time` — AWAITING-INDEX-PASS). **Album/rating fixtures landed 2026-09-09 and are DETERMINED** (rating facet `[0,1,3,5,2,4]`, 5 rated; album id=9 — §3 rows 2/4/11 + §13 D31).
 
 ---
 
@@ -137,7 +137,7 @@ Filter keys for `list_with_filter` / `count_with_filter` / `Timeline get_with_fi
 ### 4.6 `SYNO.Foto.Browse.Folder` (v2) / `Album` (v5) / `Person` (v3) — populated 2026-09-08
 
 - `Folder list id=<parent>` (+ `offset=0`, `limit` — **`offset` is REQUIRED on this build: omitting it answers error 120 `errors.name=offset`, probed 2026-09-08**) → `data.list[]` (`{id, name: "/YYYY" full path, parent, owner_user_id, passphrase, shared, sort_by, sort_direction}`); root `id=0` → 11 year folders (`/2017` … `/2026` + `zz-probe-empty`); `/2023` → 12 month children. `Folder get id=` → `{folder: {…}}`; bad id → **642**; `Folder count id=` → `data = {count}` = files DIRECTLY in the folder (12 for `/2023` — months are folders).
-- `Album list` (+`additional=["thumbnail"]`, `offset/limit`) → `[]` on this account — **AWAITING-MANUAL-FIXTURES** (cover shape gets recorded when 「Mission Fixture」 exists).
+- `Album list` (+`additional=["thumbnail"]`, `offset/limit`) → **populated 2026-09-09**: 「Mission Fixture」 id=9 (13 items), `additional.thumbnail.{cache_key,unit_id}` → coverId/coverCacheKey (fixture `album-list.json`). **No item-listing method on this build:** `Album list_item` → 103 (all versions), `Album.get` → metadata row only, `NormalAlbum/ConditionAlbum get` → `{list: []}`; `Browse.Item list(_with_filter)` accepts `album`/`album_id`/`id` but **silently ignores them** (whole-library rows/counts). ⇒ §13 **D31**: album dimension hidden, non-empty `albumIds` rejected by the gateway.
 - `Person list` (+`additional=["thumbnail"]`) → `[]` — no faces in the synthetic library (user manual checklist).
 
 ### 4.7 `SYNO.Foto.Browse.Diff` (v7)
@@ -243,7 +243,7 @@ Filtering: `get_with_filter time=[{start_time, end_time}]` with **`end_time` = l
 | `camera[] {id,name}` | `camera` | as-is (0 entries — AWAITING-FACET-RECOMPUTE) |
 | `lens[] {id,name}` | `lens` | as-is (0 entries — AWAITING-FACET-RECOMPUTE) |
 | `tag[] {id,name}` | `general_tag` | as-is (0 entries — AWAITING-FACET-RECOMPUTE) |
-| `album[] {id,name,coverId?,coverCacheKey?,count?}` | `Browse.Album list` | cover fields from `additional.thumbnail` (AWAITING-MANUAL-FIXTURES — no albums) |
+| ~~`album[]`~~ — **D31: key OMITTED** (album dimension hidden) | (was `Browse.Album list`) | cover shape captured (fixture `album-list.json`) but this build has NO album filter data path — re-enable per §13 D31 |
 | `hasRating` | `'rating' in facets` | true on this build (value `[0]` = unrated present) |
 
 ### Filter → official params (encoding §4.8)
@@ -252,7 +252,7 @@ Filtering: `get_with_filter time=[{start_time, end_time}]` with **`end_time` = l
 |---|---|
 | `from`/`to` | `time=[{start_time,end_time}]` — **`end_time` = last second of the wanted end day (day-inclusive rule, §4.2); honored on count_with_filter + list_with_filter + Timeline get_with_filter + list_basic_timeline_info_with_filter** |
 | `folderId` (+`includeSub`) | `folder_filter=[id]` — **RECURSIVE (confirmed)**; plain `folder_id` spelling is IGNORED on count_with_filter |
-| `albumIds` | `album_id=[…,…]` (JSON array — scalar ⇒ 609); real filtering AWAITING-MANUAL-FIXTURES |
+| `albumIds` | **rejected 400 (D31)** — this build silently ignores `album_id`; the param is never emitted |
 | `personIds` / `cameraIds` / `lensIds` / `tagIds` | `person=[…]` / `camera=[…]` / `lens=[…]` / `general_tag=[…]` (facet ids AWAITING-FACET-RECOMPUTE) |
 | `ratings` | `rating=[…]` — **`0` = unrated (confirmed: [0]=ALL on an unrated library, facet value `[0]`)** |
 | `itemType` | `item_type=[0|1]` (facet id: 0=photo, 1=video) |
@@ -281,7 +281,7 @@ Filtering: `get_with_filter time=[{start_time, end_time}]` with **`end_time` = l
 | D27 | **缩略图陈旧保护在网关侧**：NAS 对错误/陈旧 cache_key 照样 200 返回当前缩略图（不校验），且响应无 Cache-Control——网关必须自行校验 cacheKey 并自设 immutable 头；子 240px 原图三种尺寸均 404（即使 DTO ready）→ 按损坏图占位 | 实测 |
 | D28 | **新导入可见性**：File Station 新上传 ~20 s 入索引，但首索引 `time` = epoch÷1000（1970 排尾）且 exif 为空串，元数据扫描数小时后修正——前端按原样展示（不伪造数据），60 s 桶刷新会看到修正后移动 | 实测（tiny 探针图两次捕获该瞬态） |
 
-*(Honest-pending rows for the refresh passes: facet VALUES — camera/lens/general_tag/time entries + real facet ids + facet `time` bounds (AWAITING-FACET-RECOMPUTE); album list/filter/covers + rated-item counts (AWAITING-MANUAL-FIXTURES); EXIF-offset verdict on the fresh probe image (AWAITING-INDEX-PASS); Streaming quality ladder on a transcoded video (M3 re-probe).)*
+*(Honest-pending rows for the refresh passes: facet VALUES — camera/lens/time entries captured in the 2026-09-09 refresh (real facet ids, e.g. ILCE-7M4=182), general_tag still 0 entries (AWAITING-FACET-RECOMPUTE); EXIF-offset verdict on the fresh probe image (AWAITING-INDEX-PASS); Streaming quality ladder on a transcoded video (M3 re-probe). **Album/rating rows are DETERMINED — see §13 D31.**)*
 
 ---
 
@@ -300,7 +300,7 @@ Filtering: `get_with_filter time=[{start_time, end_time}]` with **`end_time` = l
 | `filter-time-window-counts.json` / `item-list-with-filter-time.json` | **time-filter honor + day-inclusive boundary evidence** |
 | `filter-matrix-counts.json` | rating semantics + whole-library counts (single-dim rows AWAITING-FACET-RECOMPUTE) |
 | `folder-list.json` / `folder-list-children.json` / `folder-get.json` / `folder-count.json` | **populated** Folder shapes (11 years, 12 months, get/count) |
-| `album-list.json` / `person-list.json` | empty states (AWAITING-MANUAL-FIXTURES / no faces) |
+| `album-list.json` / `person-list.json` | **populated album cover shape** (Mission Fixture id=9, 13 items, 2026-09-09) / person empty (no faces) |
 | `thumbnail-get-matrix.json` / `thumbnail-tiny-240.json` | **populated** ready/stale/bad matrix (no Cache-Control, stale served) / sub-240 404s |
 | `download-matrix.json` / `streaming-quality-matrix.json` | unit-id evidence / streaming enum + 404 semantics |
 | `diff-get-version.json` / `diff-get.json` | Diff shapes ✅ (diff_version 43734, version_time ms) |
@@ -318,14 +318,14 @@ Filtering: `get_with_filter time=[{start_time, end_time}]` with **`end_time` = l
 | 1 | §2 (login & session lifecycle) |
 | 2 | §3 row 2 + §4.3 (facet keys, rating=[0]=unrated) |
 | 3 | §3 row 3 + §4.2 (time honored, day-inclusive) + §5 Filter |
-| 4 | §3 row 4 + §4.8 (album spellings, 609) |
+| 4 | §3 row 4 + §4.8 + §13 D31 (album_id spellings accepted but silently ignored; dimension hidden) |
 | 5 | §3 row 5 (count_with_filter `{count}`, bogus-folder ignored) |
 | 6 | §3 row 6 + §4.2 (chunks → day-entries, dedupe, day-inclusive end) + §5 Bucket |
 | 7 | §3 row 7 + §4.4 (keyword = filenames, count=40, no bucket shape) |
 | 8 | §3 row 8 + §4.6 (folder_filter recursive ✓) |
 | 9 | §3 row 9 + §4.5 (ready/stale/404 matrix, no Cache-Control, sub-240) + D27 |
 | 10 | §3 row 10 + D26 (deep-offset p50 1572 ms → §5.3 on; caps ≤5000) |
-| 11 | §3 row 11 + §4.6/§5 Facets (AWAITING-MANUAL-FIXTURES) |
+| 11 | §3 row 11 + §4.6/§5 Facets (album cover shape populated 2026-09-09; dimension hidden per D31) |
 | 12 | §3 row 12 (whitelist discipline) + §4.9 |
 
 ## 9. Re-running

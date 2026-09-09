@@ -85,13 +85,12 @@ describe('normalizeItemsBody — offset/limit validation', () => {
 })
 
 describe('officialFilterParams — official names + D23 end-of-day (VAL-FLT-026)', () => {
-  it('encodes every dimension with its official param name (API_MAP §5)', () => {
+  it('encodes every supported dimension with its official param name (API_MAP §5)', () => {
     const filter = normalizeFilter({
       space: 'personal',
       from: 1785542400,
       to: 1788220800,
       folderId: 10317,
-      albumIds: [7, 8],
       personIds: [1],
       cameraIds: [182],
       lensIds: [2],
@@ -102,7 +101,6 @@ describe('officialFilterParams — official names + D23 end-of-day (VAL-FLT-026)
     expect(officialFilterParams(filter)).toEqual({
       time: [{ start_time: 1785542400, end_time: 1788307199 }],
       folder_filter: [10317],
-      album_id: [7, 8],
       person: [1],
       camera: [182],
       lens: [2],
@@ -110,6 +108,12 @@ describe('officialFilterParams — official names + D23 end-of-day (VAL-FLT-026)
       rating: [0, 4],
       item_type: [1],
     })
+  })
+
+  it('D31: non-empty albumIds → 400 (album filter unsupported on this build); empty albumIds pass', () => {
+    expect400(() => normalizeFilter({ albumIds: [9] }))
+    // The UI always sends the field as []; that must stay accepted.
+    expect(normalizeFilter({ albumIds: [] }).albumIds).toEqual([])
   })
 
   it('normalizes ANY `to` second to its day end 23:59:59 (D23 day-inclusive)', () => {
