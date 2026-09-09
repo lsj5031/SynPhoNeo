@@ -15,6 +15,7 @@
     "verify-seed": "node dist/upload/verify.js",
     "relocate": "node dist/upload/relocate.js",
     "thumbnail-status": "node dist/thumbnailStatus.js",
+    "perf": "node dist/perf/measure.js",
     "forwarder": "node dist/forwarder.js",
     "probe": "node dist/probes/runner.js"
   },

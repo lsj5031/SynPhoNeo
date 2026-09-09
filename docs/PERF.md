@@ -1,0 +1,235 @@
+# SynPhoNeo — Performance Measurements (PRD §1.1 / §6.7)
+
+Executable procedures + recorded results for every §1.1 budget. The measurement
+runner is the CDP CLI in `tools/src/perf/` (`pnpm --filter synphoneo-tools perf
+<subcommand>`); every number below is a **run executed at validation time
+(2026-09-09)** against the real NAS, recorded verbatim from the runner's JSON
+artifacts in `/tmp/spn-perf-artifacts/`.
+
+## Measurement standard (all budgets)
+
+- **Library:** 20,066 items (photo + video), sm thumbnails ready (probe
+  confirmed `thumb.sm` across sampled offsets 0/6000/12000/19900 before the
+  session; gateway-served 200s verified).
+- **Gateway:** warm — `/health` OK, session established, prior requests served
+  this session.
+- **Browser cache:** cold — CDP `Network.clearBrowserCache` +
+  `Network.setCacheDisabled(true)` immediately before the triggering load
+  (per run for time budgets).
+- **Viewport:** CDP `Emulation.setDeviceMetricsOverride` 1920×1080,
+  deviceScaleFactor 1, default density (160px cells — verified in-DOM).
+- **Surface:** `http://localhost:3101` (Vite dev server) + gateway `:3100`,
+  headless Chrome for Testing (Playwright chromium build) via raw CDP.
+- **Repeat policy (VAL-PERF-013):** time budgets measured 3×, all runs
+  recorded, budget applies per run (no averaging a breach away); deterministic
+  counting budgets measured once. Re-measurement on <10% margin did not
+  trigger anywhere (breaches were >100% over budget or passes were decisive).
+
+## Environment notes (2026-09-09)
+
+- **Screenshots are disabled in the runner.** `Page.captureScreenshot` hangs
+  indefinitely on the loaded 300k-px timeline page in every local headless
+  binary (Chrome for Testing + system Chrome, old and new headless, with/without
+  clip/fromSurface/captureBeyondViewport variants), and a wedged capture poisons
+  the session (subsequent CDP commands stall 30s+). Evidence therefore comes
+  from the DOM sample arrays and performance entries recorded in every run
+  artifact (frame counts, blank-flash samples, AUDIT JSON). `cdp.screenshot()`
+  remains for manual tool use.
+- **CDP command stalls:** the loaded grid intermittently stalls
+  `Runtime.evaluate`/`Page.navigate` for 30s+. Every command is bounded (30s
+  default; the 120s scroll loop gets 150s); a stalled command fails the run
+  loudly instead of hanging it.
+- **`--headless=new`** is required (old headless wedges harder).
+- **TOTP logins are single-use and the NAS account protection trips after rapid
+  failed codes**: the session helper walks the +1/0/+2 windows, rolls across up
+  to 3 TOTP windows, and logs out every session at teardown (an unlogged-out
+  session occupies a concurrent-session slot).
+
+---
+
+## VAL-PERF-001 — Timeline first screen ≤1.5s
+
+**Procedure** (`perf first-screen --runs 3`): login once (warm gateway), set
+the session cookie + localStorage session hint, then per run: cold-cache the
+browser, navigate, and record the max `responseEnd` of in-viewport
+`/api/thumb/*` resource entries (network completion of the LAST visible
+thumbnail) plus a screenshot attempt (disabled — see environment notes).
+Artifacts: `first-screen.json`, `first-screen-runN.png` (attempted).
+
+**Conditions:** 20,066 items; thumbs ready; warm gateway; cold browser cache;
+1920×1080; default density; headless CDP.
+
+**Recorded runs (2026-09-09):**
+
+| Run | Last visible thumb (ms) | In-viewport thumbs | Budget |
+|---|---|---|---|
+| 1 | 4971 | 77 | ≤1500 — **BREACH** |
+| 2 | 3512 | 77 | ≤1500 — **BREACH** |
+| 3 | 3318 | 77 | ≤1500 — **BREACH** |
+
+**Result: FAIL — documented as a bug to fix.** Root cause: with a cold browser
+cache the first viewport's ~77 thumbs each require a gateway→NAS
+`Thumbnail get` (the gateway caches no thumb bytes; the browser's immutable
+cache only helps *re-entry*), serialized at the gateway's ≤8 thumbnail
+semaphore. On this NAS (documented 0.9–6 s/call; measured thumb fetches here
+~100–300 ms each after DSM's own cache warmed) the cold first-screen floor is
+~3–5 s. Candidate fix (product decision, needs a decision record): a
+gateway-side in-memory thumb-byte cache, or acceptance of the NAS-environment
+floor for the cold-cache condition. Warm-cache re-entry is measured by
+VAL-PERF-012 (passes).
+
+## VAL-PERF-002 — 2-min continuous scroll + 10 axis drags: no long task ≥100ms, dropped frames <5%
+
+**Procedure** (`perf scroll`): install a `PerformanceObserver` for
+`longtask` + an rAF frame-delta monitor, force-GC baseline, then 120s of
+rAF-driven scroll at ~1200 px/s with 10 fast axis drags interleaved; stop,
+force-GC, read longtasks + frame histogram. Artifacts: `scroll-<ts>.json`.
+**Conditions:** same standard; scroll ~1200 px/s on `.grid-area`; 10 CDP-mouse
+axis drags.
+
+**Recorded runs:**
+
+| Run | Scroll (s) | Longtasks | ≥100ms | Dropped % | Max frame (ms) |
+|---|---|---|---|---|---|
+| 1 | 120 | 0 | 0 | 0.21 | 25.3 |
+| 2 | 120 | 0 | 0 | 0.17 | — |
+| 3 | 120 | 0 | 0 | 0.08 | — |
+
+**Result: PASS** (0 long tasks at all; dropped frames ≤0.21% << 5%).
+
+## VAL-PERF-003 — 2-minute scroll heap growth ≤50MB
+
+**Procedure** (same run as VAL-PERF-002): `HeapProfiler.collectGarbage` +
+`Runtime.getHeapUsage` before the scroll and after it (post-GC both sides).
+Artifacts: `scroll-<ts>.json`.
+
+| Run | Start heap | End heap | Delta |
+|---|---|---|---|
+| 1 | 6,666,448 B | 7,782,064 B | **+1 MB** |
+| 2 | — | — | **+2 MB** |
+| 3 | — | — | **+2 MB** |
+
+**Result: PASS** (≤50 MB budget; measured ≤2 MB).
+
+## VAL-PERF-004 — Lightbox open + 30 switches + close → heap back to pre-open ±10MB
+
+**Procedure** (`perf lightbox-heap`): force-GC baseline, open the lightbox from
+a loaded cell, 30× `→` @40ms (≥30ms renderer-stress discipline), `Esc`, wait
+the close-settle (img srcs cleared), force-GC. Artifacts: `lightbox-heap.json`.
+**Conditions:** standard + 30 keypresses + Escape.
+
+| Run | Switches | Opened/Closed | Delta |
+|---|---|---|---|
+| 1 | 30 | true / true | **0 MB** |
+| 2 | 30 | true / true | **0 MB** |
+| 3 | 30 | true / true | **0 MB** |
+
+**Result: PASS** (±10 MB budget; measured 0 MB, ≤0.3 MB).
+
+## VAL-PERF-006 — Axis jump to 2018 ≤1.5s, no blank flash
+
+**Procedure** (`perf axis-jump --runs 3`): each run starts from a fresh
+navigation (top of timeline), then a CDP-mouse drag on the axis rail released on
+the 2018 label; sample the DOM every ~80ms through the 1.6s post-release window
+(cells/placeholders/sections — the blank-flash frames) and record the max
+`responseEnd` of post-release in-viewport `/api/thumb/*` entries minus the
+release timestamp. Artifacts: `axis-jump-runN.json`, `axis-jump.json`.
+
+| Run | Landing (ms) | Post-release thumbs | Blank flash | Samples |
+|---|---|---|---|---|
+| 1 | 3201 | 40 | none (214 cells in all 20 samples) | 20 |
+| 2 | 3438 | 53 | none | 20 |
+| 3 | 3058 | 40 | none | 20 |
+
+**Result: timing FAIL / blank-flash PASS.** Landing ≥3s (budget ≤1.5s) for the
+same NAS-bound-thumb root cause as VAL-PERF-001; **no blank flash** — every
+sample frame contained placeholder-or-image cells (placeholders `#222`
+persistent throughout, audit confirms `placeholdersVisible > 0` until thumbs
+arrive). The timing breach is covered by the same follow-up as VAL-PERF-001.
+
+## VAL-PERF-008 — 5-second fast axis drag ≤1 list request
+
+**Procedure** (`perf drag-frugal`): CDP-mouse full-rail sweep for 5s (~30ms
+moves), then cross-reference browser resource entries with the gateway log for
+the drag window. Artifacts: `drag-frugal-<ts>.json` (records the gateway-log
+window for shell-side reduction).
+
+| Window | /api/items | /api/buckets | First thumb after release |
+|---|---|---|---|
+| drag + settle (7.7s) | **1** (post-settle viewport page) | 1 (60s refresh in window) | 1966 ms (≥100ms settle ✓) |
+
+Browser-side zero `/api/items` during the drag itself; the single request is the
+post-settle landing page. **Result: PASS** (≤1 list request).
+
+## VAL-PERF-009 — First bundle JS+CSS gzip <300KB
+
+**Procedure** (`perf bundle`): `gzip -9` each initial asset referenced by
+`web/dist/index.html` (entry script + initial CSS + sync chunks), sum.
+Artifacts: `bundle.json`. Cross-check: cold-load performance entries confirm the
+same asset set.
+
+| Asset | Raw | gzip |
+|---|---|---|
+| `/assets/index-Di4ODbM4.js` | 221,159 B | 68,874 B |
+| `/assets/index-BsbTiYOF.css` | 7,275 B | 1,950 B |
+| **Total** | — | **70,824 B (69.2 KB) < 307,200 B** |
+
+**Result: PASS.**
+
+## VAL-PERF-012 — Re-viewed region served from HTTP cache, zero new NAS thumb calls
+
+**Procedure** (`perf thumb-reentry`): browser cache ENABLED (fresh profile,
+cleared once), load region A, scroll far away (offset 300000), scroll back;
+count (a) new resource entries for region A thumb URLs after the first load
+(memory-cache hits create none) and (b) gateway `/api/thumb` requests for region
+A ids in the recorded gateway-log window (shell-side reduction). Immutable
+header verified live: `Cache-Control: public, max-age=31536000, immutable`.
+Artifacts: `thumb-reentry-<ts>.json`.
+
+| Region A URLs | Re-entry resource entries | Re-entry network fetches | Re-entry fill | Gateway requests (region A ids, window) |
+|---|---|---|---|---|
+| 202 | **0** | 0 | 147 ms | **0** |
+
+**Result: PASS** — re-entry served entirely from the browser HTTP cache; zero
+gateway/NAS thumbnail calls.
+
+## VAL-PERF-010 — Results recorded per §6.7
+
+This document. Every §1.1 budget has an executable procedure, the recording
+method, artifact locations, and recorded validation-time runs with inline
+conditions. Time budgets carry all three runs (VAL-PERF-013); deterministic
+budgets carry their single runs. Assertions VAL-PERF-001..004/006/008/009/012
+all contribute their numbers here. NAS model/version: **user-supplied — see
+Deferred manual notes.**
+
+## VAL-CROSS-011 — Robustness interleave (scroll × axis drag × density switch)
+
+**Procedure** (`perf interleave`): 20s+15s+15s+20s scroll bursts × 4 multi-year
+axis drags (2023/2021/2018) × 1 density switch (160→240) mid-journey, with AUDIT
+invariants sampled after each phase and at full rest. Artifacts:
+`interleave-<ts>.json`. Journey length 82s.
+
+| Invariant | Result |
+|---|---|
+| Misaligned cells (alt-date vs section header) | 0 |
+| Small-section count mismatches | 0 |
+| Unloaded visible cells at rest | 0 |
+| Placeholder cells at rest | 0 |
+| Axis current-year == top visible cell year | true (2018) |
+| Long tasks ≥100ms | 0 |
+| Dropped frames | 0.29% |
+
+**Result: PASS** — bucket↔items alignment holds through every drag and the
+density switch; no frozen placeholders at rest; axis/grid desync zero.
+
+---
+
+## Deferred manual notes
+
+- **NAS model + DSM/Photos version** for the acceptance report — cannot be
+  discovered by the read-only test account; recorded here once the user
+  supplies them.
+- Screenshots for VAL-PERF-001/006 were replaced by DOM-state sample evidence
+  (see environment notes) because `Page.captureScreenshot` hangs on the loaded
+  grid in this environment; agent-browser interactive screenshots remain
+  available to validators on the real surface.
