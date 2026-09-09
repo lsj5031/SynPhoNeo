@@ -11,6 +11,7 @@ import {
 import { getBuckets, getItems, thumbUrl } from '../../api/client'
 import type { Asset, Filter } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
+import { dismissFilterPopover } from '../filters/ChipBar'
 import { BrokenIcon } from '../../ui/BrokenIcon'
 import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 import { AxisBar } from '../axis/AxisBar'
@@ -35,18 +36,36 @@ const PREFETCH_SCREENS = 1
  * key the engine's page cache with the same global page indexes.
  */
 
-/** M1 filter: personal space, no conditions; keyword rides along (D3). */
-function buildFilter(keyword: string): Filter {
-  return {
+/**
+ * Full filter from the committed store state (PRD §5.5): conditions AND
+ * across dimensions, OR within a dimension; keyword rides along and wins
+ * exclusively (D3). Same object for buckets/items/count — the count always
+ * tracks the active filter (VAL-FLT-023).
+ */
+function buildFilter(state: {
+  keyword: string
+  albumIds: number[]
+  personIds: number[]
+  cameraIds: number[]
+  lensIds: number[]
+  tagIds: number[]
+  ratings: number[]
+  dateFrom: number | null
+  dateTo: number | null
+}): Filter {
+  const filter: Filter = {
     space: 'personal',
-    albumIds: [],
-    personIds: [],
-    cameraIds: [],
-    lensIds: [],
-    tagIds: [],
-    ratings: [],
-    ...(keyword ? { q: keyword } : {}),
+    albumIds: state.albumIds,
+    personIds: state.personIds,
+    cameraIds: state.cameraIds,
+    lensIds: state.lensIds,
+    tagIds: state.tagIds,
+    ratings: state.ratings,
+    ...(state.dateFrom !== null ? { from: state.dateFrom } : {}),
+    ...(state.dateTo !== null ? { to: state.dateTo } : {}),
+    ...(state.keyword.trim() !== '' ? { q: state.keyword.trim() } : {}),
   }
+  return filter
 }
 
 /** cols = floor(可用宽 / (格边 + gap)) (PRD §6.1); never below 1. */
@@ -97,7 +116,18 @@ export interface TimelineGridProps {
 export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const density = useAppStore((state) => state.density)
   const keyword = useAppStore((state) => state.keyword)
-  const filter = useMemo(() => buildFilter(keyword), [keyword])
+  const albumIds = useAppStore((state) => state.albumIds)
+  const personIds = useAppStore((state) => state.personIds)
+  const cameraIds = useAppStore((state) => state.cameraIds)
+  const lensIds = useAppStore((state) => state.lensIds)
+  const tagIds = useAppStore((state) => state.tagIds)
+  const ratings = useAppStore((state) => state.ratings)
+  const dateFrom = useAppStore((state) => state.dateFrom)
+  const dateTo = useAppStore((state) => state.dateTo)
+  const filter = useMemo(
+    () => buildFilter({ keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo }),
+    [keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo],
+  )
 
   const filterRef = useRef<Filter>(filter)
   const [, storeTick] = useReducer((tick: number) => tick + 1, 0)
@@ -246,8 +276,11 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
 
   // Cell open: the lightbox reads the asset by GLOBAL offset from the shared
   // engine cache — the grid's own order IS the lightbox navigation order.
+  // Any open filter popover is dismissed first: the lightbox stacks on top
+  // and must never share the layer with a popover (VAL-LB-022).
   const handleOpen = useCallback(
     (asset: Asset, offset: number) => {
+      dismissFilterPopover()
       setOpenOffset(offset)
       onOpenAsset?.(asset, offset)
     },
@@ -272,8 +305,26 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
     [layout, scrollTop, viewport.height],
   )
 
+  // Empty result state (VAL-FLT-025): zero items under the active filter —
+  // centered copy + a 清空筛选 link that resets to the full library.
+  const emptyResult = layout !== null && layout.totalItems === 0
+
   if (layout === null) {
     return <div ref={rootRef} className="timeline-content" style={{ height: 0 }} />
+  }
+
+  if (emptyResult) {
+    return (
+      <>
+        <div ref={rootRef} className="timeline-content" style={{ height: 0 }} />
+        <div className="grid-empty" role="status">
+          <p>没有符合条件的照片</p>
+          <button type="button" onClick={() => appActions.clearConditions()}>
+            清空筛选
+          </button>
+        </div>
+      </>
+    )
   }
 
   return (

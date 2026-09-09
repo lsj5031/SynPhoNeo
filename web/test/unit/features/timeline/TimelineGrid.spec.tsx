@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { SparseListEngine } from '../../../../src/features/timeline/engine'
@@ -446,6 +446,26 @@ describe('TimelineGrid — D28 fresh-upload first-index position', () => {
     const tail = document.querySelector('.month-section[data-year="1970"][data-month="1"]') as HTMLElement | null
     expect(tail).toBeTruthy()
     expect(tail?.querySelectorAll('.grid-cell').length).toBe(1)
+  })
+})
+
+describe('TimelineGrid — empty result state (VAL-FLT-025)', () => {
+  it('zero buckets render the centered empty copy; 清空筛选 resets the filter', async () => {
+    // A condition is active (the empty state belongs to a filtered result).
+    act(() => {
+      appStore.setState(() => ({ cameraIds: [182] }))
+    })
+    const h = mountGrid({ bucketsFor: () => [] })
+    await act(async () => {
+      h.resolveBuckets([])
+    })
+    await waitFor(() => expect(screen.getByText('没有符合条件的照片')).toBeTruthy())
+    expect(screen.getByRole('button', { name: '清空筛选' })).toBeTruthy()
+    expect(screen.getByRole('status')).toBeTruthy()
+
+    // Clicking the link clears every condition (full library restored).
+    fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
+    expect(appStore.getState().cameraIds).toEqual([])
   })
 })
 

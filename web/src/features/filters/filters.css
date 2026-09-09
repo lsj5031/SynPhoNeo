@@ -1,0 +1,273 @@
+/* Filter chip bar + popovers (PRD §7.3). Dark tokens only; no animations,
+   no gradients, no custom scrollbars (§7.10). The popover is a floating
+   layer — the one place allowed the shadow token. */
+
+/* ---------- Chip bar dimension buttons ---------- */
+
+.filter-chip-button {
+  flex: none;
+  border: 1px solid var(--border) !important;
+  border-radius: 999px !important;
+  background: var(--surface) !important;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-default);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.filter-chip-button:hover:not(:disabled) {
+  background: var(--border) !important;
+}
+
+.filter-chip-button.has-selection {
+  border-color: var(--accent) !important;
+  color: var(--accent);
+}
+
+.filter-chip-button.is-greyed {
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Keyword-mode hint (D3, VAL-FLT-021). */
+.filter-keyword-hint {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-aux);
+  white-space: nowrap;
+}
+
+/* ---------- Selected-value chips + 清空 ---------- */
+
+.filter-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-aux);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.filter-chip:hover {
+  background: var(--border);
+}
+
+.filter-chip-overflow {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--font-size-aux);
+  cursor: pointer;
+}
+
+.filter-clear {
+  flex: none;
+  color: var(--muted) !important;
+  font-size: var(--font-size-aux) !important;
+}
+
+/* Hidden measuring row for the +N overflow fit. */
+.filter-chip-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  gap: 6px;
+}
+
+/* ---------- Popover shell ---------- */
+
+.filter-popover {
+  z-index: 30;
+  width: 320px;
+  max-height: 480px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-popover);
+}
+
+.filter-popover-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 480px;
+}
+
+.filter-popover-search {
+  flex: none;
+  height: 32px;
+  margin: 8px;
+  padding: 0 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+}
+
+.filter-popover-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  position: relative;
+}
+
+.filter-popover-window {
+  position: relative;
+  width: 100%;
+}
+
+/* 40px rows (ROW_HEIGHT) — covers + name + count + checkbox (§7.3). */
+.filter-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-row:hover {
+  background: var(--border);
+}
+
+.filter-row-cover {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--placeholder);
+}
+
+.filter-row-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.filter-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-row-count {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-aux);
+}
+
+.filter-row-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--bg);
+  font-size: var(--font-size-aux);
+}
+
+.filter-row-check.is-checked {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* Loading state: exactly 3 gray placeholder rows, no spinner (VAL-FLT-010). */
+.filter-row-placeholder {
+  height: 40px;
+  margin: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--placeholder);
+}
+
+/* Honest empty-list state (VAL-FLT-004) + zero-match search (VAL-FLT-027). */
+.filter-popover-empty {
+  padding: 16px 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* ---------- Date popover ---------- */
+
+.filter-date-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+
+.filter-date-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--font-size-default);
+}
+
+.filter-date-field input {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+}
+
+.filter-date-quick {
+  display: flex;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.filter-date-quick-item {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-default);
+  cursor: pointer;
+}
+
+.filter-date-quick-item:hover {
+  background: var(--border);
+}

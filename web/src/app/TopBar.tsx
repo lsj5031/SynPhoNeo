@@ -3,10 +3,11 @@ import { ApiError, logout } from '../api/client'
 import { pushOverlay } from './overlays'
 import { appActions, useAppStore } from './store'
 import { showToast } from '../ui/Toast'
+import { ChipBar } from '../features/filters/ChipBar'
 
 /**
  * Fixed 48px top bar (PRD §7.1), left→right: view switch (时间线 / 文件夹),
- * filter chip bar (chips land in M2), then on the right: keyword box 240px,
+ * filter chip bar (M2 features/filters), then on the right: keyword box 240px,
  * 「约 N 项」, density switch, account menu. The 「个人 | 共享」 space control
  * joins the view switch in M3 (architecture §5.2).
  */
@@ -15,8 +16,7 @@ export function TopBar({ keywordRef }: { keywordRef: RefObject<HTMLInputElement 
   return (
     <header className="topbar">
       <ViewSwitch />
-      {/* Chip bar area — filter chips mount here in M2 (features/filters). */}
-      <nav className="chip-bar" aria-label="筛选条件" />
+      <ChipBar />
       <div className="topbar-right">
         <KeywordBox keywordRef={keywordRef} />
         <CountSlot />

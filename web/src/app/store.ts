@@ -30,6 +30,21 @@ export interface AppState {
   totalCount: number | null
   accountName: string | null
   /**
+   * Committed filter conditions (PRD §5.5/§7.3, D3). Conditions AND across
+   * dimensions, OR within a dimension. Debounced-committed by the filter
+   * popovers; keyword mode (non-empty `keyword`) ignores every condition.
+   */
+  albumIds: number[]
+  personIds: number[]
+  cameraIds: number[]
+  lensIds: number[]
+  tagIds: number[]
+  /** 1..5; a photo has one rating so multi-select is a union within the dim. */
+  ratings: number[]
+  /** Date range (seconds, UTC-encoded §8.4); null = unbounded. */
+  dateFrom: number | null
+  dateTo: number | null
+  /**
    * Session gate (web-login): false renders the login page ONLY (no top bar,
    * no data requests — VAL-AUTH-001). Booted from the non-credential session
    * hint; a live HttpOnly cookie + any API call confirm or 401-flip it.
@@ -65,6 +80,14 @@ const store = createStore<AppState>({
   keyword: '',
   totalCount: null,
   accountName: readAccountName(),
+  albumIds: [],
+  personIds: [],
+  cameraIds: [],
+  lensIds: [],
+  tagIds: [],
+  ratings: [],
+  dateFrom: null,
+  dateTo: null,
   authenticated: readSessionHint(),
   reloginOpen: false,
   sessionEpoch: 0,
@@ -96,6 +119,34 @@ export const appActions = {
   },
   clearKeyword(): void {
     store.setState(() => ({ keywordDraft: '', keyword: '' }))
+  },
+  /**
+   * Commit a condition dimension (PRD §5.5): replace the id set for one
+   * dimension (album/person/camera/lens/tag/rating). Date range is separate.
+   */
+  setCondition(
+    dimension: 'albumIds' | 'personIds' | 'cameraIds' | 'lensIds' | 'tagIds' | 'ratings',
+    ids: number[],
+  ): void {
+    store.setState(() => ({ [dimension]: ids }))
+  },
+  setDateRange(dateFrom: number | null, dateTo: number | null): void {
+    store.setState(() => ({ dateFrom, dateTo }))
+  },
+  /** 「清空」/「清空筛选」: drop every condition AND the keyword (PRD §7.3). */
+  clearConditions(): void {
+    store.setState(() => ({
+      albumIds: [],
+      personIds: [],
+      cameraIds: [],
+      lensIds: [],
+      tagIds: [],
+      ratings: [],
+      dateFrom: null,
+      dateTo: null,
+      keywordDraft: '',
+      keyword: '',
+    }))
   },
   setTotalCount(totalCount: number | null): void {
     store.setState(() => ({ totalCount }))
@@ -134,6 +185,14 @@ export const appActions = {
       keywordDraft: '',
       keyword: '',
       totalCount: null,
+      albumIds: [],
+      personIds: [],
+      cameraIds: [],
+      lensIds: [],
+      tagIds: [],
+      ratings: [],
+      dateFrom: null,
+      dateTo: null,
       view: 'timeline',
       reloginOpen: false,
     }))

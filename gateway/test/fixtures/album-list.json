@@ -1,3 +1,33 @@
 {
-  "list": []
+  "list": [
+    {
+      "additional": {
+        "thumbnail": {
+          "cache_key": "260776_1787892",
+          "m": "ready",
+          "preview": "broken",
+          "sm": "ready",
+          "unit_id": 260776,
+          "xl": "ready"
+        }
+      },
+      "cant_migrate_condition": {},
+      "condition": {},
+      "create_time": 1788985051,
+      "end_time": 1787960254,
+      "freeze_album": false,
+      "id": 9,
+      "item_count": 13,
+      "name": "Mission Fixture",
+      "owner_user_id": 2,
+      "passphrase": "",
+      "shared": false,
+      "sort_by": "default",
+      "sort_direction": "default",
+      "start_time": 1787875522,
+      "temporary_shared": false,
+      "type": "normal",
+      "version": 80148
+    }
+  ]
 }
