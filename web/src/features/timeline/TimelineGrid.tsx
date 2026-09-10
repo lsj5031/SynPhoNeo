@@ -11,6 +11,7 @@ import {
 import { getBuckets, getItems, thumbUrl } from '../../api/client'
 import type { Asset, Filter, Space } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
+import { consumeRestoreOffset, firstVisibleOffset, offsetToY, saveOffsetSoon } from '../../app/remember'
 import { dismissFilterPopover } from '../filters/ChipBar'
 import { BrokenIcon } from '../../ui/BrokenIcon'
 import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
@@ -217,6 +218,13 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
         frame = null
         setScrollTop(el.scrollTop)
         engine.onScroll(el.scrollTop, el.clientHeight)
+        // Remember-state (VAL-EX-001): persist the first-visible global
+        // offset, debounced — reload re-anchors here (restore below).
+        const committed = engine.getLayout()
+        if (committed !== null) {
+          const first = firstVisibleOffset(committed, el.scrollTop, el.clientHeight)
+          if (first !== null) saveOffsetSoon('timeline', first)
+        }
       })
     }
     el.addEventListener('scroll', onScroll, { passive: true })
@@ -328,6 +336,26 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   // Empty result state (VAL-FLT-025): zero items under the active filter —
   // centered copy + a 清空筛选 link that resets to the full library.
   const emptyResult = layout !== null && layout.totalItems === 0
+
+  // Position restore (VAL-EX-001): once per session, after the first layout
+  // commits — the spacer above already carries the new total height, so
+  // assigning scrollTop here never clamps the anchor (§6.2 two-phase
+  // pattern; see the 2026-09-08 timeline-grid-core note). Later bucket
+  // refreshes must not re-scroll (single-use consume).
+  const restoredRef = useRef(false)
+  const committedHeight = layout?.totalHeight ?? 0
+  useEffect(() => {
+    if (restoredRef.current || layout === null) return
+    restoredRef.current = true
+    const offset = consumeRestoreOffset('timeline')
+    if (offset === null || offset <= 0) return
+    const el = scrollEl()
+    if (el === null || el.clientHeight <= 0) return
+    const y = Math.min(offsetToY(layout, offset), Math.max(0, layout.totalHeight - el.clientHeight))
+    el.scrollTop = y
+    engine.onScroll(el.scrollTop, el.clientHeight)
+    setScrollTop(el.scrollTop)
+  }, [engine, scrollEl, layout, committedHeight])
 
   if (layout === null) {
     return <div ref={rootRef} className="timeline-content" style={{ height: 0 }} />

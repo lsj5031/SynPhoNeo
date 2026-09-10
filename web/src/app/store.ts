@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { Space } from '../api/types'
 import { createStore } from './createStore'
+import { clearRemembered, loadRemembered } from './remember'
 import { clearSessionHint, readSessionHint, writeSessionHint } from '../features/auth/sessionHint'
 import { dismissToast } from '../ui/Toast'
 
@@ -96,26 +97,34 @@ function readAccountName(): string | null {
   }
 }
 
+/**
+ * Remember-state boot (VAL-EX-001..003): the persistable slice restores from
+ * localStorage BEFORE the first render — view, density, Filter, folder view.
+ * Space always starts 个人 (VAL-EX-011); scroll offsets restore through the
+ * grids' two-phase scroll once buckets land (consumeRestoreOffset).
+ */
+const remembered = loadRemembered()
+
 const store = createStore<AppState>({
-  view: 'timeline',
-  density: 160,
+  view: remembered?.view ?? 'timeline',
+  density: remembered?.density ?? 160,
   space: 'personal',
-  keywordDraft: '',
-  keyword: '',
+  keywordDraft: remembered?.keyword ?? '',
+  keyword: remembered?.keyword ?? '',
   totalCount: null,
   accountName: readAccountName(),
-  albumIds: [],
-  personIds: [],
-  cameraIds: [],
-  lensIds: [],
-  tagIds: [],
-  ratings: [],
-  dateFrom: null,
-  dateTo: null,
-  folderId: null,
-  folderViewId: null,
-  folderViewName: null,
-  folderIncludeSub: true,
+  albumIds: remembered?.albumIds ?? [],
+  personIds: remembered?.personIds ?? [],
+  cameraIds: remembered?.cameraIds ?? [],
+  lensIds: remembered?.lensIds ?? [],
+  tagIds: remembered?.tagIds ?? [],
+  ratings: remembered?.ratings ?? [],
+  dateFrom: remembered?.dateFrom ?? null,
+  dateTo: remembered?.dateTo ?? null,
+  folderId: remembered?.folderId ?? null,
+  folderViewId: remembered?.folderViewId ?? null,
+  folderViewName: remembered?.folderViewName ?? null,
+  folderIncludeSub: remembered?.folderIncludeSub ?? true,
   authenticated: readSessionHint(),
   reloginOpen: false,
   sessionEpoch: 0,
@@ -230,6 +239,8 @@ export const appActions = {
     appActions.setAccountName(null)
     appActions.setAuthenticated(false)
     dismissToast()
+    // Explicit 退出 starts clean next login — the remembered slice goes too.
+    clearRemembered()
     store.setState(() => ({
       keywordDraft: '',
       keyword: '',

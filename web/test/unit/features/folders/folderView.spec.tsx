@@ -301,3 +301,21 @@ describe('FolderTree — space (VAL-EX-006/008/010)', () => {
     await waitFor(() => expect(screen.getByText('2023')).toBeTruthy())
   })
 })
+
+describe('FolderTree — selection-path restore (VAL-EX-002)', () => {
+  it('re-expands the persisted ancestor chain and highlights the selection', async () => {
+    const { saveRemembered } = await import('../../../../src/app/remember')
+    // Selection made last session: month 01 under year 2023.
+    act(() => {
+      saveRemembered({ folderViewId: 202301, folderViewName: '01', folderPath: [2023, 202301] })
+    })
+    setFolderState({ folderViewId: 202301, folderViewName: '01' })
+    render(<FolderView />)
+    await waitFor(() => expect(screen.getByText('2023')).toBeTruthy())
+    // Root + year + month levels, one request each — no duplicate root pull
+    // beside the mount fetch (the walk awaits the shared single-flight).
+    await waitFor(() => expect(folderRequests).toEqual([0, 2023, 202301]))
+    const row = rowContaining('01')
+    expect(row.className).toContain('is-selected')
+  })
+})

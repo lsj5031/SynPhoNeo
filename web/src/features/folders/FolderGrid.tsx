@@ -11,6 +11,7 @@ import {
 import { getCount, getItems } from '../../api/client'
 import type { Asset, Filter, Space } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
+import { consumeRestoreOffset, firstVisibleOffset, offsetToY, saveOffsetSoon } from '../../app/remember'
 import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 import { Lightbox } from '../lightbox/Lightbox'
 import type { EngineHooks } from '../timeline/engine'
@@ -150,6 +151,13 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
         frame = null
         setScrollTop(el.scrollTop)
         engine.onScroll(el.scrollTop, el.clientHeight)
+        // Remember-state (VAL-EX-002): persist the folder grid's
+        // first-visible offset, debounced.
+        const committed = engine.getLayout()
+        if (committed !== null) {
+          const first = firstVisibleOffset(committed, el.scrollTop, el.clientHeight)
+          if (first !== null) saveOffsetSoon('folder', first)
+        }
       })
     }
     el.addEventListener('scroll', onScroll, { passive: true })
@@ -229,6 +237,24 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
     () => (layout === null ? [] : visibleWindow(layout, scrollTop, viewport.height, PREFETCH_SCREENS)),
     [layout, scrollTop, viewport.height],
   )
+
+  // Position restore (VAL-EX-002): once per session after the first layout
+  // commits (two-phase — same contract as the timeline grid). Placed before
+  // the filter-null early return: hooks must run unconditionally.
+  const restoredRef = useRef(false)
+  const committedHeight = layout?.totalHeight ?? 0
+  useEffect(() => {
+    if (restoredRef.current || layout === null) return
+    restoredRef.current = true
+    const offset = consumeRestoreOffset('folder')
+    if (offset === null || offset <= 0) return
+    const el = scrollEl()
+    if (el === null || el.clientHeight <= 0) return
+    const y = Math.min(offsetToY(layout, offset), Math.max(0, layout.totalHeight - el.clientHeight))
+    el.scrollTop = y
+    engine.onScroll(el.scrollTop, el.clientHeight)
+    setScrollTop(el.scrollTop)
+  }, [engine, scrollEl, layout, committedHeight])
 
   if (filter === null) return null
 

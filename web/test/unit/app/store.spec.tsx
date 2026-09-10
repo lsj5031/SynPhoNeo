@@ -207,3 +207,52 @@ describe('app store', () => {
     unsubscribe()
   })
 })
+
+describe('remember-state boot (VAL-EX-001..003/011)', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    localStorage.clear()
+  })
+
+  it('boots view/density/filter/folder from the persisted slice', async () => {
+    const { REMEMBER_KEY } = await import('../../../src/app/remember')
+    localStorage.setItem(
+      REMEMBER_KEY,
+      JSON.stringify({
+        view: 'folder',
+        density: 120,
+        keyword: 'synphoneo',
+        cameraIds: [182],
+        dateFrom: 1672531200,
+        dateTo: 1704067199,
+        folderId: 10331,
+        folderViewId: 202306,
+        folderViewName: '06',
+        folderIncludeSub: false,
+        space: 'shared',
+      }),
+    )
+    const { appStore } = await importStore()
+    const state = appStore.getState()
+    expect(state.view).toBe('folder')
+    expect(state.density).toBe(120)
+    expect(state.keyword).toBe('synphoneo')
+    expect(state.keywordDraft).toBe('synphoneo')
+    expect(state.cameraIds).toEqual([182])
+    expect(state.dateFrom).toBe(1672531200)
+    expect(state.folderId).toBe(10331)
+    expect(state.folderViewId).toBe(202306)
+    expect(state.folderViewName).toBe('06')
+    expect(state.folderIncludeSub).toBe(false)
+    // Space always starts 个人 even when the entry claims otherwise.
+    expect(state.space).toBe('personal')
+  })
+
+  it('signOut clears the remembered entry', async () => {
+    const { REMEMBER_KEY } = await import('../../../src/app/remember')
+    localStorage.setItem(REMEMBER_KEY, JSON.stringify({ view: 'folder' }))
+    const { appActions } = await importStore()
+    appActions.signOut()
+    expect(localStorage.getItem(REMEMBER_KEY)).toBeNull()
+  })
+})

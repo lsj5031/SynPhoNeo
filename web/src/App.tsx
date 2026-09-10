@@ -2,13 +2,14 @@ import { useEffect, useRef } from 'react'
 import './ui/tokens.css'
 import './App.css'
 import { setUnauthorizedHandler } from './api/client'
-import { LoginPage } from './features/auth/LoginPage'
+import { appActions, appStore, useAppStore } from './app/store'
+import { saveRemembered } from './app/remember'
 import { ReLoginDialog } from './features/auth/ReLoginDialog'
 import { TimelineGrid } from './features/timeline/TimelineGrid'
 import { FolderView } from './features/folders/FolderView'
 import { TopBar } from './app/TopBar'
 import { useGlobalKeys } from './app/useGlobalKeys'
-import { appActions, useAppStore } from './app/store'
+import { LoginPage } from './features/auth/LoginPage'
 import { ToastHost } from './ui/Toast'
 
 /**
@@ -42,6 +43,42 @@ export default function App() {
     setUnauthorizedHandler(() => appActions.openRelogin())
     return () => {
       setUnauthorizedHandler(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    // Remember-state writer (VAL-EX-001..003): every store change persists
+    // the slice debounced — reload restores view/filter/density/folder view.
+    // Scroll offsets save from the grids (they own the layout math), tree
+    // expansion from the tree; space is never persisted (VAL-EX-011).
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const unsubscribe = appStore.subscribe(() => {
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = null
+        const s = appStore.getState()
+        saveRemembered({
+          view: s.view,
+          density: s.density,
+          keyword: s.keyword,
+          albumIds: s.albumIds,
+          personIds: s.personIds,
+          cameraIds: s.cameraIds,
+          lensIds: s.lensIds,
+          tagIds: s.tagIds,
+          ratings: s.ratings,
+          dateFrom: s.dateFrom,
+          dateTo: s.dateTo,
+          folderId: s.folderId,
+          folderViewId: s.folderViewId,
+          folderViewName: s.folderViewName,
+          folderIncludeSub: s.folderIncludeSub,
+        })
+      }, 300)
+    })
+    return () => {
+      unsubscribe()
+      if (timer !== null) clearTimeout(timer)
     }
   }, [])
 

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { getFolders } from '../../api/client'
 import type { FolderNode, Space } from '../../api/types'
 import { appActions, useAppStore } from '../../app/store'
+import { loadRemembered, saveRemembered } from '../../app/remember'
 import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 
 /** Virtual root parent id for GET /api/folders?parent=0 (PRD §5.4 — the /Photo root). */
@@ -42,16 +43,29 @@ export function FolderTree() {
   // (VAL-FOLDER-004: exactly one request per level).
   const treeSpace = useRef<Space | null>(null)
   const inflightParent = useRef<number | null>(null)
-  const load = useCallback((parent: number, activeSpace: Space): void => {
-    if (inflightParent.current === parent) return
+  /** In-flight loads by parent (the restore walk awaits them — one request per level). */
+  const pendingLoads = useRef(new Map<number, Promise<void>>())
+  /** Read mirror of the children cache (the async restore walk reads it). */
+  const childrenRef = useRef(new Map<number, FolderNode[]>())
+  /** childId → parentId (selection-chain persistence for EX-002 restore). */
+  const parentOf = useRef(new Map<number, number>())
+  const load = useCallback((parent: number, activeSpace: Space): Promise<void> => {
+    const inFlight = pendingLoads.current.get(parent)
+    if (inFlight !== undefined) return inFlight
+    if (inflightParent.current === parent) return Promise.resolve()
     inflightParent.current = parent
     setInflight(parent)
-    getFolders(activeSpace, parent === ROOT_PARENT ? undefined : parent)
+    const done = getFolders(activeSpace, parent === ROOT_PARENT ? undefined : parent)
       .then((nodes) => {
         // A space switch while this fetch was in flight: the stale space's
         // nodes must never land in the new tree (VAL-EX-008 no-leak).
         if (treeSpace.current !== activeSpace) return
-        setChildren((prev) => new Map(prev).set(parent, nodes))
+        setChildren((prev) => {
+          const next = new Map(prev).set(parent, nodes)
+          childrenRef.current = next
+          return next
+        })
+        for (const node of nodes) parentOf.current.set(node.id, parent)
         if (nodes.length === 0) {
           // A node whose children fetch came back empty is a leaf — collapse
           // it (it was never expanded) and drop the expander affordance.
@@ -67,9 +81,12 @@ export function FolderTree() {
         showFailureToast(() => load(parent, activeSpace))
       })
       .finally(() => {
+        pendingLoads.current.delete(parent)
         if (inflightParent.current === parent) inflightParent.current = null
         setInflight((prev) => (prev === parent ? null : prev))
       })
+    pendingLoads.current.set(parent, done)
+    return done
   }, [])
 
   // The /Photo root starts expanded: its fetch IS the "expand root" of
@@ -80,12 +97,44 @@ export function FolderTree() {
     if (treeSpace.current === space) return
     treeSpace.current = space
     inflightParent.current = null
+    pendingLoads.current.clear()
+    childrenRef.current = new Map()
+    parentOf.current = new Map()
+    restoreDone.current = false
     setChildren(new Map())
     setExpanded(new Set())
     setLeaves(new Set())
     setInflight(null)
-    load(ROOT_PARENT, space)
+    void load(ROOT_PARENT, space)
   }, [load, space])
+
+  // Selection-path restore (VAL-EX-002): once the root level lands, walk the
+  // persisted ancestor chain root→selected, expanding + loading each level
+  // (one request per level — the walk awaits load(), which single-flights).
+  // Runs once per space; a space switch resets it with the tree above.
+  const restoreDone = useRef(false)
+  useEffect(() => {
+    if (restoreDone.current || space !== 'personal') return
+    if (!childrenRef.current.has(ROOT_PARENT)) return
+    restoreDone.current = true
+    const path = loadRemembered()?.folderPath ?? []
+    if (path.length === 0) return
+    void (async () => {
+      for (const id of path) {
+        if (treeSpace.current !== 'personal') return
+        setExpanded((prev) => new Set(prev).add(id))
+        await load(id, 'personal')
+        let found = false
+        for (const nodes of childrenRef.current.values()) {
+          if (nodes.some((node) => node.id === id)) {
+            found = true
+            break
+          }
+        }
+        if (!found) return
+      }
+    })()
+  })
 
   const toggle = useCallback(
     (node: FolderNode): void => {
@@ -108,9 +157,30 @@ export function FolderTree() {
 
   const select = useCallback((node: FolderNode): void => {
     appActions.setFolderView(node.id, node.name)
+    // Persist the ancestor chain root→selected for EX-002 restore: walk the
+    // parent links captured as levels loaded (the selected row is rendered,
+    // so its chain is fully linked).
+    const chain: number[] = [node.id]
+    let cursor = parentOf.current.get(node.id)
+    while (cursor !== undefined && cursor !== ROOT_PARENT) {
+      chain.unshift(cursor)
+      cursor = parentOf.current.get(cursor)
+    }
+    saveRemembered({ folderPath: chain })
   }, [])
 
   const rootExpanded = expanded.has(ROOT_PARENT)
+
+  // Persist expansion on toggle (EX-002 best-effort); the mount run is
+  // skipped so boot never wipes the persisted set before restore reads it.
+  const firstExpandedRun = useRef(true)
+  useEffect(() => {
+    if (firstExpandedRun.current) {
+      firstExpandedRun.current = false
+      return
+    }
+    saveRemembered({ folderExpanded: [...expanded] })
+  }, [expanded])
 
   /** Recursive render: one level per expanded node (lazy — only expanded
    *  parents render their children, and expanding a sibling never disturbs
