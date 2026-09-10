@@ -26,12 +26,12 @@ runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
 
 | Budget | Measured (all recorded runs) | Verdict |
 |---|---|---|
-| 时间线首屏 ≤ 1.5s (VAL-PERF-001) | 4971 / 3512 / 3318 ms (cold cache, real NAS) | **FAIL — documented bug**; root cause + fix candidates in PERF.md, tracked by `perf-budget-followup` |
+| 时间线首屏 ≤ 1.5s (VAL-PERF-001) | pre-D33: 4971/3512/3318 ms; **post-D33: 1681/1637/1684 + 1551/1614/1679 ms** (thumb component eliminated, ~26µs LRU hits) | **偏差已接受 (D34)** — residual = NAS `Item list` floor ~1.5s (D26); budget kept as target-hardware value, DS420j deviation accepted by user 2026-09-10 |
 | 连续滚动 long tasks / 掉帧 (VAL-PERF-002) | 0 longtasks ≥100ms in all 3 runs; dropped ≤0.21% (<5%) | **PASS** |
 | 滚动 heap 增长 ≤50MB (VAL-PERF-003) | +1 / +2 / +2 MB | **PASS** |
 | 灯箱 heap ±10MB (VAL-PERF-004) | 0 / 0 / 0 MB | **PASS** |
-| 筛选响应 ≤ 2s (VAL-PERF-005) | date-2023: 4817/3528/3677 ms; camera ILCE-7M4: 3368/3204/3212 ms | **FAIL — same root cause as VAL-PERF-001** (`perf-budget-followup`); request frugality itself passes (VAL-PERF-011) |
-| 时间轴跳转 2018 ≤ 1.5s + 无空白闪屏 (VAL-PERF-006) | landing 3201/3438/3058 ms (**timing FAIL**); blank flash: none in all 20 samples × 3 runs (**PASS**) | **PARTIAL — timing FAIL**, no-flash PASS; `perf-budget-followup` |
+| 筛选响应 ≤ 2s (VAL-PERF-005) | pre-D33: date 4817/3528/3677, camera 3368/3204/3212; **post-D33: date 1774/1125/1135, camera 1630/1543/1448 — all PASS** (frugality VAL-PERF-011 passes throughout) | **PASS** (after D33) |
+| 时间轴跳转 2018 ≤ 1.5s + 无空白闪屏 (VAL-PERF-006) | post-D33: fetch-regime landing 1579/1902 ms; all-LRU landing instant (−1 sentinel, 0 post-release fetches); blank flash: none in every sample of every run | **timing 偏差已接受 (D34)** — same NAS floor as VAL-PERF-001; no-flash **PASS** throughout |
 | NAS 压力 thumb ≤8 / list ≤2 (VAL-PERF-007) | whole-run log peaks: thumb **6**, list **2**; queued 0 everywhere | **PASS** |
 | 拖轴 5s 列表请求 ≤1 (VAL-PERF-008) | 1 list request (post-settle page), 0 during drag | **PASS** |
 | 首包 gzip < 300KB (VAL-PERF-009) | 70,824 B (69.2 KB) | **PASS** |
@@ -101,6 +101,11 @@ limits) and were NOT validated by the mission; verify manually:
    through; after expiry the login should ask for TOTP again.
 6. ~~**NAS 型号 + DSM/Photos 版本**~~ — **supplied 2026-09-10** (DS420j, DSM
    7.4.1-90080); recorded in §1.1 conditions above.
+7. **标签（tag）筛选腿** — the test library exposes no usable tag facets
+   (misc-tag-fixture-limitation, resolved as user-real-world validation
+   2026-09-10; VAL-FLT-014 stays pending). With a real library: open the
+   「标签」 popover, select a year tag, add a date range within the same year,
+   confirm the intersection renders and 「清空」 restores the full library.
 
 ---
 

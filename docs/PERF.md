@@ -90,16 +90,17 @@ re-measurement, triggered by session-1 run 2 at +9.1%): **1551 / 1614 /
 LRU + bucket cache warmed (see environment notes). LRU hits serve in
 **~26 µs** at the gateway (log `responseTime`).
 
-**Result: FAIL — residual is the NAS list-call floor, not thumbs.** D33
-removed the entire thumb-latency component (4971→1551 best case). The
-remaining ~1.55–1.68 s is the serial `Item list` NAS round trip (D26: this
-NAS's baseline list call is ~1.5 s even at offset 0) — thumb URLs derive from
-the page DTO (D24), so no thumb byte can start loading before it lands, and
-PRD §6.4 forbids caching list pages (VAL-TL-012 requires the 60 s re-pull to
-observe library changes). The ≤1.5 s budget is therefore unreachable on this
-NAS (DS420j) by ~50–180 ms at best; formal re-scope is the remaining branch
-of `perf-budget-followup` (user decision pending). Warm-cache re-entry is
-measured by VAL-PERF-012 (passes).
+**Result: FAIL → deviation ACCEPTED (D34, 2026-09-10).** Residual is the NAS
+list-call floor, not thumbs. D33 removed the entire thumb-latency component
+(4971→1551 best case). The remaining ~1.55–1.68 s is the serial `Item list`
+NAS round trip (D26: this NAS's baseline list call is ~1.5 s even at offset 0)
+— thumb URLs derive from the page DTO (D24), so no thumb byte can start
+loading before it lands, and PRD §6.4 forbids caching list pages (VAL-TL-012
+requires the 60 s re-pull to observe library changes). The ≤1.5 s budget is
+therefore unreachable on this NAS (DS420j) by ~50–180 ms at best; per D34 the
+budget stays as the target-hardware value and the DS420j deviation is
+ACCEPTED — VAL-PERF-001 closes at misc-1 on that decision record.
+Warm-cache re-entry is measured by VAL-PERF-012 (passes).
 
 ## VAL-PERF-002 — 2-min continuous scroll + 10 axis drags: no long task ≥100ms, dropped frames <5%
 
@@ -233,8 +234,8 @@ VAL-PERF-013 margin re-measurement, triggered by session-1 run 1 at +5.3%):**
 | 2 | 2 | −1 (sentinel) | 0 | none |
 | 2 | 3 | −1 (sentinel) | 0 | none |
 
-**Result: timing FAIL (marginal) / blank-flash PASS.** Two landing regimes
-under D33: a landing whose 40 in-viewport thumbs still need NAS bytes
+**Result: timing deviation ACCEPTED (D34) / blank-flash PASS.** Two landing
+regimes under D33: a landing whose 40 in-viewport thumbs still need NAS bytes
 (run 1 each session — the drag lands on a month edge the warm-up did not
 prefetch) measures **1579–1902 ms** (+5.3–27% over the ≤1.5 s budget: the
 `Item list` NAS floor, same as VAL-PERF-001); a landing whose thumbs are ALL
@@ -242,8 +243,9 @@ in the LRU records **zero post-release thumb requests** (the runner's −1
 sentinel — nothing left to fetch after release; the grid is fully painted in
 every DOM sample). Blank-flash is PASS in every run of both regimes
 (placeholder cells persist). The ≤1.5 s landing budget remains unreachable
-when any NAS byte is needed, per the VAL-PERF-001 floor analysis; re-scope
-pending with `perf-budget-followup`.
+when any NAS byte is needed, per the VAL-PERF-001 floor analysis; per D34
+the budget stays as the target-hardware value and the DS420j deviation is
+ACCEPTED — VAL-PERF-006 closes at misc-1 on that decision record.
 
 ## VAL-PERF-008 — 5-second fast axis drag ≤1 list request
 
