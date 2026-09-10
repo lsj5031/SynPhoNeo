@@ -77,6 +77,14 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
     const { filter, offset, limit } = normalizeItemsBody(request.body)
 
     const items = await withSharedGrace(filter.space, () => [], async () => {
+      // Folder-direct browsing (folder view, 「含下级」 OFF): includeSub:false
+      // routes to the PLAIN `list` API with a SCALAR folder_id — live-probed
+      // 2026-09-10: folder_filter=[id] is always recursive, while the scalar
+      // spelling returns ONLY the folder's direct items (month 01 = 334 both
+      // ways; year 2023 = 0 direct vs 4009 recursive). The folder view sends
+      // only {folderId, includeSub}, so no other conditions ride along here.
+      const directFolder =
+        filter.folderId !== undefined && filter.includeSub === false
       const call = isKeywordMode(filter)
         ? app.dsm.call(
             apiFor(API.search, filter.space),
@@ -89,19 +97,33 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
             },
             { sid: session.sid },
           )
-        : app.dsm.call(
-            apiFor(API.item, filter.space),
-            'list_with_filter',
-            {
-              offset,
-              limit,
-              sort_by: 'takentime',
-              sort_direction: 'desc',
-              additional: PAGE_ADDITIONAL,
-              ...officialFilterParams(filter),
-            },
-            { sid: session.sid },
-          )
+        : directFolder
+          ? app.dsm.call(
+              apiFor(API.item, filter.space),
+              'list',
+              {
+                folder_id: filter.folderId,
+                offset,
+                limit,
+                sort_by: 'takentime',
+                sort_direction: 'desc',
+                additional: PAGE_ADDITIONAL,
+              },
+              { sid: session.sid },
+            )
+          : app.dsm.call(
+              apiFor(API.item, filter.space),
+              'list_with_filter',
+              {
+                offset,
+                limit,
+                sort_by: 'takentime',
+                sort_direction: 'desc',
+                additional: PAGE_ADDITIONAL,
+                ...officialFilterParams(filter),
+              },
+              { sid: session.sid },
+            )
       const rows = listOf(await call)
       return rows.map((row) => {
         const { asset, side } = mapAssetRow(row)
@@ -123,6 +145,17 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
           apiFor(API.search, filter.space),
           'count_item',
           keywordSearchParams(filter),
+          { sid: session.sid },
+        )
+        return totalOf(count)
+      }
+      // Folder-direct count (「含下级」 OFF): the scalar folder_id spelling on
+      // the plain `count` API — direct items only (probe 2026-09-10).
+      if (filter.folderId !== undefined && filter.includeSub === false) {
+        const count = await app.dsm.call(
+          apiFor(API.item, filter.space),
+          'count',
+          { folder_id: filter.folderId },
           { sid: session.sid },
         )
         return totalOf(count)

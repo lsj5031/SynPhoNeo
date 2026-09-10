@@ -8,9 +8,23 @@
 .grid-area {
   position: relative;
   height: 100%;
-  overflow-y: auto;
+  overflow: hidden;
   border-radius: var(--radius);
   /* The sparse grid renders into this area; gap is the --gap token (2px). */
+}
+
+/* Each view owns a scroll pane INSIDE the grid area. Both panes stay mounted
+   and the inactive one is display:none (zero width, no residual layout) so
+   engines, scroll and filter state survive view switches (VAL-FOLDER-001/013/
+   014, VAL-CROSS-005). */
+.view-pane {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+}
+
+.view-pane.is-hidden {
+  display: none;
 }
 
 /* ---------- Top bar (48px, fixed) ---------- */

@@ -21,10 +21,12 @@ vi.mock('../../src/api/client', async (importOriginal) => {
       capturedUnauthorized = handler
       actual.setUnauthorizedHandler(handler)
     },
-    // The shell now mounts the timeline grid (timeline-grid-core); keep the
-    // shell specs hermetic — the grid has its own spec with engine doubles.
+    // The shell now mounts the timeline grid (timeline-grid-core) and the
+    // folder tree (folder-view); keep the shell specs hermetic — both have
+    // their own specs with engine doubles / folder mocks.
     getBuckets: async () => [],
     getItems: async () => ({ offset: 0, items: [] }),
+    getFolders: async () => [],
   }
 })
 
@@ -73,6 +75,33 @@ describe('App shell', () => {
     expect(folder.getAttribute('aria-pressed')).toBe('true')
     expect(timeline.getAttribute('aria-pressed')).toBe('false')
     expect(appStore.getState().view).toBe('folder')
+  })
+
+  it('both views stay MOUNTED in their own panes; the inactive pane is CSS-hidden (VAL-FOLDER-001/014)', () => {
+    renderShell()
+    // Timeline is the default view: its pane visible, the folder pane hidden
+    // but still in the DOM (the folder tree keeps its cache + selection).
+    const timelinePane = document.querySelector('.view-pane.timeline-pane') as HTMLElement
+    const folderPane = document.querySelector('.view-pane.folder-pane') as HTMLElement
+    expect(timelinePane).toBeTruthy()
+    expect(folderPane).toBeTruthy()
+    expect(timelinePane.classList.contains('is-hidden')).toBe(false)
+    expect(folderPane.classList.contains('is-hidden')).toBe(true)
+    expect(folderPane.textContent).toContain('照片') // tree rendered, not removed
+
+    // Switch to folder: panes flip — the timeline stays mounted (its scroll
+    // and filter state survive the round-trip) and hidden with zero width.
+    const viewSwitch = within(screen.getByRole('group', { name: '视图切换' }))
+    fireEvent.click(viewSwitch.getByRole('button', { name: '文件夹' }))
+    expect(timelinePane.classList.contains('is-hidden')).toBe(true)
+    expect(folderPane.classList.contains('is-hidden')).toBe(false)
+    // The timeline grid stays mounted inside its hidden pane (no re-mount on
+    // switch-back → no redundant bucket re-pull, VAL-CROSS-005).
+    expect(timelinePane.querySelector('.timeline-content')).toBeTruthy()
+
+    fireEvent.click(viewSwitch.getByRole('button', { name: '时间线' }))
+    expect(timelinePane.classList.contains('is-hidden')).toBe(false)
+    expect(folderPane.classList.contains('is-hidden')).toBe(true)
   })
 
   it('orders the top bar children per §7.1', () => {

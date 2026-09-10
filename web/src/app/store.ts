@@ -47,6 +47,19 @@ export interface AppState {
   /** Folder dimension (VAL-FLT-016): single-select folder id; null = none. */
   folderId: number | null
   /**
+   * Folder VIEW (VAL-FOLDER-*): the tree-selected folder, kept SEPARATE from
+   * the filter-chip folderId by design (VAL-FOLDER-014 — no cross-
+   * contamination: tree selection never applies a timeline filter and vice
+   * versa). null = nothing selected yet.
+   */
+  folderViewId: number | null
+  /** Display leaf name of the tree-selected folder (folder-view toolbar, §5.4). */
+  folderViewName: string | null
+  /** 「含下级」 (VAL-FOLDER-011): include descendant-folder items. Default ON —
+   *  the fixture's year folders hold no direct photos, and the probe proved
+   *  folder_filter recursion, so recursive-by-default is the honest browse. */
+  folderIncludeSub: boolean
+  /**
    * Session gate (web-login): false renders the login page ONLY (no top bar,
    * no data requests — VAL-AUTH-001). Booted from the non-credential session
    * hint; a live HttpOnly cookie + any API call confirm or 401-flip it.
@@ -91,6 +104,9 @@ const store = createStore<AppState>({
   dateFrom: null,
   dateTo: null,
   folderId: null,
+  folderViewId: null,
+  folderViewName: null,
+  folderIncludeSub: true,
   authenticated: readSessionHint(),
   reloginOpen: false,
   sessionEpoch: 0,
@@ -139,6 +155,14 @@ export const appActions = {
   /** Folder dimension (VAL-FLT-016): single-select — replace or clear. */
   setFolderId(folderId: number | null): void {
     store.setState(() => ({ folderId }))
+  },
+  /** Folder VIEW selection (VAL-FOLDER-*): tree pick — separate from the chip. */
+  setFolderView(folderViewId: number | null, folderViewName: string | null = null): void {
+    store.setState(() => ({ folderViewId, folderViewName }))
+  },
+  /** 「含下级」 toggle (VAL-FOLDER-011). */
+  setFolderIncludeSub(folderIncludeSub: boolean): void {
+    store.setState(() => ({ folderIncludeSub }))
   },
   /** 「清空」/「清空筛选」: drop every condition AND the keyword (PRD §7.3). */
   clearConditions(): void {
@@ -202,6 +226,9 @@ export const appActions = {
       dateFrom: null,
       dateTo: null,
       folderId: null,
+      folderViewId: null,
+      folderViewName: null,
+      folderIncludeSub: true,
       view: 'timeline',
       reloginOpen: false,
     }))

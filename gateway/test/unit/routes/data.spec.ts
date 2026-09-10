@@ -259,6 +259,35 @@ describe('POST /api/items — pages, mapping, no list caching (VAL-GW-002/006/01
     expect(call?.body.offset).toBe('200')
     expect(call?.body.limit).toBe('200')
   })
+
+  it('folderId WITHOUT includeSub → list_with_filter folder_filter (recursive, VAL-FLT-016 chip path)', async () => {
+    const { inject, double } = appWith({ defaultEnvelope: { success: true, data: pageFixture } })
+    await inject('POST', '/api/items', { space: 'personal', folderId: 10304, offset: 0, limit: 50 })
+    const call = callsOf(double)[0]
+    expect(call?.api).toBe('SYNO.Foto.Browse.Item')
+    expect(call?.method).toBe('list_with_filter')
+    expect(JSON.parse(call?.body.folder_filter ?? '')).toEqual([10304])
+  })
+
+  it('folderId + includeSub:false → PLAIN list with scalar folder_id (direct-only, folders view)', async () => {
+    const { inject, double } = appWith({ defaultEnvelope: { success: true, data: pageFixture } })
+    await inject('POST', '/api/items', { space: 'personal', folderId: 10304, includeSub: false, offset: 0, limit: 50 })
+    const call = callsOf(double)[0]
+    expect(call?.api).toBe('SYNO.Foto.Browse.Item')
+    expect(call?.method).toBe('list')
+    expect(call?.body.folder_id).toBe('10304')
+    expect(call?.body.folder_filter).toBeUndefined()
+    expect(call?.body.sort_by).toBe('takentime')
+    expect(call?.body.sort_direction).toBe('desc')
+  })
+
+  it('folderId + includeSub:true → list_with_filter folder_filter (recursive)', async () => {
+    const { inject, double } = appWith({ defaultEnvelope: { success: true, data: pageFixture } })
+    await inject('POST', '/api/items', { space: 'personal', folderId: 10292, includeSub: true, offset: 0, limit: 50 })
+    const call = callsOf(double)[0]
+    expect(call?.method).toBe('list_with_filter')
+    expect(JSON.parse(call?.body.folder_filter ?? '')).toEqual([10292])
+  })
 })
 
 describe('POST /api/count', () => {
@@ -275,6 +304,26 @@ describe('POST /api/count', () => {
     const body = callsOf(double)[0]?.body
     expect(JSON.parse(body?.time ?? '')).toEqual([{ start_time: 1682899200, end_time: 1685663999 }])
     expect(JSON.parse(body?.camera ?? '')).toEqual([182])
+  })
+
+  it('folderId + includeSub:false → PLAIN count with scalar folder_id (direct-only)', async () => {
+    const { inject, double } = appWith({ defaultEnvelope: { success: true, data: { count: 334 } } })
+    const res = await inject('POST', '/api/count', { space: 'personal', folderId: 10304, includeSub: false })
+    expect(res.json()).toEqual({ total: 334 })
+    const call = callsOf(double)[0]
+    expect(call?.api).toBe('SYNO.Foto.Browse.Item')
+    expect(call?.method).toBe('count')
+    expect(call?.body.folder_id).toBe('10304')
+    expect(call?.body.folder_filter).toBeUndefined()
+  })
+
+  it('folderId + includeSub:true → count_with_filter folder_filter (recursive)', async () => {
+    const { inject, double } = appWith({ defaultEnvelope: { success: true, data: { count: 4009 } } })
+    const res = await inject('POST', '/api/count', { space: 'personal', folderId: 10292, includeSub: true })
+    expect(res.json()).toEqual({ total: 4009 })
+    const call = callsOf(double)[0]
+    expect(call?.method).toBe('count_with_filter')
+    expect(JSON.parse(call?.body.folder_filter ?? '')).toEqual([10292])
   })
 })
 

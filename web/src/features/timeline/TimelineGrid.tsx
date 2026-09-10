@@ -255,6 +255,17 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
     setScrollTop(engine.getScrollTop())
   }, [engine, metricsTick, viewport.width, scrollEl])
 
+  // Safety re-measure when the timeline pane becomes visible again after a
+  // view round-trip (the ResizeObserver already covers it in modern browsers;
+  // this guarantees the metrics + anchor restore run on switch-back,
+  // VAL-FOLDER-014 / VAL-CROSS-005).
+  const view = useAppStore((state) => state.view)
+  useEffect(() => {
+    if (view !== 'timeline') return
+    const el = scrollEl()
+    if (el !== null) setViewport({ width: el.clientWidth, height: el.clientHeight })
+  }, [view, scrollEl])
+
   // Filter change (§5.5): abort + clear cache + re-pull + scroll to top. The
   // first run is skipped — the mount effect's open(filter) already pulled.
   const firstFilterRun = useRef(true)
@@ -399,7 +410,8 @@ interface CellViewProps {
   onOpen?: (asset: Asset, offset: number) => void
 }
 
-function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset, broken, onBroken, onOpen }: CellViewProps) {
+/** Shared grid cell (timeline sections + the folder grid) — PRD §6.1/§7.5. */
+export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset, broken, onBroken, onOpen }: CellViewProps) {
   const cellSize = layout.cell
   const step = layout.cell + layout.gap
   const style = {
