@@ -17,6 +17,8 @@ export interface GatewayConfig {
   sessionSecret?: string
   thumbConcurrency: number
   listConcurrency: number
+  /** D33: thumb-byte LRU budget in MB (0 disables the cache). */
+  thumbCacheMb: number
   facetTtl: number
   /** Bucket cache TTL in seconds — must sit at/below the frontend's 60s
    *  refresh so a re-pull can observe library changes (PRD §5.2, VAL-TL-012). */
@@ -42,6 +44,13 @@ function parsePort(value: string | undefined): number {
 function parsePositiveInt(value: string | undefined, fallback: number): number {
   const n = Number(value)
   if (!value || !Number.isInteger(n) || n < 1) return fallback
+  return n
+}
+
+/** Like parsePositiveInt but 0 is a meaningful value (D33: cache disabled). */
+function parseNonNegativeInt(value: string | undefined, fallback: number): number {
+  const n = Number(value)
+  if (!value || !Number.isInteger(n) || n < 0) return fallback
   return n
 }
 
@@ -93,6 +102,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     sessionMax: parsePositiveInt(env.SESSION_MAX, 1000),
     thumbConcurrency: parsePositiveInt(env.THUMB_CONCURRENCY, 8),
     listConcurrency: parsePositiveInt(env.LIST_CONCURRENCY, 2),
+    // D33 thumb-byte LRU cache budget in MB. 0 disables (every thumb hits the
+    // NAS); parse must accept 0, unlike the positive-int knobs above.
+    thumbCacheMb: parseNonNegativeInt(env.THUMB_CACHE_MB, 64),
     facetTtl: parsePositiveInt(env.FACET_TTL, 600),
     bucketTtl: parsePositiveInt(env.BUCKET_TTL, 30),
     logLevel: env.LOG_LEVEL || 'info',

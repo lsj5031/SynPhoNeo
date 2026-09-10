@@ -74,22 +74,29 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     }
     if (side.thumb[size] !== true) throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
 
-    const bytes = await app.dsm.callBinary(
-      API.thumb,
-      'get',
-      { id: itemId, cache_key: side.cacheKey, type: 'unit', size },
-      { sid: session.sid },
-    )
-    const env = sniffEnvelope(bytes.body)
-    if (env !== null && env.success !== true) throwForEnvelope(env, THUMB_NOT_FOUND_COPY)
-    if (bytes.statusCode !== 200 || !(bytes.contentType ?? '').startsWith('image/')) {
-      // D20: NAS thumbnail failures are text/html — always the clean 404
-      // (includes the sub-240px-original 404 even when the DTO said ready, D27).
-      throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
-    }
-    reply.type(bytes.contentType ?? 'image/jpeg')
+    // D33: validated thumb bytes go through a byte-bounded LRU keyed
+    // itemId:size:cacheKey — a hit makes ZERO NAS calls and holds no
+    // semaphore (the cold-cache first-viewport floor, VAL-PERF-001/005/006).
+    // Only loader SUCCESS is cached: envelopes/404s throw and retry next call.
+    const thumb = await app.thumbCache.getOrLoad(`${itemId}:${size}:${side.cacheKey}`, async () => {
+      const bytes = await app.dsm.callBinary(
+        API.thumb,
+        'get',
+        { id: itemId, cache_key: side.cacheKey, type: 'unit', size },
+        { sid: session.sid },
+      )
+      const env = sniffEnvelope(bytes.body)
+      if (env !== null && env.success !== true) throwForEnvelope(env, THUMB_NOT_FOUND_COPY)
+      if (bytes.statusCode !== 200 || !(bytes.contentType ?? '').startsWith('image/')) {
+        // D20: NAS thumbnail failures are text/html — always the clean 404
+        // (includes the sub-240px-original 404 even when the DTO said ready, D27).
+        throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
+      }
+      return { body: bytes.body, contentType: bytes.contentType ?? 'image/jpeg' }
+    })
+    reply.type(thumb.contentType)
     reply.header('cache-control', IMMUTABLE)
-    return reply.send(bytes.body)
+    return reply.send(thumb.body)
   })
 
   app.get('/api/original/:id', async (request, reply: FastifyReply) => {

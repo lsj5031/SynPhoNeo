@@ -19,8 +19,8 @@ runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
 | Network | LAN, wired gigabit (NAS at `192.168.1.23:5000` over the local network) | environment |
 | Browser / viewport | Headless Chrome for Testing (Playwright chromium build) via raw CDP, `--headless=new`; 1920×1080, deviceScaleFactor 1, default density (160px cells verified in-DOM); cold browser cache per timed run (`Network.clearBrowserCache` + `setCacheDisabled`) | `docs/PERF.md` |
 | Gateway state | Warm — `/health` OK, session established via device-token login, prior requests served in-session; fresh gateway start delimits the VAL-PERF-007 log window | `docs/PERF.md` |
-| **NAS model** | **PENDING USER INPUT** — not discoverable with the read-only test account (`SYNO.API.Info` / UserInfo expose no model; FileStation `getinfo` not privileged). Must be supplied by the user; never fabricated | environment.md; VAL-DEL-006 deferred note |
-| **DSM / Photos version** | **PENDING USER INPUT** — same constraint as above. The probed API version map (API_MAP §1) records the API surface but not the DSM release | environment.md; VAL-DEL-006 deferred note |
+| **NAS model** | **Synology DS420j** — user-supplied (2026-09-10). Not discoverable with the read-only test account (`SYNO.API.Info` / UserInfo expose no model; FileStation `getinfo` not privileged), hence recorded from the user rather than probed | user input; VAL-DEL-006 deferred note (now resolved) |
+| **DSM / Photos version** | **DSM 7.4.1-90080** — user-supplied (2026-09-10; DSM auto-updates, so later patch releases may land after this date). Photos API surface as probed in API_MAP §1 | user input; VAL-DEL-006 deferred note (now resolved) |
 
 ## b) §1.1 性能预算（Budget results — details in docs/PERF.md）
 
@@ -99,8 +99,8 @@ limits) and were NOT validated by the mission; verify manually:
    serve the Streaming rendition.
 5. **「记住此设备」30 天过期** — the 30-day did-cookie lifetime was not aged
    through; after expiry the login should ask for TOTP again.
-6. **NAS 型号 + DSM/Photos 版本** — user supplies these two values to complete
-   §1.1 conditions above (not discoverable by the read-only test account).
+6. ~~**NAS 型号 + DSM/Photos 版本**~~ — **supplied 2026-09-10** (DS420j, DSM
+   7.4.1-90080); recorded in §1.1 conditions above.
 
 ---
 

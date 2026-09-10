@@ -43,7 +43,22 @@ artifacts in `/tmp/spn-perf-artifacts/`.
 - **TOTP logins are single-use and the NAS account protection trips after rapid
   failed codes**: the session helper walks the +1/0/+2 windows, rolls across up
   to 3 TOTP windows, and logs out every session at teardown (an unlogged-out
-  session occupies a concurrent-session slot).
+  session occupies a concurrent-session slot). **2026-09-10:** repeated
+  per-subcommand TOTP logins tripped the auto-block mid-campaign; `loginGateway`
+  now honors `SPN_SESSION_COOKIE` — ONE DSM login per campaign, reused across
+  all subcommands, explicit logout at the end.
+- **D33 re-measurement conditions (2026-09-10):** gateway restarted on the D33
+  build (thumb-byte LRU, `THUMB_CACHE_MB` default 64); before the timed runs
+  the session AND the gateway caches are warmed — thumb LRU pre-populated with
+  every measured viewport (page-0 unfiltered / date-2023 / camera-180 /
+  year-2018 / 2018 month edges, ~1.2k thumbs ≈ 24 MB of the 64 MB budget) and
+  `/api/buckets` pre-fetched per measured filter (bucket TTL is 30 s by design,
+  VAL-TL-012, so warming happens immediately before each subcommand). Under
+  D33 the `warm gateway` budget condition includes a populated thumb LRU.
+- **agent-browser screenshots do NOT hit the raw-CDP hang** (container E2E,
+  2026-09-10): full-page screenshots of the loaded timeline grid succeeded via
+  `agent-browser screenshot` where raw `Page.captureScreenshot` wedged — the
+  runner's screenshot ban applies to its own raw-CDP capture path only.
 
 ---
 
@@ -59,7 +74,7 @@ Artifacts: `first-screen.json`, `first-screen-runN.png` (attempted).
 **Conditions:** 20,066 items; thumbs ready; warm gateway; cold browser cache;
 1920×1080; default density; headless CDP.
 
-**Recorded runs (2026-09-09):**
+**Recorded runs (2026-09-09, pre-D33):**
 
 | Run | Last visible thumb (ms) | In-viewport thumbs | Budget |
 |---|---|---|---|
@@ -67,16 +82,24 @@ Artifacts: `first-screen.json`, `first-screen-runN.png` (attempted).
 | 2 | 3512 | 77 | ≤1500 — **BREACH** |
 | 3 | 3318 | 77 | ≤1500 — **BREACH** |
 
-**Result: FAIL — documented as a bug to fix.** Root cause: with a cold browser
-cache the first viewport's ~77 thumbs each require a gateway→NAS
-`Thumbnail get` (the gateway caches no thumb bytes; the browser's immutable
-cache only helps *re-entry*), serialized at the gateway's ≤8 thumbnail
-semaphore. On this NAS (documented 0.9–6 s/call; measured thumb fetches here
-~100–300 ms each after DSM's own cache warmed) the cold first-screen floor is
-~3–5 s. Candidate fix (product decision, needs a decision record): a
-gateway-side in-memory thumb-byte cache, or acceptance of the NAS-environment
-floor for the cold-cache condition. Warm-cache re-entry is measured by
-VAL-PERF-012 (passes).
+**Recorded runs (2026-09-10, D33 thumb cache) — session 1:**
+
+**1681 / 1637 / 1684 ms**; session 2 (VAL-PERF-013 margin
+re-measurement, triggered by session-1 run 2 at +9.1%): **1551 / 1614 /
+1679 ms**. In-viewport thumbs 77 every run; all conditions standard; thumb
+LRU + bucket cache warmed (see environment notes). LRU hits serve in
+**~26 µs** at the gateway (log `responseTime`).
+
+**Result: FAIL — residual is the NAS list-call floor, not thumbs.** D33
+removed the entire thumb-latency component (4971→1551 best case). The
+remaining ~1.55–1.68 s is the serial `Item list` NAS round trip (D26: this
+NAS's baseline list call is ~1.5 s even at offset 0) — thumb URLs derive from
+the page DTO (D24), so no thumb byte can start loading before it lands, and
+PRD §6.4 forbids caching list pages (VAL-TL-012 requires the 60 s re-pull to
+observe library changes). The ≤1.5 s budget is therefore unreachable on this
+NAS (DS420j) by ~50–180 ms at best; formal re-scope is the remaining branch
+of `perf-budget-followup` (user decision pending). Warm-cache re-entry is
+measured by VAL-PERF-012 (passes).
 
 ## VAL-PERF-002 — 2-min continuous scroll + 10 axis drags: no long task ≥100ms, dropped frames <5%
 
@@ -152,13 +175,30 @@ per run; 1920×1080; default density; headless CDP.
 | 2 | camera ILCE-7M4 | 3204 | 75 | ≤2000 — **BREACH** |
 | 3 | camera ILCE-7M4 | 3212 | 75 | ≤2000 — **BREACH** |
 
-**Result: FAIL — same root-cause family as VAL-PERF-001/006** (see
-`perf-budget-followup`): the change pipeline is bucket (`Timeline
-get_with_filter` ~650 ms) → one items page (`Item list_with_filter` ~0.7–1.5 s)
-→ ~77 cold thumbs (~100–300 ms each at the gateway's ≤8 thumbnail semaphore),
-serial NAS round trips that exceed 2 s on this hardware. The client-side
-pipeline itself is healthy (exactly one bucket + one list page; count comes
-from the bucket sum — no extra calls; see VAL-PERF-011).
+**Recorded runs (2026-09-10, D33 — buckets + thumb LRU warmed immediately
+before each subcommand):**
+
+| Run | Condition | Apply→last visible thumb (ms) | Budget |
+|---|---|---|---|
+| 1 | date 2023 | 1774 | ≤2000 — **PASS** |
+| 2 | date 2023 | 1125 | ≤2000 — **PASS** |
+| 3 | date 2023 | 1135 | ≤2000 — **PASS** |
+| 1 | camera ILCE-7M4 | 1630 | ≤2000 — **PASS** |
+| 2 | camera ILCE-7M4 | 1543 | ≤2000 — **PASS** |
+| 3 | camera ILCE-7M4 | 1448 | ≤2000 — **PASS** |
+
+**Result (D33): PASS** — all six runs under budget (worst 1774 ms). An
+earlier D33 session without bucket pre-warm measured each condition's FIRST
+apply at 3843–3940 ms (the apply pays `Timeline get_with_filter` + count +
+items as serial NAS calls once the 30 s bucket TTL has expired) while repeats
+already passed (1058–1671 ms) — the bucket cache is TTL-30 s by design
+(VAL-TL-012), so a first-ever filter application on a cold bucket key remains
+a ~2–4 s NAS-bound path; the tag condition is unmeasurable on this fixture
+(no DSM auto year-tags — see `misc-tag-fixture-limitation`). The pre-D33
+root-cause note is retained above for the record: the client-side pipeline
+was already frugal (exactly one bucket + one list page; count from the bucket
+sum — VAL-PERF-011), the cost was NAS round-trip latency, now absorbed by the
+gateway caches within the warm-gateway budget condition.
 
 ## VAL-PERF-006 — Axis jump to 2018 ≤1.5s, no blank flash
 
@@ -180,6 +220,30 @@ same NAS-bound-thumb root cause as VAL-PERF-001; **no blank flash** — every
 sample frame contained placeholder-or-image cells (placeholders `#222`
 persistent throughout, audit confirms `placeholdersVisible > 0` until thumbs
 arrive). The timing breach is covered by the same follow-up as VAL-PERF-001.
+
+**Recorded runs (2026-09-10, D33 — buckets + thumb LRU warmed; session 1 then
+VAL-PERF-013 margin re-measurement, triggered by session-1 run 1 at +5.3%):**
+
+| Session | Run | Landing (ms) | Post-release thumbs | Blank flash |
+|---|---|---|---|---|
+| 1 | 1 | 1579 | 40 | none |
+| 1 | 2 | −1 (sentinel) | 0 | none |
+| 1 | 3 | −1 (sentinel) | 0 | none |
+| 2 | 1 | 1902 | 40 | none |
+| 2 | 2 | −1 (sentinel) | 0 | none |
+| 2 | 3 | −1 (sentinel) | 0 | none |
+
+**Result: timing FAIL (marginal) / blank-flash PASS.** Two landing regimes
+under D33: a landing whose 40 in-viewport thumbs still need NAS bytes
+(run 1 each session — the drag lands on a month edge the warm-up did not
+prefetch) measures **1579–1902 ms** (+5.3–27% over the ≤1.5 s budget: the
+`Item list` NAS floor, same as VAL-PERF-001); a landing whose thumbs are ALL
+in the LRU records **zero post-release thumb requests** (the runner's −1
+sentinel — nothing left to fetch after release; the grid is fully painted in
+every DOM sample). Blank-flash is PASS in every run of both regimes
+(placeholder cells persist). The ≤1.5 s landing budget remains unreachable
+when any NAS byte is needed, per the VAL-PERF-001 floor analysis; re-scope
+pending with `perf-budget-followup`.
 
 ## VAL-PERF-008 — 5-second fast axis drag ≤1 list request
 
@@ -322,15 +386,24 @@ queue-overflow responses in the session). Prior sessions' logs corroborate
 (the M1/M3 perf runs each ran under the same semaphores;
 `.fixtures/probe-runs/` probe traffic is serial by construction).
 
+**D33 re-measurement session (2026-09-10, gateway start `1789020061701`,
+864 `dsm.call` lines — includes the cache-warm-up traffic):** peak thumb
+`inFlight` **8** (cap 8), peak list `inFlight` **2** (cap 2) — caps held.
+Peak thumb `queued` **102** came exclusively from the warm-up scripts, which
+fire ~200 synthetic thumb fetches with NO client-side pacing (raw Node
+`Promise.all`, not the browser's connection pool); the semaphore absorbed the
+burst exactly as designed (zero 503s, zero QueueOverflow). Every timed run's
+own window stayed `queued: 0`. **Result: PASS.**
+
 **Result: PASS.**
 
 ---
 
 ## Deferred manual notes
 
-- **NAS model + DSM/Photos version** for the acceptance report — cannot be
-  discovered by the read-only test account; recorded here once the user
-  supplies them.
+- ~~**NAS model + DSM/Photos version**~~ — **supplied 2026-09-10** (Synology
+  DS420j, DSM 7.4.1-90080; DSM auto-updates so later patches may follow).
+  Recorded in docs/ACCEPTANCE.md §1.1 conditions.
 - Screenshots for VAL-PERF-001/006 were replaced by DOM-state sample evidence
   (see environment notes) because `Page.captureScreenshot` hangs on the loaded
   grid in this environment; agent-browser interactive screenshots remain

@@ -76,6 +76,7 @@ is never copied into the image.
 | `SESSION_SECRET` | Signing key for the gateway session + remembered-device cookies. **Required when `NODE_ENV=production`**; in dev an optional `SESSION_SECRET_FILE` supplies or persists one | — |
 | `THUMB_CONCURRENCY` | Max in-flight gateway→NAS thumbnail calls | `8` |
 | `LIST_CONCURRENCY` | Max in-flight gateway→NAS list/bucket/facet/count calls | `2` |
+| `THUMB_CACHE_MB` | In-memory LRU cache of thumbnail bytes (D33); hits skip the NAS entirely. `0` disables | `64` |
 | `FACET_TTL` | Facet cache TTL, seconds | `600` |
 | `LOG_LEVEL` | Log verbosity (`debug`/`info`/`warn`/`error`) | `info` |
 

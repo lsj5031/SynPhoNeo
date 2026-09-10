@@ -13,6 +13,7 @@ describe('loadConfig', () => {
     expect(config.port).toBe(3100)
     expect(config.thumbConcurrency).toBe(8)
     expect(config.listConcurrency).toBe(2)
+    expect(config.thumbCacheMb).toBe(64)
     expect(config.facetTtl).toBe(600)
     expect(config.bucketTtl).toBe(30)
     expect(config.sessionTtl).toBe(86_400)
@@ -29,6 +30,7 @@ describe('loadConfig', () => {
       PORT: '3200',
       THUMB_CONCURRENCY: '3',
       LIST_CONCURRENCY: '1',
+      THUMB_CACHE_MB: '0',
       FACET_TTL: '60',
       BUCKET_TTL: '10',
       SESSION_TTL: '3600',
@@ -41,6 +43,7 @@ describe('loadConfig', () => {
     expect(config.port).toBe(3200)
     expect(config.thumbConcurrency).toBe(3)
     expect(config.listConcurrency).toBe(1)
+    expect(config.thumbCacheMb).toBe(0) // D33: 0 disables the cache — meaningful, not malformed
     expect(config.facetTtl).toBe(60)
     expect(config.bucketTtl).toBe(10)
     expect(config.sessionTtl).toBe(3600)

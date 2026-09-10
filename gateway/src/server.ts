@@ -5,7 +5,7 @@ import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOpt
 import fastifyStatic from '@fastify/static'
 import type { FastifyLoggerStreamDestination } from 'fastify/types/logger.js'
 import { AssetSideCache } from './assetSideCache.js'
-import { BucketCache, FacetCache } from './caches.js'
+import { BucketCache, FacetCache, ThumbCache } from './caches.js'
 import type { GatewayConfig } from './config.js'
 import { DsmClient, type DsmTransport } from './dsm/client.js'
 import {
@@ -62,6 +62,8 @@ declare module 'fastify' {
     buckets: BucketCache
     /** D24: Asset.id → { unitId, cacheKey, thumb } side cache for the media proxy. */
     recentAssets: AssetSideCache
+    /** D33: byte-bounded LRU of validated thumb bytes (hits make zero NAS calls). */
+    thumbCache: ThumbCache
   }
 }
 
@@ -96,6 +98,7 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   app.decorate('facets', new FacetCache(config.facetTtl * 1000))
   app.decorate('buckets', new BucketCache(50, config.bucketTtl * 1000))
   app.decorate('recentAssets', new AssetSideCache())
+  app.decorate('thumbCache', new ThumbCache(config.thumbCacheMb * 1024 * 1024))
 
   // Production single-port serving (M4 docker-deploy, architecture §8):
   // explicit opt-in via options.webDistDir or WEB_DIST_DIR. Dev/test leave it

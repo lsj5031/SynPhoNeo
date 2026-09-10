@@ -151,6 +151,25 @@ describe('GET /api/thumb/:id/:cacheKey/:size', () => {
     expect(res.statusCode).toBe(401)
     expect(double.calls.length).toBe(0)
   })
+
+  it('D33: a repeated thumb serves from the LRU — same bytes, ZERO further transport calls; failures are not cached', async () => {
+    const { inject, double } = appWith([
+      { kind: 'bytes', status: 200, bytes: JPEG, contentType: 'image/jpeg' },
+    ])
+    const first = await inject(thumbUrl(ITEM_ID, CACHE_KEY, 'sm'))
+    expect(first.statusCode).toBe(200)
+    const second = await inject(thumbUrl(ITEM_ID, CACHE_KEY, 'sm'))
+    expect(second.statusCode).toBe(200)
+    expect(Buffer.compare(second.rawPayload, first.rawPayload)).toBe(0)
+    expect(double.calls.length).toBe(1) // the second answer never left the gateway
+
+    // A DIFFERENT cacheKey for the same item is a different (regenerated)
+    // thumb — it must NOT hit the old entry: it 404s on the missing queued
+    // response rather than serving stale bytes.
+    const stale = await inject(thumbUrl(ITEM_ID, `${CACHE_KEY}x`, 'sm'))
+    expect(stale.statusCode).toBe(404)
+    expect(double.calls.length).toBe(1)
+  })
 })
 
 describe('GET /api/original/:id', () => {

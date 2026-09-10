@@ -31,6 +31,15 @@ async function waitForWindowRoll(): Promise<void> {
 }
 
 export async function loginGateway(): Promise<GatewaySession> {
+  // Lockout discipline (2026-09-10): a caller-supplied SPN_SESSION_COOKIE is
+  // REUSED — one DSM login total across all subcommands. Every rejected TOTP
+  // window code is a failed DSM login, and repeated fresh logins tripped the
+  // DSM auto-block during the D33 re-measurement; the caller that owns the
+  // session logs it out when the whole run is done.
+  const reused = process.env.SPN_SESSION_COOKIE
+  if (reused !== undefined && reused !== '') {
+    return { cookieValue: reused, account: 'reused-session' }
+  }
   const config = loadNasConfig()
   let lastErr = 'unknown'
   for (let attempt = 0; attempt < LOGIN_ATTEMPTS; attempt++) {
@@ -59,6 +68,12 @@ export async function loginGateway(): Promise<GatewaySession> {
 
 /** Best-effort logout of the last issued gateway session (run teardown). */
 export async function logoutGateway(): Promise<void> {
+  // SPN_SESSION_COOKIE outlives one subcommand (see loginGateway) — never
+  // torn down by a per-invocation finally.
+  if (process.env.SPN_SESSION_COOKIE !== undefined && process.env.SPN_SESSION_COOKIE !== '') {
+    currentCookie = null
+    return
+  }
   if (currentCookie === null) return
   try {
     await fetch(`${GATEWAY}/api/logout`, {

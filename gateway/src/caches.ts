@@ -4,7 +4,8 @@ import type { Bucket, Facets, Filter, Space } from './dto.js'
  * Gateway caches (PRD §6.4): facets 10 min (FACET_TTL) keyed by space;
  * buckets in-memory keyed by Filter with single-flight coalescing of
  * concurrent identical requests (VAL-GW-016/030). Lists are NEVER cached —
- * every /api/items call hits the NAS.
+ * every /api/items call hits the NAS. Thumb BYTES are cached in a bounded
+ * LRU (D33) — see ThumbCache.
  */
 
 export class FacetCache {
@@ -93,6 +94,93 @@ export class BucketCache {
           if (oldest !== undefined) this.cache.delete(oldest)
         }
         return buckets
+      })
+      .finally(() => {
+        this.inFlight.delete(key)
+      })
+    this.inFlight.set(key, promise)
+    return promise
+  }
+}
+
+/** Validated image bytes worth of one thumb answer (D33: only successes are cached). */
+export interface ThumbBytes {
+  body: Buffer
+  contentType: string
+}
+
+/**
+ * Byte-bounded LRU cache of NAS thumbnail bytes (D33, perf-budget-followup):
+ * a cold-browser-cache first viewport needs ~77 `Thumbnail get` round trips
+ * that this NAS serves at ~100–300 ms each through the ≤8-thumb semaphore —
+ * a 3.3–5.0 s floor that breached VAL-PERF-001/005/006. Cache hits serve from
+ * memory with ZERO NAS calls and hold no semaphore.
+ *
+ * Key is `itemId:size:cacheKey` (route order already validated the cacheKey
+ * against the AssetSideCache): a regenerated thumbnail gets a new DSM
+ * cache_key → the old entry becomes unreachable → same invalidation contract
+ * as the browser-facing `immutable` header, no TTL needed.
+ *
+ * Bounded by BYTES (`maxBytes`; evict oldest-inserted until it fits — Map
+ * preserves insertion order, re-insert on hit for LRU). `maxBytes = 0`
+ * disables caching entirely (loader always runs). Concurrent identical
+ * misses coalesce into one loader (single-flight, like BucketCache).
+ */
+export class ThumbCache {
+  private entries = new Map<string, ThumbBytes>()
+  private inFlight = new Map<string, Promise<ThumbBytes>>()
+  private bytes = 0
+
+  constructor(private readonly maxBytes: number) {}
+
+  get(key: string): ThumbBytes | undefined {
+    const hit = this.entries.get(key)
+    if (hit === undefined) return undefined
+    // LRU touch: re-insert to move the entry to the newest position.
+    this.entries.delete(key)
+    this.entries.set(key, hit)
+    return hit
+  }
+
+  private set(key: string, value: ThumbBytes): void {
+    const size = value.body.length
+    this.entries.set(key, value)
+    this.bytes += size
+    while (this.bytes > this.maxBytes && this.entries.size > 1) {
+      const oldest = this.entries.keys().next().value
+      if (oldest === undefined) break
+      const evicted = this.entries.get(oldest)
+      this.entries.delete(oldest)
+      this.bytes -= evicted?.body.length ?? 0
+    }
+  }
+
+  /** Current occupied byte count (tests/observability). */
+  sizeBytes(): number {
+    return this.bytes
+  }
+
+  /** Drops every entry (tests: establish the cold-cache state a run targets). */
+  clear(): void {
+    this.entries.clear()
+    this.bytes = 0
+  }
+
+  /**
+   * Cached bytes, a joined identical in-flight load, or `loader` run exactly
+   * once per key. Only the loader's SUCCESS reaches the cache — failures
+   * (NAS error envelopes, non-image answers) throw and are retried next call.
+   */
+  async getOrLoad(key: string, loader: () => Promise<ThumbBytes>): Promise<ThumbBytes> {
+    if (this.maxBytes <= 0) return loader()
+    const hit = this.get(key)
+    if (hit !== undefined) return hit
+    const pending = this.inFlight.get(key)
+    if (pending !== undefined) return pending
+    const promise = loader()
+      .then((value) => {
+        this.set(key, value)
+        return value
       })
       .finally(() => {
         this.inFlight.delete(key)

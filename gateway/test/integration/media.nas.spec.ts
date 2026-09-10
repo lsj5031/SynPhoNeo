@@ -306,11 +306,22 @@ d('gateway media proxy against the REAL NAS (seeded 20k library)', () => {
       .map((i) => ({ id: i.id, cacheKey: i.cacheKey }))
     expect(readyIds.length).toBeGreaterThanOrEqual(8)
 
+    // D33: this window targets the COLD-cache NAS-call contract — drop LRU
+    // entries earlier tests in this file may have warmed, then assert the
+    // parallel load's NAS calls exactly (cache hits asserted separately below).
+    app.thumbCache.clear()
     const thumbBefore = countCalls('Thumbnail')
     const responses = await Promise.all(
       readyIds.map((r) => get(`/api/thumb/${r.id}/${r.cacheKey}/sm`)),
     )
     for (const res of responses) expect(res.statusCode).toBe(200)
+    expect(countCalls('Thumbnail') - thumbBefore).toBe(readyIds.length)
+
+    // D33 cache contract: repeating a thumb serves from the LRU — 200 with
+    // ZERO additional NAS Thumbnail calls.
+    const repeat = await get(`/api/thumb/${readyIds[0].id}/${readyIds[0].cacheKey}/sm`)
+    expect(repeat.statusCode).toBe(200)
+    expect(Buffer.compare(repeat.rawPayload, responses[0].rawPayload)).toBe(0)
     expect(countCalls('Thumbnail') - thumbBefore).toBe(readyIds.length)
 
     // In-flight counters: per-completion snapshots (logged after release), so
