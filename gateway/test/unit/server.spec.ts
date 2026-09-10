@@ -37,3 +37,28 @@ describe('app factory', () => {
     expect([404, 405]).toContain(res.statusCode)
   })
 })
+
+describe('error handler — Fastify-level body errors (misc-gateway-nits #1)', () => {
+  it('malformed JSON body → 400 with the body-parse copy, never 500', async () => {
+    const res = await testApp().inject({
+      method: 'POST',
+      url: '/api/items',
+      headers: { 'content-type': 'application/json' },
+      payload: '{ not json',
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.json()).toEqual({ code: 400, message: '请求体格式不正确' })
+  })
+
+  it('oversized JSON body → 413 with the too-large copy, never 500', async () => {
+    // Fastify default bodyLimit is 1 MB — push past it.
+    const res = await testApp().inject({
+      method: 'POST',
+      url: '/api/items',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ pad: 'x'.repeat(2 * 1024 * 1024) }),
+    })
+    expect(res.statusCode).toBe(413)
+    expect(res.json()).toEqual({ code: 413, message: '请求体过大，请检查后重试' })
+  })
+})

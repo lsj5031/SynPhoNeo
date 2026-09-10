@@ -343,6 +343,16 @@ describe('validation + headers (VAL-GW-009/017)', () => {
     expect(double.calls.length).toBe(0)
   })
 
+  it('array-body Filter → 400 with ZERO NAS calls (misc-gateway-nits #3)', async () => {
+    const { inject, double } = appWith()
+    for (const payload of [[], ['personal'], 42]) {
+      const res = await inject('POST', '/api/items', payload)
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400)
+      expect(res.json()).toHaveProperty('message')
+    }
+    expect(double.calls.length).toBe(0)
+  })
+
   it('extra junk fields never reach the NAS (VAL-GW-009)', async () => {
     const { inject, double } = appWith({ defaultEnvelope: { success: true, data: countAll } })
     await inject('POST', '/api/items', {

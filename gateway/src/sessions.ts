@@ -33,21 +33,58 @@ function verifySigned(value: string | undefined, secret: string): string | null 
 }
 
 export class SessionStore {
-  private readonly sessions = new Map<string, SessionData>()
+  private readonly sessions = new Map<string, SessionData & { lastAccess: number }>()
+  /** Monotonic clock: Date.now() has ms granularity — same-ms touches would
+   *  tie in the LRU eviction and wrongly drop a JUST-TOUCHED session. Every
+   *  stamp is strictly newer than the previous one, so LRU is deterministic. */
+  private lastStamp = 0
 
-  constructor(private readonly secret: string) {}
+  constructor(
+    private readonly secret: string,
+    private readonly opts: { maxAgeMs?: number; maxSize?: number } = {},
+  ) {}
+
+  private stamp(): number {
+    const t = Date.now()
+    this.lastStamp = Math.max(t, this.lastStamp + 1)
+    return this.lastStamp
+  }
 
   /** Creates a session and returns the signed cookie value (`id.sig`). */
   createSession(data: SessionData): string {
+    this.sweepExpired()
     const id = randomBytes(24).toString('base64url')
-    this.sessions.set(id, data)
+    this.sessions.set(id, { ...data, lastAccess: this.stamp() })
+    const maxSize = this.opts.maxSize ?? 1000
+    // Abandoned sessions (logins without logout) must not grow memory
+    // unbounded: when the cap is hit, evict the least-recently-used entry
+    // (misc-gateway-nits #2). Map preserves insertion order, but LRU needs
+    // re-insertion on access — evict by scanning for the oldest lastAccess.
+    if (this.sessions.size > maxSize) {
+      let oldestId: string | null = null
+      let oldestAt = Number.POSITIVE_INFINITY
+      for (const [sid, entry] of this.sessions) {
+        if (entry.lastAccess < oldestAt) {
+          oldestAt = entry.lastAccess
+          oldestId = sid
+        }
+      }
+      if (oldestId !== null) this.sessions.delete(oldestId)
+    }
     return `${id}.${sign(id, this.secret)}`
   }
 
   resolveSession(cookieValue: string | undefined): SessionData | null {
+    this.sweepExpired()
     const id = verifySigned(cookieValue, this.secret)
     if (id === null) return null
-    return this.sessions.get(id) ?? null
+    const entry = this.sessions.get(id)
+    if (entry === undefined) return null
+    // Sliding TTL: refresh the last-access stamp so an active user's session
+    // never expires under them.
+    entry.lastAccess = this.stamp()
+    const { lastAccess: _stamp, ...data } = entry
+    return data
   }
 
   /** Destroys the session if the cookie is valid; true when one was removed. */
@@ -55,6 +92,19 @@ export class SessionStore {
     const id = verifySigned(cookieValue, this.secret)
     if (id === null) return false
     return this.sessions.delete(id)
+  }
+
+  /**
+   * Drops sessions idle for longer than the max age (default 24 h). Lazy
+   * sweep on create/resolve — no timer, no unbounded growth between calls.
+   */
+  private sweepExpired(): void {
+    const maxAgeMs = this.opts.maxAgeMs ?? 24 * 60 * 60 * 1000
+    if (maxAgeMs <= 0) return
+    const cutoff = this.stamp() - maxAgeMs
+    for (const [id, entry] of this.sessions) {
+      if (entry.lastAccess < cutoff) this.sessions.delete(id)
+    }
   }
 
   signRememberCookie(did: string): string {

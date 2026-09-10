@@ -21,6 +21,10 @@ export interface GatewayConfig {
   /** Bucket cache TTL in seconds — must sit at/below the frontend's 60s
    *  refresh so a re-pull can observe library changes (PRD §5.2, VAL-TL-012). */
   bucketTtl: number
+  /** Session idle TTL in seconds (sliding) + hard LRU size cap — the store
+   *  is bounded so abandoned sessions cannot grow memory (misc-gateway-nits #2). */
+  sessionTtl: number
+  sessionMax: number
   logLevel: string
 }
 
@@ -82,6 +86,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     nasCaFile: env.NAS_CA_FILE || undefined,
     port: parsePort(env.PORT),
     sessionSecret,
+    // Session-store bounds (misc-gateway-nits #2): abandoned sessions must
+    // not grow memory unbounded. Sliding TTL in seconds (default 24 h — the
+    // NAS sid itself expires well before this) + hard size cap (LRU eviction).
+    sessionTtl: parsePositiveInt(env.SESSION_TTL, 86_400),
+    sessionMax: parsePositiveInt(env.SESSION_MAX, 1000),
     thumbConcurrency: parsePositiveInt(env.THUMB_CONCURRENCY, 8),
     listConcurrency: parsePositiveInt(env.LIST_CONCURRENCY, 2),
     facetTtl: parsePositiveInt(env.FACET_TTL, 600),

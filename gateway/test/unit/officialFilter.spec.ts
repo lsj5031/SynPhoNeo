@@ -57,6 +57,17 @@ describe('normalizeFilter — defaults + validation (VAL-GW-009: no NAS call on 
   ])('%s → 400 GatewayError', (_name, body) => {
     expect400(() => normalizeFilter(body))
   })
+
+  // misc-gateway-nits #3: a non-object Filter body (array/string/number/null)
+  // must NEVER silently normalize to an empty Filter and hit the NAS — 400.
+  it.each([
+    ['array body', []],
+    ['string body', 'personal'],
+    ['number body', 42],
+    ['null body', null],
+  ])('%s → 400 (never a silent empty Filter, misc-gateway-nits #3)', (_name, body) => {
+    expect400(() => normalizeFilter(body as never))
+  })
 })
 
 describe('normalizeItemsBody — offset/limit validation', () => {
@@ -81,6 +92,10 @@ describe('normalizeItemsBody — offset/limit validation', () => {
     const parsed = normalizeItemsBody({ space: 'personal', offset: 200, limit: 200 })
     expect(parsed.offset).toBe(200)
     expect(parsed.limit).toBe(200)
+  })
+
+  it('array items body → 400 (never an empty filter, misc-gateway-nits #3)', () => {
+    expect400(() => normalizeItemsBody([] as never))
   })
 })
 

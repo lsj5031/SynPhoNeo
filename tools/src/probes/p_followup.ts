@@ -11,7 +11,9 @@
  *     with a COMPUTED facet-equivalent window (UTC-midnight month bounds,
  *     D12): count_with_filter / list_with_filter / Timeline get_with_filter /
  *     list_basic_timeline_info_with_filter.
- *  4. D12 boundary item: latest item of the 2023-05 window (23:30-local rule).
+ *  4. D12 boundary sanity: OLDEST item of the 2023-05 window (offset
+ *     mayCount-1 of the desc sort). Weak by construction — the authoritative
+ *     23:30-local verdict is follow-up 2 (p_d12boundary, desc offset=0).
  *  5. Sub-240px original: re-create the tiny probe image, wait for its
  *     thumbnails to become READY, then probe sm/m/xl (the main run only saw
  *     the generating state → 404).
@@ -172,7 +174,8 @@ async function run(ctx: ProbeContext): Promise<string[]> {
       `${basicRows.length === basicInside && basicInside > 0 ? 'FILTER HONORED' : 'FILTER IGNORED (whole library) — client-side slicing required (PRD §13 D3)'}`,
   )
 
-  // ---- 4. D12 boundary item: latest of 2023-05 -------------------------------
+  // ---- 4. D12 boundary sanity: oldest of 2023-05 (authoritative verdict
+  //        lives in follow-up 2, p_d12boundary) ----------------------------------
   if (mayCount > 0 && mayCount < total) {
     const last = await ctx.call('SYNO.Foto.Browse.Item', itemV, 'list_with_filter', {
       time: MAY_WINDOW,
@@ -190,9 +193,9 @@ async function run(ctx: ProbeContext): Promise<string[]> {
         d.getUTCMonth() + 1 === 5
           ? d.getUTCHours() >= 16
             ? 'D12 CONFIRMED — late-evening local item lives in its wall-clock month (time = local-as-UTC)'
-            : 'month OK; latest item early — inconclusive for the +8 boundary'
+            : 'month OK; oldest item is early — inconclusive for the +8 boundary'
           : 'month mismatch — DSM bucketed true UTC (D12 violated)'
-      lines.push(`D12 boundary: latest 2023-05 item id=${String(item.id)} time=${String(item.time)} → ${d.toISOString()} (UTC hour=${String(d.getUTCHours())}) → ${verdict}`)
+      lines.push(`D12 boundary sanity: oldest 2023-05 item id=${String(item.id)} time=${String(item.time)} → ${d.toISOString()} (UTC hour=${String(d.getUTCHours())}) → ${verdict}`)
       ctx.fixture('timezone-boundary-item.json', item)
     }
   } else {

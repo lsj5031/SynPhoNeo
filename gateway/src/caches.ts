@@ -9,6 +9,7 @@ import type { Bucket, Facets, Filter, Space } from './dto.js'
 
 export class FacetCache {
   private entries = new Map<Space, { value: Facets; expires: number }>()
+  private inFlight = new Map<Space, Promise<Facets>>()
 
   constructor(private readonly ttlMs: number) {}
 
@@ -24,6 +25,29 @@ export class FacetCache {
 
   set(space: 'personal' | 'shared', value: Facets): void {
     this.entries.set(space, { value, expires: Date.now() + this.ttlMs })
+  }
+
+  /**
+   * Cached facets, or joins an identical in-flight load, or runs `loader`
+   * exactly once per space — concurrent cache misses coalesce into a single
+   * NAS `Search.Filter list` call (single-flight, misc-gateway-nits #4;
+   * log-provable like the bucket cache, VAL-GW-030).
+   */
+  async getOrLoad(space: 'personal' | 'shared', loader: () => Promise<Facets>): Promise<Facets> {
+    const hit = this.get(space)
+    if (hit !== undefined) return hit
+    const pending = this.inFlight.get(space)
+    if (pending !== undefined) return pending
+    const promise = loader()
+      .then((value) => {
+        this.set(space, value)
+        return value
+      })
+      .finally(() => {
+        this.inFlight.delete(space)
+      })
+    this.inFlight.set(space, promise)
+    return promise
   }
 }
 

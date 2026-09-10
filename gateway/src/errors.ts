@@ -125,3 +125,7 @@ export class NasBadResponseError extends GatewayError {
 export const VALIDATION_COPY = '请填写账号和密码'
 export const INTERNAL_COPY = '网关内部错误，请稍后重试'
 export const NOT_FOUND_COPY = '接口不存在'
+/** Fastify body-parser failures (invalid JSON, wrong content type) → 4xx copy. */
+export const BODY_PARSE_COPY = '请求体格式不正确'
+/** Fastify body-too-large (FST_ERR_CTP_BODY_TOO_LARGE, HTTP 413) copy. */
+export const BODY_TOO_LARGE_COPY = '请求体过大，请检查后重试'

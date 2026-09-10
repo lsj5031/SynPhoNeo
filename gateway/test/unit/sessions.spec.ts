@@ -53,6 +53,31 @@ describe('SessionStore', () => {
     expect(store.verifyRememberCookie(`${cookie}tamper`)).toBeNull()
     expect(store.verifyRememberCookie(undefined)).toBeNull()
   })
+
+  it('evicts the least-recently-used session when the size cap is hit (misc-gateway-nits #2)', () => {
+    const store = new SessionStore('s', { maxSize: 2 })
+    const a = store.createSession({ sid: 'A' })
+    const b = store.createSession({ sid: 'B' })
+    // Touch A so B becomes the LRU.
+    expect(store.resolveSession(a)?.sid).toBe('A')
+    const c = store.createSession({ sid: 'C' }) // cap 2 → evict LRU (B)
+    expect(store.resolveSession(c)?.sid).toBe('C')
+    expect(store.resolveSession(a)?.sid).toBe('A')
+    expect(store.resolveSession(b)).toBeNull()
+  })
+
+  it('sweeps sessions idle past the TTL and slides the deadline on activity (misc-gateway-nits #2)', async () => {
+    const store = new SessionStore('s', { maxAgeMs: 100 })
+    const cookie = store.createSession({ sid: 'S1' }) // t=0
+    await new Promise((r) => setTimeout(r, 60))
+    expect(store.resolveSession(cookie)?.sid).toBe('S1') // touch → deadline slides to ~160
+    await new Promise((r) => setTimeout(r, 60))
+    expect(store.resolveSession(cookie)?.sid).toBe('S1') // t=120 > 100 original → sliding kept it
+    await new Promise((r) => setTimeout(r, 80))
+    expect(store.resolveSession(cookie)?.sid).toBe('S1') // t=200 < 220 (after second touch)
+    await new Promise((r) => setTimeout(r, 120))
+    expect(store.resolveSession(cookie)).toBeNull() // t=320 > 300 — finally expired
+  })
 })
 
 describe('cookie helpers', () => {

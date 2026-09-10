@@ -15,7 +15,9 @@ export const TEST_HOME_ROOT = '/home'
  *
  * D18 (PRD §13): the library root is `/home/Photos` — the directory THIS
  * DSM's Photos app indexes. (The original seed went to `/home/Photo`, which
- * the Photos app ignores; relocated 2026-09-08 via FileStation.CopyMove.)
+ * the Photos app ignores; relocated 2026-09-08 via a FileStation.Rename root
+ * swap — CopyMove is 400-broken for this non-admin account; see
+ * tools/src/upload/relocate.ts.)
  */
 export function photoDir(year: number, month: number): string {
   const mm = String(month).padStart(2, '0')

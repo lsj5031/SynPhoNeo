@@ -33,13 +33,13 @@ export default async function facetRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/facets', async (request) => {
     // Session auth FIRST — a warm cache must never serve unauthenticated data
     // (VAL-AUTH-015: no-cookie / logged-out-cookie → 401 even during FACET_TTL).
+    // The single-flight load also runs under the authenticated path: a cold
+    // cache never fires a NAS call for an unauthenticated request.
     const session = requireSession(app, request)
     const space = spaceOf(request.query as Record<string, unknown>)
-    const cached = app.facets.get(space)
-    if (cached !== undefined) return cached
-    const facets = await loadFacets(session, space)
-    // The graceful shared-empty shape caches too — the TTL bounds staleness.
-    app.facets.set(space, facets)
-    return facets
+    // Cache hit OR join an in-flight load OR run `loadFacets` exactly once
+    // per space (single-flight, misc-gateway-nits #4). The graceful
+    // shared-empty shape caches too — the TTL bounds staleness.
+    return app.facets.getOrLoad(space, () => loadFacets(session, space))
   })
 }

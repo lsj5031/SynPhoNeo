@@ -95,6 +95,38 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     expect(cache.get('personal')).toBe(value)
   })
 
+  it('concurrent cold-cache misses coalesce into ONE loader run (single-flight, misc-gateway-nits #4)', async () => {
+    const cache = new FacetCache(60_000)
+    let loads = 0
+    const loader = async () => {
+      loads += 1
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return { person: [], camera: [], lens: [], tag: [], folder: [], hasRating: true }
+    }
+    const [a, b, c] = await Promise.all([
+      cache.getOrLoad('personal', loader),
+      cache.getOrLoad('personal', loader),
+      cache.getOrLoad('personal', loader),
+    ])
+    expect(loads).toBe(1)
+    expect(a).toEqual(b)
+    expect(b).toEqual(c)
+  })
+
+  it('5 CONCURRENT cold-cache requests → exactly ONE fetch pair (single-flight, misc-gateway-nits #4)', async () => {
+    const { double, inject } = appWith({ queueFixtures: false })
+    // Delayed steps so every request lands while the first load is in flight.
+    double.enqueue(
+      { kind: 'json', envelope: { success: true, data: facetsFixture }, delayMs: 30 },
+      { kind: 'json', envelope: { success: true, data: folderFixture }, delayMs: 30 },
+    )
+    const results = await Promise.all(Array.from({ length: 5 }, () => inject('/api/facets?space=personal')))
+    for (const res of results) expect(res.statusCode).toBe(200)
+    expect(new Set(results.map((r) => r.body)).size).toBe(1)
+    expect(callsOf(double).filter((c) => c.api.endsWith('Search.Filter')).length).toBe(1)
+    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Folder')).length).toBe(1)
+  })
+
   it('shared space 801 → 200 + well-formed empty facets (cached; VAL-GW-011 unit leg)', async () => {
     const { inject, double } = appWith({
       envelope: { success: false, error: { code: 801 } },

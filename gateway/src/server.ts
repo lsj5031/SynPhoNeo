@@ -5,7 +5,13 @@ import { AssetSideCache } from './assetSideCache.js'
 import { BucketCache, FacetCache } from './caches.js'
 import type { GatewayConfig } from './config.js'
 import { DsmClient, type DsmTransport } from './dsm/client.js'
-import { GatewayError, INTERNAL_COPY, NOT_FOUND_COPY } from './errors.js'
+import {
+  BODY_PARSE_COPY,
+  BODY_TOO_LARGE_COPY,
+  GatewayError,
+  INTERNAL_COPY,
+  NOT_FOUND_COPY,
+} from './errors.js'
 import { redactOptions, sanitizeMessage } from './log.js'
 import authRoutes from './routes/auth.js'
 import dataRoutes from './routes/data.js'
@@ -64,7 +70,10 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
       'session secret auto-generated for this process; set SESSION_SECRET for sessions that survive restarts (required in production)',
     )
   }
-  const sessions = new SessionStore(config.sessionSecret ?? randomUUID())
+  const sessions = new SessionStore(config.sessionSecret ?? randomUUID(), {
+    maxAgeMs: config.sessionTtl * 1000,
+    maxSize: config.sessionMax,
+  })
   const dsm =
     options.dsm ??
     new DsmClient({
@@ -98,6 +107,25 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
         'gateway.error',
       )
       void reply.status(error.status).send(body)
+      return
+    }
+    // Fastify-level 4xx (body parser: invalid JSON, wrong content type, body
+    // too large) — map to the status with PRD §5.1-appropriate copy instead
+    // of the generic 500 (misc-gateway-nits #1). Any other unknown error stays
+    // a 500 with the internal copy.
+    const statusCode = 'statusCode' in error ? (error.statusCode as number | undefined) : undefined
+    if (statusCode !== undefined && statusCode >= 400 && statusCode < 500) {
+      const message = statusCode === 413 ? BODY_TOO_LARGE_COPY : BODY_PARSE_COPY
+      request.log.warn(
+        {
+          event: 'gateway.error',
+          code: statusCode,
+          errName: error.name,
+          errCode: 'code' in error ? String(error.code) : undefined,
+        },
+        'gateway.error',
+      )
+      void reply.status(statusCode).send({ code: statusCode, message })
       return
     }
     request.log.error(

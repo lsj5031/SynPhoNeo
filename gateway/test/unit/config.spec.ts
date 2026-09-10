@@ -15,6 +15,8 @@ describe('loadConfig', () => {
     expect(config.listConcurrency).toBe(2)
     expect(config.facetTtl).toBe(600)
     expect(config.bucketTtl).toBe(30)
+    expect(config.sessionTtl).toBe(86_400)
+    expect(config.sessionMax).toBe(1000)
     expect(config.logLevel).toBe('info')
     expect(config.nasTlsInsecure).toBe(false)
     expect(config.nasCaFile).toBeUndefined()
@@ -29,6 +31,8 @@ describe('loadConfig', () => {
       LIST_CONCURRENCY: '1',
       FACET_TTL: '60',
       BUCKET_TTL: '10',
+      SESSION_TTL: '3600',
+      SESSION_MAX: '50',
       LOG_LEVEL: 'debug',
       NAS_TLS_INSECURE: 'true',
       NAS_CA_FILE: '/path/to/ca.pem',
@@ -39,6 +43,8 @@ describe('loadConfig', () => {
     expect(config.listConcurrency).toBe(1)
     expect(config.facetTtl).toBe(60)
     expect(config.bucketTtl).toBe(10)
+    expect(config.sessionTtl).toBe(3600)
+    expect(config.sessionMax).toBe(50)
     expect(config.logLevel).toBe('debug')
     expect(config.nasTlsInsecure).toBe(true)
     expect(config.nasCaFile).toBe('/path/to/ca.pem')

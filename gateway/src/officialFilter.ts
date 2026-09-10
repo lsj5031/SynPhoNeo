@@ -51,10 +51,14 @@ export function endOfDay(seconds: number): number {
  * can never reach the NAS (VAL-GW-009). Malformed values → 400, no NAS call.
  */
 export function normalizeFilter(input: unknown): Filter {
-  const body = (input ?? {}) as Record<string, unknown>
-  if (typeof input !== 'object' || input === null) {
-    if (input !== undefined) throw new GatewayError(400, '筛选参数格式不正确')
+  // Non-object bodies (arrays, strings, numbers) are rejected — an ARRAY body
+  // must never silently normalize to an empty Filter and hit the NAS
+  // (misc-gateway-nits #3: reject with 400, zero NAS calls).
+  if (input !== undefined && (typeof input !== 'object' || input === null || Array.isArray(input))) {
+    throw new GatewayError(400, '筛选参数格式不正确')
   }
+  // undefined (absent body) still defaults to a whole-library filter.
+  const body = (input ?? {}) as Record<string, unknown>
   const space = body.space ?? 'personal'
   if (!isSpace(space)) throw new GatewayError(400, '筛选参数 space 必须是 personal 或 shared')
 
@@ -165,10 +169,10 @@ export function keywordSearchParams(filter: Filter): Record<string, unknown> {
 
 /** Shared pagination body validation for POST /api/items. */
 export function normalizeItemsBody(input: unknown): { filter: Filter; offset: number; limit: number } {
-  const body = (input ?? {}) as Record<string, unknown>
-  if (input !== undefined && (typeof input !== 'object' || input === null)) {
+  if (input !== undefined && (typeof input !== 'object' || input === null || Array.isArray(input))) {
     throw new GatewayError(400, '请求体格式不正确')
   }
+  const body = (input ?? {}) as Record<string, unknown>
   if (body.offset !== undefined && !isNonNegativeInt(body.offset)) {
     throw new GatewayError(400, 'offset 必须是非负整数')
   }
