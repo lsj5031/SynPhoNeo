@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { originalUrl, thumbUrl } from '../../api/client'
+import { originalUrl, thumbUrl, videoUrl } from '../../api/client'
 import type { Asset, ExifMap } from '../../api/types'
 import { BrokenIcon } from '../../ui/BrokenIcon'
 import { pushOverlay } from '../../app/overlays'
@@ -22,6 +22,15 @@ import './lightbox.css'
  * cancels pending preloads. The EXIF line is fetched AFTER open (session
  * cache, once per item) and never blocks the image. Keys: ← → Esc i.
  * The only animation is the 120ms open fade (prefers-reduced-motion aware).
+ *
+ * Video/live (PRD §5.6, video-live): a `video`/`live` item renders a muted
+ * autoplaying looped `<video>` through the gateway-streamed source
+ * (`/api/video/:id` — Streaming with the recorded Download fallback, M0
+ * probe/API_MAP §4.5) instead of the sm/xl image stack; a load error (the
+ * 404 degradation path) surfaces the muted broken indication while the
+ * overlay, navigation and 「原图」 stay fully usable (VAL-LB-015). Live opens
+ * photo-like by the same branch (D29: no live items exist on this build —
+ * the video leg is unreachable there; verified via the video legs).
  */
 
 export interface LightboxProps {
@@ -56,6 +65,8 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
   const [exifState, setExifState] = useState<{ id: number; map: ExifMap | null } | null>(null)
   const [xlState, setXlState] = useState<{ id: number; status: XlStatus }>({ id: -1, status: 'loading' })
   const [smErroredId, setSmErroredId] = useState<number | null>(null)
+  /** The video item whose streaming source failed (404 degradation, VAL-LB-015). */
+  const [videoErroredId, setVideoErroredId] = useState<number | null>(null)
   const [chromeVisible, setChromeVisible] = useState(true)
 
   // The engine notifies when a page lands — the snapshot re-reads the cache
@@ -76,6 +87,8 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
   const totalItems = engine.getLayout()?.totalItems ?? 0
   const xlStatus: XlStatus = xlState.id === displayId ? xlState.status : 'loading'
   const smOk = display !== null && display.thumb.sm && smErroredId !== display.id
+  // Video/live items render the <video> branch instead of the image stack.
+  const isMediaItem = display !== null && (display.type === 'video' || display.type === 'live')
 
   /** ±1 in the global set; silent no-op at the ends (no wrap, §7.6). */
   const go = useCallback(
@@ -198,33 +211,57 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
     <div className="lightbox" role="dialog" aria-label="照片查看" onMouseMove={pokeChrome}>
       {display !== null && (
         <div className="lightbox-stage">
-          {smOk && (
-            <img
-              className="lightbox-img-sm"
-              src={thumbUrl(display.id, display.cacheKey, 'sm')}
-              alt={display.filename}
-              onError={() => setSmErroredId(display.id)}
+          {isMediaItem ? (
+            <video
+              key={display.id}
+              className={`lightbox-video${videoErroredId === display.id ? ' is-broken' : ''}`}
+              src={videoUrl(display.id)}
+              // Muted autoplay loop: playback starts without a user gesture
+              // (VAL-LB-014 asserts playing state right after open) and the
+              // lightbox has no scrubber UI of its own on this build.
+              autoPlay
+              muted
+              loop
+              playsInline
+              aria-label={display.filename}
+              onError={() => setVideoErroredId(display.id)}
             />
+          ) : (
+            <>
+              {smOk && (
+                <img
+                  className="lightbox-img-sm"
+                  src={thumbUrl(display.id, display.cacheKey, 'sm')}
+                  alt={display.filename}
+                  onError={() => setSmErroredId(display.id)}
+                />
+              )}
+              {xlSettled && (
+                <img
+                  className="lightbox-img-xl"
+                  src={thumbUrl(display.id, display.cacheKey, 'xl')}
+                  alt={display.filename}
+                  hidden={xlStatus !== 'ok'}
+                  ref={(el) => {
+                    // Cached xl images can be complete before the load event —
+                    // cover the swap the moment the element is there.
+                    if (el !== null && el.complete && el.naturalWidth > 0 && xlStatus !== 'ok') {
+                      setXlState({ id: display.id, status: 'ok' })
+                    }
+                  }}
+                  onLoad={() => setXlState({ id: display.id, status: 'ok' })}
+                  onError={() => setXlState({ id: display.id, status: 'error' })}
+                />
+              )}
+              {xlStatus === 'error' && !smOk && (
+                <span className="lightbox-broken" role="img" aria-label="图片无法显示">
+                  <BrokenIcon />
+                </span>
+              )}
+            </>
           )}
-          {xlSettled && (
-            <img
-              className="lightbox-img-xl"
-              src={thumbUrl(display.id, display.cacheKey, 'xl')}
-              alt={display.filename}
-              hidden={xlStatus !== 'ok'}
-              ref={(el) => {
-                // Cached xl images can be complete before the load event —
-                // cover the swap the moment the element is there.
-                if (el !== null && el.complete && el.naturalWidth > 0 && xlStatus !== 'ok') {
-                  setXlState({ id: display.id, status: 'ok' })
-                }
-              }}
-              onLoad={() => setXlState({ id: display.id, status: 'ok' })}
-              onError={() => setXlState({ id: display.id, status: 'error' })}
-            />
-          )}
-          {xlStatus === 'error' && !smOk && (
-            <span className="lightbox-broken" role="img" aria-label="图片无法显示">
+          {isMediaItem && videoErroredId === display.id && (
+            <span className="lightbox-broken" role="img" aria-label="视频无法播放">
               <BrokenIcon />
             </span>
           )}

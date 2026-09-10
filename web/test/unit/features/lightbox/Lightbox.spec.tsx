@@ -399,3 +399,84 @@ describe('broken thumbs (VAL-LB-013)', () => {
     expect(srcPath(xlImg())).toBe('/api/thumb/4/4_0/xl')
   })
 })
+
+describe('video lightbox (VAL-LB-014/015/019, video-live)', () => {
+  function videoAssets(offset: number, count: number): Asset[] {
+    return makeAssets(offset, count).map((asset) => ({
+      ...asset,
+      filename: `VID_${asset.id}.mp4`,
+      type: 'video' as const,
+      duration: 10,
+    }))
+  }
+
+  it('renders a gateway-streamed <video> with autoplay instead of the image stack (VAL-LB-014)', async () => {
+    await mountLightbox({ assetsForPage: videoAssets })
+    await waitFor(() => expect(document.querySelector('.lightbox-video')).toBeTruthy())
+    const video = document.querySelector('.lightbox-video') as HTMLVideoElement
+    // The source goes through the gateway's single video URL (Streaming +
+    // fallback live server-side); playback attributes start it playing.
+    expect(new URL(video.src).pathname).toBe('/api/video/0')
+    expect(video.autoplay).toBe(true)
+    expect(video.muted).toBe(true)
+    expect(video.loop).toBe(true)
+    // No sm/xl img stack for videos — the media branch replaces it.
+    expect(smImg()).toBeNull()
+    expect(document.querySelector('.lightbox-img-xl')).toBeNull()
+    // 原图 still offered for videos (the original MP4 in a new tab).
+    const link = document.querySelector('.lightbox-original') as HTMLAnchorElement
+    expect(link.getAttribute('href')).toBe('/api/original/0')
+  })
+
+  it('a source load error degrades gracefully: broken indication, overlay + 原图 + navigation intact (VAL-LB-015)', async () => {
+    const h = await mountLightbox({ assetsForPage: videoAssets })
+    await waitFor(() => expect(document.querySelector('.lightbox-video')).toBeTruthy())
+    fireEvent.error(document.querySelector('.lightbox-video')!)
+    await waitFor(() => expect(document.querySelector('.lightbox-broken')).toBeTruthy())
+    // The overlay is not torn down: chrome, link, and keyboard nav all live.
+    expect(document.querySelector('.lightbox')).toBeTruthy()
+    expect((document.querySelector('.lightbox-original') as HTMLAnchorElement).getAttribute('href')).toBe('/api/original/0')
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await waitFor(() => expect((document.querySelector('.lightbox-video') as HTMLVideoElement).src).toContain('/api/video/1'))
+    // Esc closes cleanly.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(document.querySelector('.lightbox')).toBeNull())
+    expect(h.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows EXIF skip rules for videos: no 未知, no empty · · runs, date-only when EXIF is absent (VAL-LB-019)', async () => {
+    await mountLightbox({ assetsForPage: videoAssets, exifImpl: () => Promise.reject(new Error('404')) })
+    await waitFor(() => expect(exifEl()?.textContent).toBeTruthy())
+    const text = exifEl()!.textContent ?? ''
+    expect(text).not.toContain('未知')
+    expect(text).not.toContain('· ·')
+    // The date segment (from takenAt) still renders alone.
+    expect(text).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+  })
+
+  it('partial video EXIF (creation time only) renders only the real segments (VAL-LB-019)', async () => {
+    await mountLightbox({
+      assetsForPage: videoAssets,
+      exifImpl: () => Promise.resolve({ 'Date and Time (original)': '2026:07:20 20:42:09' }),
+    })
+    await waitFor(() => expect(exifEl()?.textContent).toBeTruthy())
+    const text = exifEl()!.textContent ?? ''
+    expect(text).not.toContain('未知')
+    expect(text).not.toContain('· ·')
+    expect(text).not.toContain('Sony')
+  })
+
+  it('navigation into a photo item restores the image stack (mixed sets)', async () => {
+    // Page: 0 = video, 1.. = photos — the media branch is per-item.
+    await mountLightbox({
+      assetsForPage: (offset, limit) => {
+        const assets = allReady(makeAssets(offset, limit))
+        return offset === 0 ? [videoAssets(0, 1)[0]!, ...assets.slice(1)] : assets
+      },
+    })
+    await waitFor(() => expect(document.querySelector('.lightbox-video')).toBeTruthy())
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await waitFor(() => expect(document.querySelector('.lightbox-img-xl')).toBeTruthy())
+    expect(document.querySelector('.lightbox-video')).toBeNull()
+  })
+})

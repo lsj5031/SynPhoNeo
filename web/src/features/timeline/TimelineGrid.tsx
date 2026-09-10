@@ -438,6 +438,7 @@ export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell,
       className="grid-cell"
       style={style}
       data-asset-id={asset.id}
+      data-asset-type={asset.type}
       onClick={onOpen !== undefined ? () => onOpen(asset, cell.offset) : undefined}
     >
       {broken ? (
@@ -453,6 +454,23 @@ export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell,
           onError={() => onBroken(asset)}
         />
       ) : null}
+      {asset.type === 'live' && <span className="cell-live-dot" aria-hidden="true" />}
+      {asset.type === 'video' && asset.duration !== undefined && (
+        <span className="cell-video-badge" aria-hidden="true">
+          <span className="cell-video-play">▶</span>
+          {formatDuration(asset.duration)}
+        </span>
+      )}
     </button>
   )
+}
+
+/** Duration badge copy (PRD §7.5): seconds → `0:10` / `1:02:03` over an hour. */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${two(m)}:${two(sec)}` : `${m}:${two(sec)}`
 }

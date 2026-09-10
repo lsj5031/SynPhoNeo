@@ -233,6 +233,28 @@ d('gateway media proxy against the REAL NAS (seeded 20k library)', () => {
     expect(videoRes.rawPayload.length).toBeGreaterThan(10_000)
   })
 
+  it('VAL-LB-014/015: /api/video serves playable MP4 bytes via the Streaming→Download fallback; unknown id → clean 404', { timeout: 180_000 }, async () => {
+    const items = [...(await page(0)), ...(await page(200)), ...(await page(400))]
+    const video = items.find((i) => i.type === 'video')
+    expect(video, 'video sample').toBeDefined()
+
+    // All 60 seeded MP4s are untranscoded → Streaming 404s for every valid
+    // quality → the Download unit_id fallback serves the original MP4
+    // (API_MAP §4.5; gateway route mechanic, video-live).
+    const res = await get(`/api/video/${video?.id}`)
+    expect(res.statusCode).toBe(200)
+    expect(String(res.headers['content-type']).includes('video/')).toBe(true)
+    expect(res.rawPayload.subarray(4, 8).toString('latin1')).toBe('ftyp')
+    expect(res.rawPayload.length).toBeGreaterThan(10_000)
+
+    // Degradation source (VAL-LB-015): unknown id → clean 404 JSON envelope.
+    const missing = await get('/api/video/999999999')
+    expect(missing.statusCode).toBe(404)
+    expect(missing.headers['content-type']).toContain('application/json')
+    expect(missing.json()).toMatchObject({ code: 404 })
+    expect(missing.body).not.toContain('stack')
+  })
+
   it('VAL-GW-029: nonexistent/malformed ids → mapped 4xx envelopes; malformed never touch the NAS', { timeout: 60_000 }, async () => {
     // Nonexistent numeric id — side-cache miss maps to a clean 404 (no NAS call;
     // the mapped envelope is the requirement either way).

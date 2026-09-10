@@ -17,7 +17,7 @@ interface ItemShape {
   time?: number
   folder_id?: number
   additional?: {
-    thumbnail?: { cache_key?: string; sm?: string; m?: string; xl?: string; preview?: string }
+    thumbnail?: { cache_key?: string; unit_id?: number; sm?: string; m?: string; xl?: string; preview?: string }
     resolution?: { width?: number; height?: number }
     orientation?: number
     video_meta?: unknown
@@ -56,6 +56,7 @@ async function run(ctx: ProbeContext): Promise<string[]> {
     lines.push(`  first: ${describeItem(pageItems[0])}`)
     ctx.state.samplePhoto = {
       id: pageItems[0].id!,
+      unitId: pageItems[0].additional?.thumbnail?.unit_id,
       cacheKey: pageItems[0].additional?.thumbnail?.cache_key ?? '',
       time: pageItems[0].time ?? 0,
     }
@@ -75,7 +76,12 @@ async function run(ctx: ProbeContext): Promise<string[]> {
   if (v0) {
     lines.push(`  video_meta: ${JSON.stringify(v0.additional?.video_meta)}`)
     lines.push(`  video_convert: ${JSON.stringify(v0.additional?.video_convert)}`)
-    ctx.state.sampleVideo = { id: v0.id!, cacheKey: v0.additional?.thumbnail?.cache_key ?? '', time: v0.time ?? 0 }
+    ctx.state.sampleVideo = {
+      id: v0.id!,
+      unitId: v0.additional?.thumbnail?.unit_id,
+      cacheKey: v0.additional?.thumbnail?.cache_key ?? '',
+      time: v0.time ?? 0,
+    }
   }
   ctx.fixture('item-list-video-full-additional.json', videos.data)
 
@@ -94,23 +100,21 @@ async function run(ctx: ProbeContext): Promise<string[]> {
     ctx.fixture('item-get.json', got.data)
   }
 
-  // 5. get_exif — response shape is a TOP unknown (research #9).
+  // 5. get_exif — RESOLVED (API_MAP §4.1): the ARRAY id spelling is canonical
+  //    (`data.list[] = [{…, exif: [{key,value},…]}]`); the scalar spelling
+  //    "succeeds" with `{"list":[]}` — a trap. The fixture is ONLY ever
+  //    written from the array spelling; the scalar call is trap evidence.
   if (ctx.state.samplePhoto) {
-    const scalar = await ctx.call('SYNO.Foto.Browse.Item', itemV, 'get_exif', { id: ctx.state.samplePhoto.id })
-    if (scalar.success) {
-      lines.push(`Browse.Item get_exif id=<scalar>: SUCCESS — data keys: ${typeof scalar.data === 'object' && scalar.data !== null ? Object.keys(scalar.data as Record<string, unknown>).join(',') : JSON.stringify(scalar.data)}`)
-    } else {
-      lines.push(`Browse.Item get_exif id=<scalar>: failed code=${scalar.error?.code} — trying id=[array]`)
-      const arr = await ctx.call('SYNO.Foto.Browse.Item', itemV, 'get_exif', { id: [ctx.state.samplePhoto.id] })
-      lines.push(`Browse.Item get_exif id=[array]: success=${arr.success} code=${arr.error?.code}`)
-      if (arr.success) {
-        lines.push(`  data: ${JSON.stringify(arr.data).slice(0, 400)}`)
-      }
+    const arr = await ctx.call('SYNO.Foto.Browse.Item', itemV, 'get_exif', { id: [ctx.state.samplePhoto.id] })
+    lines.push(`Browse.Item get_exif id=[array]: success=${arr.success} code=${arr.error?.code}`)
+    if (arr.success) {
+      const rows = dataList(arr.data) as { exif?: unknown }[]
+      lines.push(`  rows=${rows.length} first-exif-keys=${rows[0]?.exif && Array.isArray(rows[0].exif) ? (rows[0].exif as { key: string }[]).slice(0, 3).map((t) => t.key).join('|') : '-'}`)
       ctx.fixture('item-get-exif.json', arr.data)
-      return lines
     }
-    ctx.fixture('item-get-exif.json', scalar.data)
-    lines.push(`  data: ${JSON.stringify(scalar.data).slice(0, 400)}`)
+    const scalar = await ctx.call('SYNO.Foto.Browse.Item', itemV, 'get_exif', { id: ctx.state.samplePhoto.id })
+    const scalarEmpty = scalar.success && JSON.stringify(scalar.data) === '{"list":[]}'
+    lines.push(`  scalar-spelling trap still present: success=${scalar.success} empty=${scalarEmpty} (never used as fixture source)`)
   }
 
   // 6. Encoding leniency (research #5): bare vs JSON-quoted vs single-quoted.

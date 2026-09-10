@@ -53,9 +53,10 @@ export interface ProbeState {
   childFolderIds: number[]
   /** Albums on the account (manual fixture may be pending). */
   albums: Array<{ id: number; name: string }>
-  /** Sample items for media probes. */
-  samplePhoto?: { id: number; cacheKey: string; time: number }
-  sampleVideo?: { id: number; cacheKey: string; time: number }
+  /** Sample items for media probes. unitId = additional.thumbnail.unit_id —
+   *  the Download/Streaming id space (D24), NOT the item id. */
+  samplePhoto?: { id: number; unitId?: number; cacheKey: string; time: number }
+  sampleVideo?: { id: number; unitId?: number; cacheKey: string; time: number }
   /** The one uploaded probe image (sub-240px + EXIF-timezone), once indexed. */
   tiny?: { itemId: number; cacheKey?: string; folderId?: number }
 }

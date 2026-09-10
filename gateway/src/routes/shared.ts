@@ -32,6 +32,7 @@ export const API = {
   search: 'SYNO.Foto.Search.Search',
   thumb: 'SYNO.Foto.Thumbnail',
   download: 'SYNO.Foto.Download',
+  streaming: 'SYNO.Foto.Streaming',
 } as const
 
 /** Page `additional` set: thumbnails + display metadata + video duration (API_MAP §5). */

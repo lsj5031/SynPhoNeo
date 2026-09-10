@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { SparseListEngine } from '../../../../src/features/timeline/engine'
 import { GAP, HEADER, computeLayout, PAGE_SIZE } from '../../../../src/features/timeline/layout'
-import { TimelineGrid } from '../../../../src/features/timeline/TimelineGrid'
+import { TimelineGrid, formatDuration } from '../../../../src/features/timeline/TimelineGrid'
 import type { Asset, Bucket } from '../../../../src/api/types'
 import { appActions, appStore } from '../../../../src/app/store'
 import { boundaryBuckets, makeAssets } from './fixtures'
@@ -466,6 +466,74 @@ describe('TimelineGrid — empty result state (VAL-FLT-025)', () => {
     // Clicking the link clears every condition (full library restored).
     fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
     expect(appStore.getState().cameraIds).toEqual([])
+  })
+})
+
+describe('TimelineGrid — video/live cell badges (VAL-TL-018, VAL-LB-016 video legs)', () => {
+  function mixedAssets(offset: number, count: number): Asset[] {
+    return makeAssets(offset, count).map((asset, i) =>
+      i % 5 === 0
+        ? { ...asset, filename: `VID_${asset.id}.mp4`, type: 'video' as const, duration: 10 }
+        : asset,
+    )
+  }
+
+  it('video cells show the play icon + 0:10 duration badge; photo cells show neither', async () => {
+    const h = mountGrid({ assetsForPage: (offset, limit) => allReady(mixedAssets(offset, limit)) })
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    const videos = document.querySelectorAll('.grid-cell[data-asset-type="video"]')
+    expect(videos.length).toBeGreaterThan(0)
+    for (const cell of videos) {
+      const badge = cell.querySelector('.cell-video-badge')
+      expect(badge).toBeTruthy()
+      expect(badge?.textContent).toContain('▶')
+      expect(badge?.textContent).toContain('0:10')
+    }
+    const photos = document.querySelectorAll('.grid-cell[data-asset-type="photo"]')
+    expect(photos.length).toBeGreaterThan(0)
+    for (const cell of photos) {
+      expect(cell.querySelector('.cell-video-badge')).toBeNull()
+      expect(cell.querySelector('.cell-live-dot')).toBeNull()
+    }
+  })
+
+  it('duration formats m:ss under an hour and h:mm:ss above it', async () => {
+    expect(formatDuration(10)).toBe('0:10')
+    expect(formatDuration(62)).toBe('1:02')
+    expect(formatDuration(3723)).toBe('1:02:03')
+    expect(formatDuration(0)).toBe('0:00')
+  })
+
+  it('a video without a duration still shows the play icon (no badge text)', async () => {
+    const h = mountGrid({
+      assetsForPage: (offset, limit) =>
+        allReady(makeAssets(offset, limit).map((a) => ({ ...a, type: 'video' as const }))),
+    })
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    for (const badge of document.querySelectorAll('.cell-video-badge')) {
+      expect(badge.textContent).toContain('▶')
+      expect(badge.textContent?.trim()).toBe('▶')
+    }
+  })
+
+  it('live cells show the corner dot (type-conditional; D29: no live rows on this build, unit-level only)', async () => {
+    const h = mountGrid({
+      assetsForPage: (offset, limit) =>
+        allReady(makeAssets(offset, limit).map((a, i) => (i === 1 ? { ...a, type: 'live' as const } : a))),
+    })
+    await act(async () => {
+      h.resolveBuckets(boundaryBuckets)
+    })
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
+    const live = document.querySelector('.grid-cell[data-asset-type="live"]')
+    expect(live?.querySelector('.cell-live-dot')).toBeTruthy()
+    expect(live?.querySelector('.cell-video-badge')).toBeNull()
   })
 })
 

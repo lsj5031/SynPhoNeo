@@ -58,3 +58,40 @@
   justify-content: center;
   color: var(--muted);
 }
+
+/* Video badge (PRD §7.5, VAL-TL-018): bottom-right 12px play icon + duration.
+   Pure overlay — no transitions, no hover rules (§7.5 discipline). */
+.cell-video-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.2;
+  pointer-events: none;
+  user-select: none;
+}
+
+.cell-video-play {
+  font-size: 10px;
+}
+
+/* Live-photo corner dot (PRD §7.5): top-left small dot, photo-like opening.
+   Type-conditional only — D29: no type:'live' rows exist on this build. */
+.cell-live-dot {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}

@@ -192,3 +192,12 @@ export function thumbUrl(id: number, cacheKey: string, size: 'sm' | 'm' | 'xl'):
 export function originalUrl(id: number): string {
   return `/api/original/${id}`
 }
+
+/**
+ * Gateway video stream (PRD §5.6, video-live): Streaming first with the
+ * recorded Download fallback served server-side — one URL, one <video src>.
+ * Only valid for `type: 'video' | 'live'` assets.
+ */
+export function videoUrl(id: number): string {
+  return `/api/video/${id}`
+}

@@ -35,11 +35,19 @@
 }
 
 .lightbox-img-sm,
-.lightbox-img-xl {
+.lightbox-img-xl,
+.lightbox-video {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
   user-select: none;
+}
+
+/* A video whose streaming source 404'd (VAL-LB-015): hide the empty media
+   element and show the muted broken indication — the overlay, navigation,
+   and 原图 link stay fully usable. */
+.lightbox-video.is-broken {
+  display: none;
 }
 
 /* The swap target stays out of layout until its load event (sm shows first). */

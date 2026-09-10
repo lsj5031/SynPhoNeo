@@ -3,20 +3,23 @@ import { GatewayError, SessionExpiredError } from '../errors.js'
 import { API, pathId, requireSession } from './shared.js'
 
 /**
- * GET /api/thumb/:id/:cacheKey/:size · GET /api/original/:id (PRD §8.3).
+ * GET /api/thumb/:id/:cacheKey/:size · GET /api/original/:id · GET
+ * /api/video/:id (PRD §8.3/§5.6 — video-live).
  *
- * Both routes resolve Asset.id → { unitId, cacheKey, thumb readiness } from
- * the page-DTO side cache BEFORE any NAS byte (D24: unit_id is a DIFFERENT id
- * space retained server-side from page responses; PRD §6.6: readiness from
- * the DTO, non-ready → 404 without touching the NAS). Stale-URL protection
- * and the immutable header are gateway-side (D27: the NAS validates neither).
- * NAS binary answers are never trusted by status alone (D20/D24): a JSON
- * error envelope can ride on HTTP 200 — the body is sniffed.
+ * All three routes resolve Asset.id → { unitId, cacheKey, thumb readiness }
+ * from the page-DTO side cache BEFORE any NAS byte (D24: unit_id is a
+ * DIFFERENT id space retained server-side from page responses; PRD §6.6:
+ * readiness from the DTO, non-ready → 404 without touching the NAS).
+ * Stale-URL protection and the immutable header are gateway-side (D27: the
+ * NAS validates neither). NAS binary answers are never trusted by status
+ * alone (D20/D24): a JSON error envelope can ride on HTTP 200 — the body is
+ * sniffed.
  */
 
 const IMMUTABLE = 'public, max-age=31536000, immutable'
 const THUMB_NOT_FOUND_COPY = '缩略图不存在或未就绪'
 const ORIGINAL_NOT_FOUND_COPY = '原文件不存在'
+const VIDEO_NOT_FOUND_COPY = '视频无法播放'
 
 type ThumbSize = 'sm' | 'm' | 'xl'
 
@@ -115,5 +118,52 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
       reply.header('content-disposition', bytes.contentDisposition)
     }
     return reply.send(bytes.body)
+  })
+
+  /** A Streaming/Download answer counts as media only when it is NOT a JSON
+   *  error envelope and NOT a NAS text/html failure page. */
+  function isMediaBytes(bytes: { statusCode: number; contentType?: string }): boolean {
+    return bytes.statusCode === 200 && !(bytes.contentType ?? '').startsWith('text/')
+  }
+
+  app.get('/api/video/:id', async (request, reply: FastifyReply) => {
+    const session = requireSession(app, request)
+    const { id } = request.params as { id: string }
+    const itemId = pathId(id)
+
+    const side = app.recentAssets.lookup(itemId)
+    if (side === undefined) throw new GatewayError(404, VIDEO_NOT_FOUND_COPY)
+
+    // PRD §5.6 fallback mechanic (API_MAP §4.5): Streaming FIRST — on this
+    // DSM build every valid quality 404s for an untranscoded video (error 120
+    // made `original` invalid) — then the original MP4 through Download
+    // (D24: unit_id space, works regardless of thumbnail readiness). The
+    // player mechanics are asserted behaviorally (VAL-LB-014), never by
+    // internals.
+    const streaming = await app.dsm.callBinary(
+      API.streaming,
+      'streaming',
+      { id: side.unitId, quality: 'original' },
+      { sid: session.sid },
+    )
+    if (isMediaBytes(streaming) && sniffEnvelope(streaming.body) === null) {
+      if (streaming.contentType !== undefined) reply.type(streaming.contentType)
+      return reply.send(streaming.body)
+    }
+
+    const download = await app.dsm.callBinary(
+      API.download,
+      'download',
+      { unit_id: [side.unitId] },
+      { sid: session.sid },
+    )
+    const env = sniffEnvelope(download.body)
+    if (env !== null && env.success !== true) throwForEnvelope(env, VIDEO_NOT_FOUND_COPY)
+    if (!isMediaBytes(download)) throw new GatewayError(404, VIDEO_NOT_FOUND_COPY)
+    if (download.contentType !== undefined) reply.type(download.contentType)
+    if (download.contentDisposition !== undefined) {
+      reply.header('content-disposition', download.contentDisposition)
+    }
+    return reply.send(download.body)
   })
 }

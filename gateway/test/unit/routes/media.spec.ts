@@ -234,3 +234,94 @@ describe('GET /api/original/:id', () => {
     expect(double.calls.length).toBe(0)
   })
 })
+
+describe('GET /api/video/:id', () => {
+  const MP4 = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypisom', 'latin1'), Buffer.alloc(16)])
+
+  it('streams via Streaming FIRST (unit id in the STREAMING id space, D24), forwarding media bytes', async () => {
+    const { inject, double } = appWith([
+      { kind: 'bytes', status: 200, bytes: MP4, contentType: 'video/mp4' },
+    ])
+    const res = await inject(`/api/video/${ITEM_ID}`)
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toBe('video/mp4')
+    expect(Buffer.compare(res.rawPayload, MP4)).toBe(0)
+    // Exactly one NAS call — the Streaming one.
+    expect(double.calls.length).toBe(1)
+    const query = double.queryOf(double.calls[0]!)
+    expect(query.api).toBe('SYNO.Foto.Streaming')
+    expect(query.method).toBe('streaming')
+    expect(query.id).toBe(String(UNIT_ID))
+    expect(query.quality).toBe('original')
+  })
+
+  it('Streaming 404 (untranscoded, API_MAP §4.5) falls back to the ORIGINAL MP4 via Download unit_id — one fallback call', async () => {
+    const { inject, double } = appWith([
+      { kind: 'raw', status: 404, body: '<html>no rendition</html>', contentType: 'text/html' },
+      { kind: 'bytes', status: 200, bytes: MP4, contentType: 'video/mp4' },
+    ])
+    const res = await inject(`/api/video/${ITEM_ID}`)
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toBe('video/mp4')
+    expect(double.calls.length).toBe(2)
+    expect(double.queryOf(double.calls[0]!).api).toBe('SYNO.Foto.Streaming')
+    const dl = double.queryOf(double.calls[1]!)
+    expect(dl.api).toBe('SYNO.Foto.Download')
+    expect(dl.unit_id).toBe(`[${UNIT_ID}]`)
+  })
+
+  it('a Streaming JSON error envelope on HTTP 200 also falls back (D24 sniffing, never status alone)', async () => {
+    const { inject, double } = appWith([
+      {
+        kind: 'bytes',
+        status: 200,
+        bytes: Buffer.from(JSON.stringify({ error: { code: 120 }, success: false })),
+        contentType: 'application/json',
+      },
+      { kind: 'bytes', status: 200, bytes: MP4, contentType: 'video/mp4' },
+    ])
+    const res = await inject(`/api/video/${ITEM_ID}`)
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toBe('video/mp4')
+    expect(double.calls.length).toBe(2)
+  })
+
+  it('both legs failing → clean 404 envelope (VAL-LB-015 degradation), no raw passthrough', async () => {
+    const { inject } = appWith([
+      { kind: 'raw', status: 404, body: '<html>no rendition</html>', contentType: 'text/html' },
+      { kind: 'raw', status: 404, body: '<html>not found</html>', contentType: 'text/html' },
+    ])
+    const res = await inject(`/api/video/${ITEM_ID}`)
+    expect(res.statusCode).toBe(404)
+    expect(res.json()).toMatchObject({ code: 404 })
+    expect(res.body).not.toContain('<html>')
+    expect(res.body).not.toContain('stack')
+  })
+
+  it('Download envelope error (117) after a Streaming failure maps to the clean 404 (D24)', async () => {
+    const { inject } = appWith([
+      { kind: 'raw', status: 404, body: '<html>no rendition</html>', contentType: 'text/html' },
+      {
+        kind: 'bytes',
+        status: 200,
+        bytes: Buffer.from(JSON.stringify({ error: { code: 117 }, success: false })),
+        contentType: 'application/json',
+      },
+    ])
+    const res = await inject(`/api/video/${ITEM_ID}`)
+    expect(res.statusCode).toBe(404)
+    expect(res.json()).toMatchObject({ code: 404 })
+  })
+
+  it('side-cache miss → 404 without any NAS call; no session → 401', async () => {
+    const miss = appWith()
+    const res = await miss.inject(`/api/video/999999999`)
+    expect(res.statusCode).toBe(404)
+    expect(miss.double.calls.length).toBe(0)
+
+    const noSession = appWith()
+    const res2 = await noSession.app.inject({ method: 'GET', url: `/api/video/${ITEM_ID}` })
+    expect(res2.statusCode).toBe(401)
+    expect(noSession.double.calls.length).toBe(0)
+  })
+})
