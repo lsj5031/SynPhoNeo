@@ -345,4 +345,77 @@ describe('axis stylesheet rules (geometry verified live via agent-browser)', () 
     expect(css).toMatch(/\.axis-band\s*{[^}]*height: 24px/)
     expect(css).toMatch(/\.axis-float\s*{[^}]*box-shadow: var\(--shadow-popover\)/)
   })
+
+  it('M3 ticks + density bars are static marks (VAL-AXIS-015/016, no animation)', () => {
+    expect(css).toMatch(/\.axis-tick\s*{[^}]*width: 6px/)
+    expect(css).toMatch(/\.axis-tick\s*{[^}]*height: 2px/)
+    expect(css).toMatch(/\.axis-density\s*{[^}]*height: 4px/)
+    expect(css).not.toMatch(/animation|transition|@keyframes/)
+  })
+})
+
+describe('M3 month ticks on the expanded axis (VAL-AXIS-015)', () => {
+  function ticks(): HTMLElement[] {
+    return Array.from(document.querySelectorAll('.axis-tick')) as HTMLElement[]
+  }
+
+  it('renders no ticks while collapsed; ticks appear on hover', () => {
+    mountAxis()
+    expect(ticks()).toEqual([])
+    fireEvent.pointerEnter(axisEl(), { clientY: 400 })
+    expect(ticks().length).toBeGreaterThan(0)
+    fireEvent.pointerLeave(axisEl())
+    expect(ticks()).toEqual([])
+  })
+
+  it('shows ~12 ticks within a full year span (2023), each tagged by year+month', () => {
+    mountAxis()
+    fireEvent.pointerEnter(axisEl(), { clientY: 400 })
+    const in2023 = ticks().filter((t) => t.dataset.year === '2023')
+    expect(in2023.length).toBe(12)
+    expect(in2023.map((t) => t.dataset.month)).toEqual(
+      ['12', '11', '10', '9', '8', '7', '6', '5', '4', '3', '2', '1'].slice(0, in2023.length),
+    )
+    // Ticks sit at their buckets' count-proportional tops, descending.
+    const tops = in2023.map((t) => Number.parseFloat(t.style.top))
+    for (let i = 1; i < tops.length; i++) expect(tops[i]!).toBeGreaterThan(tops[i - 1]!)
+  })
+
+  it('stays expanded-visible through a drag (VAL-AXIS-015 drag leg)', () => {
+    mountAxis()
+    fireEvent.pointerEnter(axisEl(), { clientY: 300 })
+    fireEvent.pointerDown(axisEl(), { clientY: 300, pointerId: 1 })
+    fireEvent.pointerLeave(axisEl())
+    expect(ticks().length).toBeGreaterThan(0)
+    fireEvent.pointerUp(axisEl(), { pointerId: 1 })
+  })
+})
+
+describe('M3 per-year density bars (VAL-AXIS-016)', () => {
+  function bars(): HTMLElement[] {
+    return Array.from(document.querySelectorAll('.axis-density')) as HTMLElement[]
+  }
+
+  const widthOf = (year: number): number => {
+    const el = document.querySelector(`.axis-density[data-year="${year}"]`) as HTMLElement
+    expect(el, `density bar for ${year}`).toBeTruthy()
+    return Number.parseFloat(el.style.width)
+  }
+
+  it('renders no bars while collapsed; bars appear on hover, one per rendered year', () => {
+    mountAxis()
+    expect(bars()).toEqual([])
+    fireEvent.pointerEnter(axisEl(), { clientY: 400 })
+    expect(bars().length).toBe(yearLabels().length)
+    fireEvent.pointerLeave(axisEl())
+    expect(bars()).toEqual([])
+  })
+
+  it('widths follow counts: 2023 (4000) vs 2017 (300) ≈ 13:1 within tolerance', () => {
+    mountAxis()
+    fireEvent.pointerEnter(axisEl(), { clientY: 400 })
+    const ratio = widthOf(2023) / widthOf(2017)
+    expect(ratio).toBeGreaterThan(8)
+    expect(widthOf(2018)).toBeGreaterThan(widthOf(2019))
+  })
 })

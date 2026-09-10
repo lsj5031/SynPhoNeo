@@ -66,6 +66,30 @@
   pointer-events: none;
 }
 
+/* M3 month ticks (VAL-AXIS-015): 6×2px marks at the rail's left edge, one per
+   month bucket at its count-proportional top. Expanded rail only; static
+   marks — no transitions, no animation (VAL-AXIS-017). */
+.axis-tick {
+  position: absolute;
+  left: 0;
+  width: 6px;
+  height: 2px;
+  background: var(--muted);
+  pointer-events: none;
+}
+
+/* M3 per-year density bar (VAL-AXIS-016): horizontal bar beside its year
+   label, width ∝ that year's count (inline style from densityWidth).
+   Expanded rail only; static — no transitions, no animation. */
+.axis-density {
+  position: absolute;
+  left: 44px;
+  height: 4px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
+}
+
 /* Floating 「2019 年 3 月」 label beside the pointer — a popover layer, so the
    shadow token applies (§7.2). Sits left of the rail, vertically centered. */
 .axis-float {

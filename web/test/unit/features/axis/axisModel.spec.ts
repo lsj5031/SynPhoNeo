@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest'
 import {
   AXIS_PAD,
   LABEL_HEIGHT,
+  MAX_DENSITY_WIDTH,
+  MIN_DENSITY_WIDTH,
   MIN_LABEL_GAP,
   applyCollision,
+  applyTickCollision,
   bucketAtFraction,
   buildAxisModel,
+  buildMonthTicks,
   currentYearAtScrollTop,
+  densityWidth,
   formatYearMonth,
   fractionToScrollTop,
   labelTop,
@@ -17,6 +22,8 @@ import { seededLibraryBuckets } from '../timeline/fixtures'
 
 const COLS = 5
 const layout = computeLayout(seededLibraryBuckets(), COLS, 160, 2, 28)
+/** Track height matching the AxisBar component spec (full-viewport axis). */
+const HEIGHT = 1032
 
 /** First bucket index of a year in the descending seeded layout. */
 function firstIndexOfYear(year: number): number {
@@ -231,5 +238,54 @@ describe('snapToYearFraction — label-band snapping (VAL-AXIS-012 determinism)'
 describe('formatYearMonth — copy (§7.9 half-width digits)', () => {
   it('formats 「2019 年 3 月」', () => {
     expect(formatYearMonth(2019, 3)).toBe('2019 年 3 月')
+  })
+})
+
+
+describe('buildMonthTicks — per-month fractions (VAL-AXIS-015 model)', () => {
+  it('emits one tick per bucket at its count-proportional fraction', () => {
+    const ticks = buildMonthTicks(layout)
+    expect(ticks.length).toBe(seededLibraryBuckets().length)
+    // First tick of 2023 sits at prefix(2023)/total = 7100/20000.
+    const first2023 = ticks.find((t) => t.year === 2023)!
+    expect(first2023.month).toBe(12)
+    expect(first2023.fraction).toBeCloseTo(7100 / 20000, 10)
+  })
+
+  it('skips the keyword pseudo-bucket (year 0 renders no ticks)', () => {
+    const pseudo = computeLayout(
+      [
+        { year: 2024, month: 2, count: 5 },
+        { year: 0, month: 0, count: 50 },
+      ],
+      COLS,
+      160,
+      2,
+      28,
+    )
+    expect(buildMonthTicks(pseudo).map((t) => t.year)).toEqual([2024])
+  })
+})
+
+describe('applyTickCollision — dense months stay distinct marks (VAL-AXIS-015)', () => {
+  it('keeps rendered ticks ≥4px apart, dropping the later of a colliding pair', () => {
+    const kept = applyTickCollision(buildMonthTicks(layout), HEIGHT)
+    const tops = kept.map((t) => labelTop(t.fraction, HEIGHT))
+    for (let i = 1; i < tops.length; i++) expect(tops[i]! - tops[i - 1]!).toBeGreaterThanOrEqual(4 - 1e-9)
+    // Full years keep all 12 month ticks at this track height.
+    expect(kept.filter((t) => t.year === 2023).length).toBe(12)
+  })
+})
+
+describe('densityWidth — width proportional to count (VAL-AXIS-016 model)', () => {
+  it('scales linearly with a visible floor so tiny years stay comparable', () => {
+    expect(densityWidth(4000, 4000)).toBe(MAX_DENSITY_WIDTH)
+    expect(densityWidth(300, 4000)).toBeGreaterThanOrEqual(MIN_DENSITY_WIDTH)
+    // 2023 vs 2017 ≈ count ratio 4000:300 ≈ 13:1 (contract tolerance).
+    const ratio = densityWidth(4000, 4000) / densityWidth(300, 4000)
+    expect(ratio).toBeGreaterThan(8)
+    // Monotonic: more photos → wider bar, never narrower.
+    expect(densityWidth(3000, 4000)).toBeGreaterThan(densityWidth(900, 4000))
+    expect(densityWidth(0, 4000)).toBe(MIN_DENSITY_WIDTH)
   })
 })

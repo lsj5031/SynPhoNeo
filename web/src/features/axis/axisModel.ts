@@ -33,6 +33,17 @@ export const AXIS_PAD = LABEL_HEIGHT / 2
 /** Adjacent labels closer than this omit the later one (PRD §5.3). */
 export const MIN_LABEL_GAP = 14
 
+/** Adjacent month ticks closer than this omit the later one (M3, VAL-AXIS-015):
+ *  ticks are 2px marks (not 14px labels), so dense regions keep distinct marks
+ *  while sub-pixel clusters collapse instead of merging into a blob. */
+export const MIN_TICK_GAP = 4
+
+/** Density bar width bounds in px (M3, VAL-AXIS-016): the max-count year fills
+ *  the bar slot; the floor keeps tiny years (e.g. 2017's 300 vs 2023's 4000)
+ *  visible and comparable instead of vanishing. */
+export const MAX_DENSITY_WIDTH = 24
+export const MIN_DENSITY_WIDTH = 2
+
 /**
  * Pointer snap tolerance around a year label's exact position (VAL-AXIS-012):
  * at realistic densities 1px of pointer error spans ~20 items, so a pointer
@@ -142,6 +153,49 @@ export function currentYearAtScrollTop(layout: Layout, scrollTop: number): numbe
   const k = bucketIndexAtScrollTop(layout, scrollTop)
   const year = layout.buckets[k]?.year
   return typeof year === 'number' && year > 0 ? year : null
+}
+
+/** One month tick: its bucket's count-proportional fraction (D10, same as the
+ *  year labels — ticks and labels can never disagree about positions). */
+export interface AxisMonthTick {
+  year: number
+  month: number
+  fraction: number
+}
+
+/** A tick per month bucket; the keyword pseudo-bucket (year 0) gets none. */
+export function buildMonthTicks(layout: Layout): AxisMonthTick[] {
+  const total = layout.totalItems
+  const ticks: AxisMonthTick[] = []
+  for (let k = 0; k < layout.buckets.length; k++) {
+    const bucket = layout.buckets[k]!
+    if (bucket.year <= 0) continue
+    ticks.push({ year: bucket.year, month: bucket.month, fraction: total > 0 ? layout.prefix[k]! / total : 0 })
+  }
+  return ticks
+}
+
+/** Tick collision omission (same keep-first shape as year labels, tighter gap):
+ *  a tick renders only if its mark sits ≥ MIN_TICK_GAP below the last kept one. */
+export function applyTickCollision(ticks: AxisMonthTick[], trackHeight: number): AxisMonthTick[] {
+  const kept: AxisMonthTick[] = []
+  let lastTop = -Infinity
+  for (const tick of ticks) {
+    const top = labelTop(tick.fraction, trackHeight)
+    if (top - lastTop >= MIN_TICK_GAP) {
+      kept.push(tick)
+      lastTop = top
+    }
+  }
+  return kept
+}
+
+/** Density bar width for a year's count: linear in the max year, floored so
+ *  tiny years stay visible (VAL-AXIS-016: monotonic is the minimum; the
+ *  unclamped ratio tracks the count ratio). */
+export function densityWidth(count: number, maxCount: number): number {
+  if (maxCount <= 0) return MIN_DENSITY_WIDTH
+  return Math.max(MIN_DENSITY_WIDTH, Math.round((count / maxCount) * MAX_DENSITY_WIDTH))
 }
 
 /** 「2019 年 3 月」 — floating label copy (§7.9: half-width digits, single spaces). */

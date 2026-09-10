@@ -3,9 +3,12 @@ import type { Layout } from '../timeline/layout'
 import {
   AXIS_PAD,
   applyCollision,
+  applyTickCollision,
   bucketAtFraction,
   buildAxisModel,
+  buildMonthTicks,
   currentYearAtScrollTop,
+  densityWidth,
   formatYearMonth,
   fractionToScrollTop,
   labelTop,
@@ -55,6 +58,13 @@ export function AxisBar({ layout, height, scrollTop, scrollEl, onDragChange }: A
   const years = useMemo(
     () => applyCollision(model.years, height).filter((y) => y.year > 0),
     [model, height],
+  )
+  // M3 enhancements (VAL-AXIS-015/016): month ticks + per-year density bars,
+  // rendered ONLY while expanded — the collapsed rail is byte-identical to M1.
+  const ticks = useMemo(() => applyTickCollision(buildMonthTicks(layout), height), [layout, height])
+  const maxYearCount = useMemo(
+    () => years.reduce((max, y) => Math.max(max, y.count), 0),
+    [years],
   )
   const currentYear = currentYearAtScrollTop(layout, scrollTop)
 
@@ -159,6 +169,27 @@ export function AxisBar({ layout, height, scrollTop, scrollEl, onDragChange }: A
             {y.year}
           </span>
         ))}
+        {expanded &&
+          years.map((y) => (
+            <span
+              key={`density-${y.year}`}
+              className="axis-density"
+              style={{ top: labelTop(y.fraction, height) + 5, width: densityWidth(y.count, maxYearCount) }}
+              data-year={y.year}
+              aria-hidden="true"
+            />
+          ))}
+        {expanded &&
+          ticks.map((t) => (
+            <i
+              key={`tick-${t.year}-${t.month}`}
+              className="axis-tick"
+              style={{ top: labelTop(t.fraction, height) }}
+              data-year={t.year}
+              data-month={t.month}
+              aria-hidden="true"
+            />
+          ))}
         {spot !== null && <div className="axis-band" style={{ top: Math.max(0, spot.y - 12) }} />}
         {spot !== null && floating !== null && (
           <div className="axis-float" style={{ top: spot.y }}>
