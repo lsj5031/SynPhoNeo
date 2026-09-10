@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { getFolders } from '../../api/client'
-import type { FolderNode } from '../../api/types'
+import type { FolderNode, Space } from '../../api/types'
 import { appActions, useAppStore } from '../../app/store'
 import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 
@@ -19,6 +19,11 @@ const ROOT_PARENT = 0
  */
 export function FolderTree() {
   const selectedId = useAppStore((state) => state.folderViewId)
+  // Space (VAL-EX-006/008/010): the tree lists the ACTIVE space — a space
+  // switch resets the tree state and loads the new space's root, so no
+  // personal folder ever renders in 共享 and vice versa. The isolated test
+  // account's shared root is honestly empty (the root row stays a leaf).
+  const space = useAppStore((state) => state.space)
   /** parentId → children; 0 = the /Photo root listing. Session-scoped cache. */
   const [children, setChildren] = useState<Map<number, FolderNode[]>>(new Map())
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
@@ -31,13 +36,21 @@ export function FolderTree() {
   // which would otherwise fire the root fetch twice — one request per level
   // is the VAL-FOLDER-003/004 contract, so a second load of an in-flight
   // parent is a no-op (the first resolves into the cache either way).
+  // Which space the tree state below belongs to — a space switch resets
+  // everything and loads the new space's root (VAL-EX-008); a re-run with
+  // the SAME space (StrictMode remount) must never double-fetch the root
+  // (VAL-FOLDER-004: exactly one request per level).
+  const treeSpace = useRef<Space | null>(null)
   const inflightParent = useRef<number | null>(null)
-  const load = useCallback((parent: number): void => {
+  const load = useCallback((parent: number, activeSpace: Space): void => {
     if (inflightParent.current === parent) return
     inflightParent.current = parent
     setInflight(parent)
-    getFolders('personal', parent === ROOT_PARENT ? undefined : parent)
+    getFolders(activeSpace, parent === ROOT_PARENT ? undefined : parent)
       .then((nodes) => {
+        // A space switch while this fetch was in flight: the stale space's
+        // nodes must never land in the new tree (VAL-EX-008 no-leak).
+        if (treeSpace.current !== activeSpace) return
         setChildren((prev) => new Map(prev).set(parent, nodes))
         if (nodes.length === 0) {
           // A node whose children fetch came back empty is a leaf — collapse
@@ -51,7 +64,7 @@ export function FolderTree() {
         // 503 (NAS busy) and 401 (re-login dialog owns it) stay silent —
         // same failure lanes as the timeline grid (§7.7).
         if (isBusyError(err) || isSessionError(err)) return
-        showFailureToast(() => load(parent))
+        showFailureToast(() => load(parent, activeSpace))
       })
       .finally(() => {
         if (inflightParent.current === parent) inflightParent.current = null
@@ -60,10 +73,19 @@ export function FolderTree() {
   }, [])
 
   // The /Photo root starts expanded: its fetch IS the "expand root" of
-  // VAL-FOLDER-004 (request 1 of 3).
+  // VAL-FOLDER-004 (request 1 of 3). A space switch resets the whole tree
+  // and loads the new space's root — cached personal levels never render in
+  // 共享 (VAL-EX-008).
   useEffect(() => {
-    load(ROOT_PARENT)
-  }, [load])
+    if (treeSpace.current === space) return
+    treeSpace.current = space
+    inflightParent.current = null
+    setChildren(new Map())
+    setExpanded(new Set())
+    setLeaves(new Set())
+    setInflight(null)
+    load(ROOT_PARENT, space)
+  }, [load, space])
 
   const toggle = useCallback(
     (node: FolderNode): void => {
@@ -79,9 +101,9 @@ export function FolderTree() {
         setExpanded((prev) => new Set(prev).add(node.id))
         return
       }
-      load(node.id)
+      load(node.id, space)
     },
-    [children, expanded, load],
+    [children, expanded, load, space],
   )
 
   const select = useCallback((node: FolderNode): void => {

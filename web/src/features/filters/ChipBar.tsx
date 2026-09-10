@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AppState } from '../../app/store'
 import type { Facets } from '../../api/types'
-import { appActions, useAppStore } from '../../app/store'
+import { appActions, appStore, useAppStore } from '../../app/store'
 import { hasAnyCondition } from './conditions'
-import { getCachedFacets, subscribeFacets } from './facetsCache'
+import { getCachedFacets, loadFacets, subscribeFacets } from './facetsCache'
 import { DatePopover, FolderPopover, RatingPopover, SearchDimensionPopover } from './DimensionPopovers'
 
 /**
@@ -36,7 +36,7 @@ const DIMENSIONS: readonly DimensionDef[] = [
   { id: 'folder', label: '文件夹', facetKey: 'folder' },
 ]
 
-function dimensionAvailable(dim: DimensionDef, facets: Facets | null): boolean {
+function dimensionAvailable(dim: DimensionDef, facets: Facets | null, space: 'personal' | 'shared'): boolean {
   if (dim.facetKey === undefined) {
     // 日期 is a core dimension; 评分 needs hasRating (VAL-FLT-003). Both are
     // optimistic before the first fetch (this DSM exposes every P0 dimension).
@@ -45,7 +45,16 @@ function dimensionAvailable(dim: DimensionDef, facets: Facets | null): boolean {
   // Optimistic before the first fetch (all P0 keys exist on this DSM);
   // once known, a missing key hides its button (VAL-FLT-002/UI-011).
   if (facets === null) return true
-  return (facets as unknown as Record<string, unknown>)[dim.facetKey] !== undefined
+  if ((facets as unknown as Record<string, unknown>)[dim.facetKey] === undefined) return false
+  // Shared space (VAL-EX-012): an EMPTY facet array means the dimension has
+  // no data in 共享 — hide its button instead of offering an always-empty
+  // popover. Personal keeps the honest-empty popover (VAL-FLT-004): the
+  // key-presence rule above still renders empty personal facets.
+  if (space === 'shared') {
+    const entries = facets[dim.facetKey]
+    return Array.isArray(entries) && entries.length > 0
+  }
+  return true
 }
 
 /** Chip bar overflow: how many chips fit one line (pure, unit-testable). */
@@ -91,13 +100,23 @@ export function ChipBar() {
   const keyword = useAppStore((state) => state.keyword)
   const keywordMode = keyword.trim() !== ''
   const selection = useAppStore((state) => state)
+  // The chip bar renders the ACTIVE space's facets (VAL-EX-005/012): a
+  // space switch swaps the cache entry and fires the new space's fetch when
+  // it is still missing — personal entries never render in 共享.
+  const space = useAppStore((state) => state.space)
 
-  const [facets, setFacets] = useState<Facets | null>(() => getCachedFacets())
+  const [facets, setFacets] = useState<Facets | null>(() => getCachedFacets(space))
   const [open, setOpen] = useState<DimensionId | null>(null)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const triggerRefs = useRef(new Map<DimensionId, HTMLButtonElement>())
 
-  useEffect(() => subscribeFacets(() => setFacets(getCachedFacets())), [])
+  useEffect(() => subscribeFacets(() => setFacets(getCachedFacets(appStore.getState().space))), [])
+  useEffect(() => {
+    setFacets(getCachedFacets(space))
+    // Fire-and-forget: resolution notifies subscribers (above) — no setState
+    // on a possibly unmounted bar needed.
+    void loadFacets(space).catch(() => {})
+  }, [space])
 
   // Closing discards pending drafts (VAL-FLT-009) and unregisters the
   // lightbox-stacking dismiss (VAL-LB-022).
@@ -116,8 +135,8 @@ export function ChipBar() {
   }
 
   const dimensions = useMemo(
-    () => DIMENSIONS.filter((dim) => dimensionAvailable(dim, facets)),
-    [facets],
+    () => DIMENSIONS.filter((dim) => dimensionAvailable(dim, facets, space)),
+    [facets, space],
   )
 
   const selectedCounts = useMemo(() => {

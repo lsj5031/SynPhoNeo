@@ -7,15 +7,16 @@ import { ChipBar } from '../features/filters/ChipBar'
 
 /**
  * Fixed 48px top bar (PRD §7.1), left→right: view switch (时间线 / 文件夹),
- * filter chip bar (M2 features/filters), then on the right: keyword box 240px,
- * 「约 N 项」, density switch, account menu. The 「个人 | 共享」 space control
- * joins the view switch in M3 (architecture §5.2).
+ * space switch (个人 / 共享, M3 architecture §5.2), filter chip bar (M2
+ * features/filters), then on the right: keyword box 240px, 「约 N 项」,
+ * density switch, account menu.
  */
 
 export function TopBar({ keywordRef }: { keywordRef: RefObject<HTMLInputElement | null> }) {
   return (
     <header className="topbar">
       <ViewSwitch />
+      <SpaceSwitch />
       <ChipBar />
       <div className="topbar-right">
         <KeywordBox keywordRef={keywordRef} />
@@ -44,6 +45,37 @@ function ViewSwitch() {
         onClick={() => appActions.setView('folder')}
       >
         文件夹
+      </button>
+    </div>
+  )
+}
+
+/**
+ * Space segmented control (PRD §3 P1, architecture §5.2 Shell, VAL-EX-005):
+ * exactly two options next to the view switch; the active segment is
+ * visually distinct (is-active). Switching sets `space` on every request —
+ * the grids + chip bar refetch under the new space; the isolated test
+ * account renders graceful empty states in 共享 (VAL-EX-006).
+ */
+export function SpaceSwitch() {
+  const space = useAppStore((state) => state.space)
+  return (
+    <div className="space-switch" role="group" aria-label="空间切换">
+      <button
+        type="button"
+        className={space === 'personal' ? 'is-active' : ''}
+        aria-pressed={space === 'personal'}
+        onClick={() => appActions.setSpace('personal')}
+      >
+        个人
+      </button>
+      <button
+        type="button"
+        className={space === 'shared' ? 'is-active' : ''}
+        aria-pressed={space === 'shared'}
+        onClick={() => appActions.setSpace('shared')}
+      >
+        共享
       </button>
     </div>
   )

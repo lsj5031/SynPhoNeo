@@ -1,27 +1,30 @@
 import { getFacets } from '../../api/client'
-import type { Facets } from '../../api/types'
+import type { Facets, Space } from '../../api/types'
 
 /**
  * Front-end session cache for /api/facets (PRD §5.5 facet 缓存: 前端会话内缓存,
- * 打开弹层不重拉 — VAL-FLT-009). At most ONE facets request per session, shared
- * by the chip bar and every dimension popover; subscribers (the chip bar) are
- * notified when the cache resolves so dimension buttons render per the real
+ * 打开弹层不重拉 — VAL-FLT-009), keyed per SPACE (VAL-EX-005/009): at most ONE
+ * facets request per space per session, shared by the chip bar and every
+ * dimension popover. Switching space refetches for the new space (personal
+ * cached responses must NOT serve 共享 rendering); switching back hits the
+ * personal entry without a second request. Subscribers (the chip bar) are
+ * notified when any entry resolves so dimension buttons render per the real
  * facet-key availability (VAL-FLT-002). Reset on sign-out.
  */
 
 type Listener = () => void
 
-let cached: Facets | null = null
-let inflight: Promise<Facets> | null = null
+const cached = new Map<Space, Facets>()
+const inflight = new Map<Space, Promise<Facets>>()
 const listeners = new Set<Listener>()
 
 function notify(): void {
   for (const listener of listeners) listener()
 }
 
-/** Currently cached facets; null before the first successful fetch. */
-export function getCachedFacets(): Facets | null {
-  return cached
+/** Cached facets for a space; null before that space's first fetch. */
+export function getCachedFacets(space: Space): Facets | null {
+  return cached.get(space) ?? null
 }
 
 /** Subscribe to cache resolution (the chip bar's availability gate). */
@@ -32,21 +35,23 @@ export function subscribeFacets(listener: Listener): () => void {
   }
 }
 
-/** Session-cached facets — resolves immediately when already loaded. */
-export function loadFacets(space: 'personal' | 'shared'): Promise<Facets> {
-  if (cached !== null) return Promise.resolve(cached)
-  if (inflight === null) {
-    inflight = getFacets(space)
-      .then((facets) => {
-        cached = facets
-        notify()
-        return facets
-      })
-      .finally(() => {
-        inflight = null
-      })
-  }
-  return inflight
+/** Session-cached facets for a space — resolves immediately when loaded. */
+export function loadFacets(space: Space): Promise<Facets> {
+  const hit = cached.get(space)
+  if (hit !== undefined) return Promise.resolve(hit)
+  const pending = inflight.get(space)
+  if (pending !== undefined) return pending
+  const request = getFacets(space)
+    .then((facets) => {
+      cached.set(space, facets)
+      notify()
+      return facets
+    })
+    .finally(() => {
+      if (inflight.get(space) === request) inflight.delete(space)
+    })
+  inflight.set(space, request)
+  return request
 }
 
 /**
@@ -54,15 +59,15 @@ export function loadFacets(space: 'personal' | 'shared'): Promise<Facets> {
  * recorded fixtures in component tests) — e.g. a facets shape with a key
  * removed to assert the facet-missing hide branch (VAL-FLT-002/UI-011).
  */
-export function seedFacetsCache(facets: Facets): void {
-  cached = facets
-  inflight = null
+export function seedFacetsCache(facets: Facets, space: Space = 'personal'): void {
+  cached.set(space, facets)
+  inflight.delete(space)
   notify()
 }
 
-/** Drop the session cache (sign-out — a fresh session must refetch). */
+/** Drop the session cache for every space (sign-out — fresh sessions refetch). */
 export function clearFacetsCache(): void {
-  cached = null
-  inflight = null
+  cached.clear()
+  inflight.clear()
   notify()
 }

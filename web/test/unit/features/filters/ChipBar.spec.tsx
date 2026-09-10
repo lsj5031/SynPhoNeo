@@ -59,6 +59,7 @@ const missingLensFacets: Facets = {
 function resetState(): void {
   act(() => {
     appStore.setState(() => ({
+      space: 'personal',
       keyword: '',
       keywordDraft: '',
       albumIds: [],
@@ -140,8 +141,10 @@ describe('filter chip bar', () => {
     try {
       render(<ChipBar />)
       fireEvent.click(screen.getByRole('button', { name: '评分' }))
-      // No facets fetch for the rating dimension.
-      expect(getFacetsMock).not.toHaveBeenCalled()
+      // The bar fetches the active space's facets once on mount (VAL-EX-005);
+      // opening the static 评分 popover fires NO further fetch.
+      expect(getFacetsMock).toHaveBeenCalledTimes(1)
+      expect(getFacetsMock).toHaveBeenCalledWith('personal')
       const options = screen.getAllByRole('option')
       expect(options).toHaveLength(5)
       expect(options.map((option) => option.textContent)).toEqual(['1', '2', '3', '4', '5'])
@@ -430,5 +433,39 @@ describe('filter chip bar', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+describe('chip bar space (VAL-EX-005/012)', () => {
+  it('renders the active space facets and hides missing dimensions in 共享', async () => {
+    const { seedFacetsCache } = await import('../../../../src/features/filters/facetsCache')
+    const sharedEmpty: Facets = {
+      person: [],
+      camera: undefined as unknown as Facets['camera'],
+      lens: undefined as unknown as Facets['lens'],
+      tag: undefined as unknown as Facets['tag'],
+      folder: undefined as unknown as Facets['folder'],
+      hasRating: false,
+    }
+    act(() => {
+      seedFacetsCache(fullFacets, 'personal')
+      seedFacetsCache(sharedEmpty, 'shared')
+      appStore.setState(() => ({ space: 'shared' }))
+    })
+    render(<ChipBar />)
+    // 共享 with empty facet arrays: only 日期 renders (VAL-EX-012); 评分
+    // hides too (hasRating false). No crash, no dead buttons.
+    expect(screen.queryByRole('button', { name: '相机' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '镜头' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '文件夹' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '人物' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '标签' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '评分' })).toBeNull()
+    expect(screen.getByRole('button', { name: '日期' })).toBeTruthy()
+
+    // Back to 个人: the personal entry renders its dimensions again.
+    act(() => {
+      appStore.setState(() => ({ space: 'personal' }))
+    })
+    expect(screen.getByRole('button', { name: '相机' })).toBeTruthy()
   })
 })

@@ -86,11 +86,13 @@ export function SearchDimensionPopover({ anchor, onClose, dimension, committed }
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const { draft, toggle } = useDimensionDraft(conditionKey(dimension), committed)
+  // Popovers list the ACTIVE space's facet values (VAL-EX-008/012).
+  const space = useAppStore((state) => state.space)
 
   useEffect(() => {
     let active = true
     setLoading(true)
-    loadFacets('personal')
+    loadFacets(space)
       .then((data) => {
         if (!active) return
         setFacets(data)
@@ -106,7 +108,7 @@ export function SearchDimensionPopover({ anchor, onClose, dimension, committed }
     return () => {
       active = false
     }
-  }, [dimension])
+  }, [dimension, space])
 
   const { rows, emptyCopy, placeholder } = useMemo(() => {
     const entries = facets?.[facetKey(dimension)] ?? []
@@ -154,11 +156,12 @@ export function FolderPopover({ anchor, onClose, committed }: FolderPopoverProps
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<number | null>(committed)
+  const space = useAppStore((state) => state.space)
 
   useEffect(() => {
     let active = true
     setLoading(true)
-    loadFacets('personal')
+    loadFacets(space)
       .then((data) => {
         if (!active) return
         setFacets(data)
@@ -172,7 +175,7 @@ export function FolderPopover({ anchor, onClose, committed }: FolderPopoverProps
     return () => {
       active = false
     }
-  }, [])
+  }, [space])
 
   const rows = useMemo(() => {
     const raw = (facets?.folder ?? []).map((entry) => ({ id: entry.id, name: entry.name }))

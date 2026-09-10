@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from 'react'
 import { getBuckets, getItems, thumbUrl } from '../../api/client'
-import type { Asset, Filter } from '../../api/types'
+import type { Asset, Filter, Space } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
 import { dismissFilterPopover } from '../filters/ChipBar'
 import { BrokenIcon } from '../../ui/BrokenIcon'
@@ -43,6 +43,7 @@ const PREFETCH_SCREENS = 1
  * tracks the active filter (VAL-FLT-023).
  */
 function buildFilter(state: {
+  space: Space
   keyword: string
   albumIds: number[]
   personIds: number[]
@@ -55,7 +56,7 @@ function buildFilter(state: {
   folderId: number | null
 }): Filter {
   const filter: Filter = {
-    space: 'personal',
+    space: state.space,
     albumIds: state.albumIds,
     personIds: state.personIds,
     cameraIds: state.cameraIds,
@@ -117,6 +118,10 @@ export interface TimelineGridProps {
 
 export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const density = useAppStore((state) => state.density)
+  // The active space rides every buckets/items/count request (VAL-EX-005):
+  // a space switch rebuilds the filter below, which re-pulls the result set
+  // through the existing filter-change path (abort + clear + scroll to top).
+  const space = useAppStore((state) => state.space)
   const keyword = useAppStore((state) => state.keyword)
   const albumIds = useAppStore((state) => state.albumIds)
   const personIds = useAppStore((state) => state.personIds)
@@ -129,8 +134,8 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const folderId = useAppStore((state) => state.folderId)
   const filter = useMemo(
     () =>
-      buildFilter({ keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId }),
-    [keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId],
+      buildFilter({ space, keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId }),
+    [space, keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId],
   )
 
   const filterRef = useRef<Filter>(filter)

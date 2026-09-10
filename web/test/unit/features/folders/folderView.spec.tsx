@@ -18,6 +18,8 @@ import { makeAssets } from '../timeline/fixtures'
 
 /** Parent ids requested, in order — the VAL-FOLDER-003/004 request ledger. */
 const folderRequests: number[] = []
+/** Space of each getFolders call, in order (VAL-EX-010 ledger). */
+const spaceRequests: string[] = []
 
 const yearChildren: Record<number, FolderNode[]> = {
   2017: [
@@ -32,9 +34,12 @@ vi.mock('../../../../src/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../src/api/client')>()
   return {
     ...actual,
-    getFolders: async (_space: string, parent?: number): Promise<FolderNode[]> => {
+    getFolders: async (space: string, parent?: number): Promise<FolderNode[]> => {
       const requested = parent ?? 0
       folderRequests.push(requested)
+      spaceRequests.push(space)
+      // The isolated account's shared space is honestly empty (VAL-EX-006).
+      if (space === 'shared') return []
       if (requested === 0) {
         return [
           { id: 2017, name: '2017', parentId: null },
@@ -87,6 +92,10 @@ function rowContaining(text: string): HTMLElement {
 
 beforeEach(() => {
   folderRequests.length = 0
+  spaceRequests.length = 0
+  act(() => {
+    appStore.setState(() => ({ space: 'personal' }))
+  })
   setFolderState({})
 })
 
@@ -94,6 +103,9 @@ afterEach(() => {
   cleanup()
   document.body.innerHTML = ''
   localStorage.clear()
+  act(() => {
+    appStore.setState(() => ({ space: 'personal' }))
+  })
   setFolderState({})
 })
 
@@ -263,5 +275,29 @@ describe('FolderGrid — one pseudo-bucket (VAL-FOLDER-006/007/008)', () => {
     expect(screen.getByRole('status')).toBeTruthy()
     expect(document.querySelectorAll('.grid-cell').length).toBe(0)
     expect(document.querySelector('.month-header')).toBeNull()
+  })
+})
+describe('FolderTree — space (VAL-EX-006/008/010)', () => {
+  it('fetches the tree in the active space and resets on switch', async () => {
+    const { appActions } = await import('../../../../src/app/store')
+    render(<FolderView />)
+    await waitFor(() => expect(screen.getByText('2023')).toBeTruthy())
+    expect(spaceRequests).toEqual(['personal'])
+
+    // Switch to 共享: the tree resets (no personal rows) and loads the
+    // shared root — honestly empty, so the year rows disappear.
+    act(() => {
+      appActions.setSpace('shared')
+    })
+    await waitFor(() => expect(spaceRequests).toEqual(['personal', 'shared']))
+    expect(screen.queryByText('2023')).toBeNull()
+    expect(screen.getByText('照片')).toBeTruthy()
+
+    // Switch back: the personal root reloads under 个人.
+    act(() => {
+      appActions.setSpace('personal')
+    })
+    await waitFor(() => expect(spaceRequests).toEqual(['personal', 'shared', 'personal']))
+    await waitFor(() => expect(screen.getByText('2023')).toBeTruthy())
   })
 })

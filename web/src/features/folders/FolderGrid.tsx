@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from 'react'
 import { getCount, getItems } from '../../api/client'
-import type { Asset, Filter } from '../../api/types'
+import type { Asset, Filter, Space } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
 import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 import { Lightbox } from '../lightbox/Lightbox'
@@ -39,9 +39,9 @@ const PREFETCH_SCREENS = 1
 
 /** The folder view's filter: tree selection + 含下级 ONLY — timeline
  * conditions never ride along (VAL-FOLDER-014 no cross-contamination). */
-function buildFolderFilter(folderId: number, includeSub: boolean): Filter {
+function buildFolderFilter(folderId: number, includeSub: boolean, space: Space): Filter {
   return {
-    space: 'personal',
+    space,
     folderId,
     includeSub,
     albumIds: [],
@@ -84,13 +84,14 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
   const folderId = useAppStore((state) => state.folderViewId)
   const folderViewName = useAppStore((state) => state.folderViewName)
   const includeSub = useAppStore((state) => state.folderIncludeSub)
+  const space = useAppStore((state) => state.space)
   const density = useAppStore((state) => state.density)
   const view = useAppStore((state) => state.view)
   const sessionEpoch = useAppStore((state) => state.sessionEpoch)
 
   const filter = useMemo(
-    () => (folderId === null ? null : buildFolderFilter(folderId, includeSub)),
-    [folderId, includeSub],
+    () => (folderId === null ? null : buildFolderFilter(folderId, includeSub, space)),
+    [folderId, includeSub, space],
   )
   const filterRef = useRef<Filter | null>(filter)
   filterRef.current = filter

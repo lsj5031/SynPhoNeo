@@ -69,6 +69,22 @@
   background: var(--border);
 }
 
+/* Space segmented control (VAL-EX-005): same rail as the view switch; the
+ * active segment is visually distinct (accent-tinted background). */
+.space-switch {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.space-switch button[aria-pressed='true'] {
+  background: var(--border);
+}
+
+.space-switch button.is-active {
+  color: var(--accent);
+}
+
 .chip-bar {
   flex: 1;
   min-width: 0;

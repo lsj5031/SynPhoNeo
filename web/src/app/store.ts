@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { Space } from '../api/types'
 import { createStore } from './createStore'
 import { clearSessionHint, readSessionHint, writeSessionHint } from '../features/auth/sessionHint'
 import { dismissToast } from '../ui/Toast'
@@ -22,6 +23,13 @@ const ACCOUNT_STORAGE_KEY = 'synphoneo.account'
 export interface AppState {
   view: View
   density: Density
+  /**
+   * Active NAS space (PRD §3 P1, architecture §5.2 Shell): every data
+   * request carries it — 个人 queries SYNO.Foto.*, 共享 routes to
+   * SYNO.FotoTeam.* at the gateway. Memory-only: the toggle is NEVER
+   * persisted — the app always starts in 个人 (VAL-EX-011).
+   */
+  space: Space
   /** Live input value of the keyword box. */
   keywordDraft: string
   /** Committed keyword (Enter, PRD §7.3) — non-empty means keyword mode (D3). */
@@ -91,6 +99,7 @@ function readAccountName(): string | null {
 const store = createStore<AppState>({
   view: 'timeline',
   density: 160,
+  space: 'personal',
   keywordDraft: '',
   keyword: '',
   totalCount: null,
@@ -122,6 +131,14 @@ export const appStore = store
 export const appActions = {
   setView(view: View): void {
     store.setState(() => ({ view }))
+  },
+  /**
+   * Space switch (VAL-EX-005): the grids + chip bar subscribe to `space`,
+   * so every result set refetches under the new space on switch — personal
+   * cached responses never render in 共享 and vice versa.
+   */
+  setSpace(space: Space): void {
+    store.setState(() => ({ space }))
   },
   cycleDensity(): void {
     store.setState((prev) => {
@@ -230,6 +247,7 @@ export const appActions = {
       folderViewName: null,
       folderIncludeSub: true,
       view: 'timeline',
+      space: 'personal',
       reloginOpen: false,
     }))
   },

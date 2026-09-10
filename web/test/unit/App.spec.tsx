@@ -112,7 +112,7 @@ describe('App shell', () => {
     const names = Array.from(topbar.querySelectorAll('*'))
       .filter((el) => el.parentElement === topbar)
       .map((el) => el.className)
-    expect(names).toEqual(['view-switch', 'chip-bar', 'topbar-right'])
+    expect(names).toEqual(['view-switch', 'space-switch', 'chip-bar', 'topbar-right'])
     const right = topbar.querySelector('.topbar-right')
     if (!right) throw new Error('topbar-right missing')
     const rightNames = Array.from(right.children).map((el) => el.className)
