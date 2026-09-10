@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify'
+import fastifyStatic from '@fastify/static'
 import type { FastifyLoggerStreamDestination } from 'fastify/types/logger.js'
 import { AssetSideCache } from './assetSideCache.js'
 import { BucketCache, FacetCache } from './caches.js'
@@ -39,6 +42,13 @@ export interface BuildAppOptions {
   logStream?: LogStream
   /** Full Fastify logger options override (wins over logStream). */
   logger?: FastifyServerOptions['logger']
+  /**
+   * Web-dist root for production single-port serving (architecture §8:
+   * `web/dist` via `@fastify/static`, one image one port). Explicit opt-in
+   * only — defaults to `process.env.WEB_DIST_DIR`; when unset or missing
+   * index.html the gateway serves API-only (dev/test behavior unchanged).
+   */
+  webDistDir?: string
 }
 
 declare module 'fastify' {
@@ -86,6 +96,16 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   app.decorate('facets', new FacetCache(config.facetTtl * 1000))
   app.decorate('buckets', new BucketCache(50, config.bucketTtl * 1000))
   app.decorate('recentAssets', new AssetSideCache())
+
+  // Production single-port serving (M4 docker-deploy, architecture §8):
+  // explicit opt-in via options.webDistDir or WEB_DIST_DIR. Dev/test leave it
+  // unset → API-only, existing 404 contracts unchanged.
+  const candidate = options.webDistDir ?? process.env.WEB_DIST_DIR
+  const webRoot =
+    candidate !== undefined && existsSync(join(candidate, 'index.html')) ? candidate : undefined
+  if (webRoot !== undefined) {
+    void app.register(fastifyStatic, { root: webRoot, wildcard: false })
+  }
 
   // PRD §6.4: JSON endpoints are never cached (thumbnails opt out later —
   // their route serves `immutable` and must not be touched by this hook).
@@ -140,7 +160,19 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
     void reply.status(500).send({ code: 500, message: INTERNAL_COPY })
   })
 
-  app.setNotFoundHandler((_request, reply) => {
+  app.setNotFoundHandler((request, reply) => {
+    // Production SPA fallback (M4 docker-deploy): when web/dist is served,
+    // non-API GETs fall back to index.html so the SPA boots on any path.
+    // /api/* + /health keep the JSON 404 contract (VAL-GW-001).
+    if (
+      webRoot !== undefined &&
+      request.method === 'GET' &&
+      !request.url.startsWith('/api') &&
+      !request.url.startsWith('/health')
+    ) {
+      void reply.sendFile('index.html')
+      return
+    }
     void reply.status(404).send({ code: 404, message: NOT_FOUND_COPY })
   })
 
