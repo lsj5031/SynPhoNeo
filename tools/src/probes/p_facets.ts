@@ -30,11 +30,18 @@ async function run(ctx: ProbeContext): Promise<string[]> {
   if ('rating' in data) lines.push(`  rating facet value: ${JSON.stringify(data.rating)}`)
   if ('favorite' in data) lines.push(`  favorite facet value: ${JSON.stringify(data.favorite)}`)
 
-  // ids the filterMatrix probe needs
-  const camera = dataList(data.camera) as FacetEntry[]
-  const lens = dataList(data.lens) as FacetEntry[]
-  const person = dataList(data.person) as FacetEntry[]
-  const tag = dataList(data.general_tag) as FacetEntry[]
+  // ids the filterMatrix probe needs. Facet entries arrive as BARE arrays on
+  // this build (camera: [{id,name},…]) — not {list:[…]} envelopes; dataList
+  // only unwraps envelopes, which is why every pre-delivery summary printed
+  // "entries: 0" and the matrix probe ran with undefined ids.
+  const facetEntries = (v: unknown): FacetEntry[] => {
+    if (Array.isArray(v)) return v as FacetEntry[]
+    return dataList(v) as FacetEntry[]
+  }
+  const camera = facetEntries(data.camera)
+  const lens = facetEntries(data.lens)
+  const person = facetEntries(data.person)
+  const tag = facetEntries(data.general_tag)
   if (camera[0]?.id !== undefined) ctx.state.cameraId = camera[0]!.id
   if (lens[0]?.id !== undefined) ctx.state.lensId = lens[0]!.id
   if (person[0]?.id !== undefined) ctx.state.personId = person[0]!.id
@@ -46,7 +53,7 @@ async function run(ctx: ProbeContext): Promise<string[]> {
   lines.push(`  general_tag entries: ${tag.length} (first: ${JSON.stringify(tag[0])})`)
 
   // time facet → buckets; verify UTC-midnight arithmetic (D12)
-  const times = dataList(data.time) as Array<{ year: number; month: number; start_time: number; end_time: number }>
+  const times = facetEntries(data.time) as Array<{ year: number; month: number; start_time: number; end_time: number }>
   ctx.state.timeBuckets = times.map((t) => ({ year: t.year, month: t.month, start_time: t.start_time, end_time: t.end_time }))
   lines.push(`  time buckets: ${times.length}`)
   const first = times[0]

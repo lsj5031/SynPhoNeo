@@ -288,6 +288,44 @@ density switch; no frozen placeholders at rest; axis/grid desync zero.
 
 ---
 
+## VAL-PERF-007 — NAS pressure: thumbnail ≤8 / list ≤2 over the WHOLE validation run
+
+**Procedure:** fresh gateway start as the first step of the validation session
+(structured `dsm.call` log captured in full from the `gateway.start` line to
+session end), every functional + perf assertion run against that one
+instance, then the complete log reduced to peak per-class live concurrency
+(`inFlight` per `dsm.call`, sampled at each call's completion — with the FIFO
+semaphore a release hands the slot to the queue head without decrementing, so
+the sample reflects live held slots; queued overflow would surface as
+`QueueOverflowError` 503s, of which the log has none).
+
+**Recorded (2026-09-10, final-delivery session, gateway start
+`1789015512059`):** 2,544 `dsm.call` lines total — 2,377 thumbnail-class
+(`Thumbnail get`), 158 list-class (`Timeline get*` / `Item list*` / `Folder
+list` / `Search.Filter list` / `Search.Search*` / count), 9 unmetered (Auth +
+API.Info).
+
+| Class | Peak `inFlight` over the complete log | Budget | Result |
+|---|---|---|---|
+| Thumbnail (`Thumbnail get`) | **6** | ≤8 | **PASS** |
+| List/bucket/facet/count | **2** | ≤2 | **PASS** |
+
+Peak-context log excerpts (no sid/params — API + duration + result only):
+
+```json
+{"api":"SYNO.Foto.Browse.Timeline","method":"get","klass":"list","durationMs":1174,"result":"ok","inFlight":2,"queued":0}
+{"api":"SYNO.Foto.Thumbnail","method":"get","klass":"thumb","durationMs":103,"result":"ok","inFlight":6,"queued":0}
+```
+
+`queued` was 0 on every line — the ≤200 queue never backed up (no 503
+queue-overflow responses in the session). Prior sessions' logs corroborate
+(the M1/M3 perf runs each ran under the same semaphores;
+`.fixtures/probe-runs/` probe traffic is serial by construction).
+
+**Result: PASS.**
+
+---
+
 ## Deferred manual notes
 
 - **NAS model + DSM/Photos version** for the acceptance report — cannot be
