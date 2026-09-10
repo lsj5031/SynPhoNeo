@@ -24,6 +24,3 @@ logs/
 
 # mission runtime state (generated fixtures, upload ledger, NAS device token)
 .fixtures/
-
-# fiend scene credentials
-.agents/fiend/env
