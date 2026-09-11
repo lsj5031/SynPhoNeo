@@ -1,4 +1,7 @@
 import { createHmac } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
 
 /**
@@ -25,17 +28,17 @@ export interface Credentials {
 }
 
 /**
- * Credentials for the campaign. Prefers an explicit `E2E_NAS_OTP`; otherwise
- * generates the current TOTP from `NAS_TOTP_SECRET` (the same secret the perf
- * session helper uses). One login per campaign keeps the NAS account
- * protection from tripping (docs/PERF.md environment notes).
+ * Credentials for the campaign. `otp` is only set when `E2E_NAS_OTP` is given
+ * explicitly; otherwise the two-step code is generated on demand by
+ * `freshTotp()` (never ahead of time — that is what keeps it from being
+ * replayed across the campaign's logins).
  */
 export function credentials(): Credentials | null {
   const account = process.env.E2E_NAS_ACCOUNT?.trim() ?? ''
   const password = process.env.E2E_NAS_PASSWORD ?? ''
   if (account === '' || password === '') return null
-  const otp = process.env.E2E_NAS_OTP ?? totp(process.env.NAS_TOTP_SECRET)
-  return { account, password, ...(otp === null ? {} : { otp }) }
+  const otp = process.env.E2E_NAS_OTP
+  return { account, password, ...(otp !== undefined && otp !== '' ? { otp } : {}) }
 }
 
 /** An optional second authorized account for the account-switch journey. */
@@ -43,18 +46,63 @@ export function secondCredentials(): Credentials | null {
   const account = process.env.E2E_NAS_ACCOUNT_2?.trim() ?? ''
   const password = process.env.E2E_NAS_PASSWORD_2 ?? ''
   if (account === '' || password === '') return null
-  const otp = process.env.E2E_NAS_OTP_2 ?? totp(process.env.NAS_TOTP_SECRET_2)
-  return { account, password, ...(otp === null ? {} : { otp }) }
+  const otp = process.env.E2E_NAS_OTP_2
+  return { account, password, ...(otp !== undefined && otp !== '' ? { otp } : {}) }
 }
 
-/** RFC 6238 TOTP (SHA-1, 6 digits, 30 s step). null when no secret is configured. */
+/** RFC 6238 TOTP for the CURRENT window (debug/reference). null without a secret. */
 export function totp(secret: string | undefined): string | null {
   const trimmed = secret?.replace(/\s+/g, '').toUpperCase()
   if (trimmed === undefined || trimmed === '') return null
-  const counter = Math.floor(Date.now() / 1000 / 30)
+  return totpForWindow(base32Decode(trimmed), currentWindow())
+}
+
+/**
+ * Records the TOTP window last consumed by a login, on disk so it survives a
+ * Playwright worker restart within the run.
+ */
+const TOTP_WINDOW_STATE = join(tmpdir(), 'spn-e2e-totp-window')
+
+function currentWindow(): number {
+  return Math.floor(Date.now() / 1000 / 30)
+}
+
+function readLastWindow(): number {
+  try {
+    const value = Number(readFileSync(TOTP_WINDOW_STATE, 'utf8'))
+    return Number.isFinite(value) ? value : 0
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * A fresh two-step code from `NAS_TOTP_SECRET` that was NOT already used by an
+ * earlier login. The NAS rejects a replayed code, and repeated failures trip
+ * its auto-block, so when the current 30 s window was already consumed this
+ * waits for the next one instead of reusing it.
+ */
+export async function freshTotp(): Promise<string> {
+  const secret = process.env.NAS_TOTP_SECRET
+  const trimmed = secret?.replace(/\s+/g, '').toUpperCase()
+  if (trimmed === undefined || trimmed === '') {
+    throw new Error('the NAS demanded a two-step code — set E2E_NAS_OTP or NAS_TOTP_SECRET')
+  }
+  const key = base32Decode(trimmed)
+  const last = readLastWindow()
+  let window = currentWindow()
+  if (window <= last) {
+    await delay((last + 1) * 30_000 - Date.now() + 750)
+    window = Math.max(currentWindow(), last + 1)
+  }
+  writeFileSync(TOTP_WINDOW_STATE, String(window))
+  return totpForWindow(key, window)
+}
+
+function totpForWindow(key: Buffer, window: number): string {
   const message = Buffer.alloc(8)
-  message.writeBigUInt64BE(BigInt(counter))
-  const digest = createHmac('sha1', base32Decode(trimmed)).update(message).digest()
+  message.writeBigUInt64BE(BigInt(window))
+  const digest = createHmac('sha1', key).update(message).digest()
   const offset = digest[digest.length - 1] & 0x0f
   const binary =
     ((digest[offset] & 0x7f) << 24) |
@@ -82,6 +130,12 @@ function base32Decode(value: string): Buffer {
   return Buffer.from(bytes)
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, Math.max(ms, 0))
+  })
+}
+
 /** Fills and submits the shared login/re-login form, incl. the OTP-on-403 step. */
 export async function fillAndSubmitLogin(page: Page, creds: Credentials): Promise<void> {
   const card = page.locator('.login-card')
@@ -91,23 +145,34 @@ export async function fillAndSubmitLogin(page: Page, creds: Credentials): Promis
   await card.locator('input[autocomplete="current-password"]').fill(creds.password)
   await card.getByRole('button', { name: '登录' }).click()
 
-  // A login 403 expands the two-step field (PRD §5.1 两步验证码). Wait for
-  // either that field or the card going away (success).
   const otp = card.locator('input[autocomplete="one-time-code"]')
+  // A login 403 expands the two-step field (PRD §5.1 两步验证码).
   await expect
     .poll(async () => (await otp.isVisible()) || !(await card.isVisible()), {
       message: 'login neither succeeded nor asked for a two-step code',
       timeout: 30_000,
     })
     .toBe(true)
-  if (await otp.isVisible()) {
-    if (creds.otp === undefined) {
-      throw new Error('the NAS demanded a two-step code — set E2E_NAS_OTP or NAS_TOTP_SECRET')
-    }
-    await otp.fill(creds.otp)
-    await card.getByRole('button', { name: '登录' }).click()
+  if (!(await otp.isVisible())) {
+    await expect(card).toHaveCount(0, { timeout: 30_000 })
+    return
   }
-  await expect(card).toHaveCount(0, { timeout: 30_000 })
+
+  // Submit a two-step code. A rejected/replayed code leaves the card up, so
+  // retry with the NEXT window's code (up to 3 windows) rather than hammering
+  // the same one.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code = creds.otp ?? (await freshTotp())
+    await otp.fill(code)
+    await card.getByRole('button', { name: '登录' }).click()
+    const settled = await card.waitFor({ state: 'hidden', timeout: 20_000 }).then(
+      () => true,
+      () => false,
+    )
+    if (settled) return
+    if (creds.otp !== undefined) break // an explicit code failed — never replay it
+  }
+  await expect(card).toHaveCount(0, { timeout: 5_000 })
 }
 
 /** Unauthenticated landing → login → authenticated shell (no reload needed). */
@@ -128,15 +193,19 @@ export async function waitForTimeline(page: Page): Promise<void> {
 }
 
 /**
- * Collects every `/api/*` answer with status ≥ 400 for a later assertion —
- * the suite fails on an unexpected failed request instead of silently passing.
+ * Collects every `/api/*` answer with status ≥ 400 for a later assertion — the
+ * suite fails on an unexpected failed request instead of silently passing.
+ * `/api/login` is exempt: a 403 there is the expected two-step challenge, and
+ * login errors are asserted by the journey itself.
  */
 export function trackFailedRequests(page: Page): string[] {
   const failures: string[] = []
   page.on('response', (response) => {
-    if (response.url().includes('/api/') && response.status() >= 400) {
-      failures.push(`${response.status()} ${response.url()}`)
+    const url = response.url()
+    if (url.includes('/api/') && !url.includes('/api/login') && response.status() >= 400) {
+      failures.push(`${response.status()} ${url}`)
     }
   })
   return failures
 }
+
