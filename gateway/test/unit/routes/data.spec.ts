@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { assetSideKey } from '../../../src/assetSideCache.js'
 import { loadConfig } from '../../../src/config.js'
 import { DsmClient } from '../../../src/dsm/client.js'
 import { SemaphorePool } from '../../../src/semaphores.js'
@@ -21,6 +22,8 @@ const pageFixture = fixture('item-list-page.json') as { list: unknown[] }
 const keywordFixture = fixture('search-list-item-keyword.json')
 const countFixture = fixture('search-count-item.json')
 const countAll = { count: 20066 }
+/** Explicit session cache namespace for deterministic side-cache lookup. */
+const DATA_NS = 'NS-DATA'
 
 interface Call {
   api: string
@@ -62,7 +65,7 @@ function appWith(
       : {}),
   })
   const app = buildApp(config, { dsm })
-  const cookie = app.sessions.createSession({ sid: 'SID-DATA', did: 'DID-DATA' })
+  const cookie = app.sessions.createSession({ sid: 'SID-DATA', did: 'DID-DATA', cacheNs: DATA_NS })
   type InjectResult = Awaited<ReturnType<typeof app.inject>>
   const inject = (
     method: 'POST' | 'GET',
@@ -231,7 +234,7 @@ describe('POST /api/items — pages, mapping, no list caching (VAL-GW-002/006/01
     expect(page.offset).toBe(0)
     expect(page.items.length).toBe(pageFixture.list.length)
     expect(page.items[0]).toMatchObject({ id: 260945, type: 'photo' })
-    expect(app.recentAssets.lookup(260945)?.unitId).toBe(260729)
+    expect(app.recentAssets.lookup(assetSideKey(DATA_NS, 260945))?.unitId).toBe(260729)
     const call = callsOf(double)[0]
     expect(call?.api).toBe('SYNO.Foto.Browse.Item')
     expect(call?.method).toBe('list_with_filter')

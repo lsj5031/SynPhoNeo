@@ -147,6 +147,17 @@ describe('api client', () => {
     expect(originalUrl(42)).toBe('/api/original/42')
   })
 
+  it('stamps the session cache namespace onto thumb URLs so browser caches stay per-account (audit issue 2)', () => {
+    document.cookie = 'spn_cns=NS-abc'
+    try {
+      expect(thumbUrl(42, '42_1699999999', 'sm')).toBe('/api/thumb/42/42_1699999999/sm?ns=NS-abc')
+    } finally {
+      document.cookie = 'spn_cns=; Max-Age=0'
+    }
+    // Before login / after logout the parameter is simply omitted.
+    expect(thumbUrl(42, '42_1699999999', 'sm')).toBe('/api/thumb/42/42_1699999999/sm')
+  })
+
   it('maps the gateway error envelope to ApiError (code, message, nasCode)', async () => {
     stubFetch(async () => jsonResponse(401, { code: 401, message: '登录已过期，请重新登录', nasCode: 119 }))
     await expect(getFacets('personal')).rejects.toMatchObject({

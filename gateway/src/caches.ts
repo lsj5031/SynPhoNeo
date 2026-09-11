@@ -1,53 +1,62 @@
 import type { Bucket, Facets, Filter, Space } from './dto.js'
 
 /**
- * Gateway caches (PRD §6.4): facets 10 min (FACET_TTL) keyed by space;
- * buckets in-memory keyed by Filter with single-flight coalescing of
- * concurrent identical requests (VAL-GW-016/030). Lists are NEVER cached —
- * every /api/items call hits the NAS. Thumb BYTES are cached in a bounded
- * LRU (D33) — see ThumbCache.
+ * Gateway caches (PRD §6.4): facets 10 min (FACET_TTL) keyed by session
+ * namespace + space; buckets in-memory keyed by session namespace + Filter
+ * with single-flight coalescing of concurrent identical requests
+ * (VAL-GW-016/030). Lists are NEVER cached — every /api/items call hits the
+ * NAS. Thumb BYTES are cached in a bounded LRU (D33) — see ThumbCache.
+ *
+ * Every key is namespaced by the session (audit issue 2): one authenticated
+ * account must never read another account's cached data, including facets and
+ * bucket counts for the same space/filter.
  */
 
 export class FacetCache {
-  private entries = new Map<Space, { value: Facets; expires: number }>()
-  private inFlight = new Map<Space, Promise<Facets>>()
+  private entries = new Map<string, { value: Facets; expires: number }>()
+  private inFlight = new Map<string, Promise<Facets>>()
 
   constructor(private readonly ttlMs: number) {}
 
-  get(space: 'personal' | 'shared'): Facets | undefined {
-    const entry = this.entries.get(space)
+  /** Session-scoped facet key: namespace + space. */
+  static key(cacheNs: string, space: Space): string {
+    return `${cacheNs}:${space}`
+  }
+
+  get(key: string): Facets | undefined {
+    const entry = this.entries.get(key)
     if (entry === undefined) return undefined
     if (Date.now() > entry.expires) {
-      this.entries.delete(space)
+      this.entries.delete(key)
       return undefined
     }
     return entry.value
   }
 
-  set(space: 'personal' | 'shared', value: Facets): void {
-    this.entries.set(space, { value, expires: Date.now() + this.ttlMs })
+  set(key: string, value: Facets): void {
+    this.entries.set(key, { value, expires: Date.now() + this.ttlMs })
   }
 
   /**
    * Cached facets, or joins an identical in-flight load, or runs `loader`
-   * exactly once per space — concurrent cache misses coalesce into a single
+   * exactly once per key — concurrent cache misses coalesce into a single
    * NAS `Search.Filter list` call (single-flight, misc-gateway-nits #4;
    * log-provable like the bucket cache, VAL-GW-030).
    */
-  async getOrLoad(space: 'personal' | 'shared', loader: () => Promise<Facets>): Promise<Facets> {
-    const hit = this.get(space)
+  async getOrLoad(key: string, loader: () => Promise<Facets>): Promise<Facets> {
+    const hit = this.get(key)
     if (hit !== undefined) return hit
-    const pending = this.inFlight.get(space)
+    const pending = this.inFlight.get(key)
     if (pending !== undefined) return pending
     const promise = loader()
       .then((value) => {
-        this.set(space, value)
+        this.set(key, value)
         return value
       })
       .finally(() => {
-        this.inFlight.delete(space)
+        this.inFlight.delete(key)
       })
-    this.inFlight.set(space, promise)
+    this.inFlight.set(key, promise)
     return promise
   }
 }
@@ -61,9 +70,13 @@ export class BucketCache {
     private readonly ttlMs = 30_000,
   ) {}
 
-  /** Canonical cache key: the normalized Filter (space + every condition). */
-  static key(filter: Filter): string {
-    return JSON.stringify(filter)
+  /**
+   * Canonical cache key: session namespace + the normalized Filter (space +
+   * every condition). The namespace keeps two accounts' identical filters
+   * apart (audit issue 2).
+   */
+  static key(cacheNs: string, filter: Filter): string {
+    return `${cacheNs}:${JSON.stringify(filter)}`
   }
 
   /**

@@ -183,9 +183,28 @@ export function getExif(id: number): Promise<ExifMap> {
   return requestJson<ExifMap>(`/api/exif/${id}`)
 }
 
-/** Immutable thumbnail URL (§6.4) — size ∈ {sm, m, xl}, never others (§6.6). */
+/**
+ * The per-session cache namespace cookie the gateway sets at login (audit
+ * issue 2). It is opaque and readable by design so the browser stamps it onto
+ * thumbnail URLs: a shared browser then cannot reuse one account's cached
+ * image after an account switch. Grants no access on its own.
+ */
+function readCacheNs(): string | null {
+  if (typeof document === 'undefined') return null
+  const match = /(?:^|;\s*)spn_cns=([^;]*)/.exec(document.cookie)
+  const value = match?.[1]
+  return value === undefined || value === '' ? null : decodeURIComponent(value)
+}
+
+/**
+ * Immutable thumbnail URL (§6.4) — size ∈ {sm, m, xl}, never others (§6.6).
+ * Carries the session cache namespace when present so private browser caches
+ * stay per-account (audit issue 2); before login the parameter is omitted.
+ */
 export function thumbUrl(id: number, cacheKey: string, size: 'sm' | 'm' | 'xl'): string {
-  return `/api/thumb/${id}/${encodeURIComponent(cacheKey)}/${size}`
+  const ns = readCacheNs()
+  const suffix = ns === null ? '' : `?ns=${encodeURIComponent(ns)}`
+  return `/api/thumb/${id}/${encodeURIComponent(cacheKey)}/${size}${suffix}`
 }
 
 /** Original bytes — opens in a new tab (§7.6), never requested inline. */

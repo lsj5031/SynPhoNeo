@@ -8,12 +8,32 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 
 export const SESSION_COOKIE = 'spn_session'
 export const DID_COOKIE = 'spn_did'
+/**
+ * Readable (non-HttpOnly) per-session cache namespace (audit issue 2). The
+ * browser stamps it onto thumbnail URLs so a shared browser cannot reuse
+ * another account's cached image; it is opaque, never the NAS sid, and grants
+ * no access on its own (every media request still needs the session cookie).
+ */
+export const CNS_COOKIE = 'spn_cns'
 /** 30 days, PRD §5.1 「记住此设备」. */
 export const DID_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
 
 export interface SessionData {
   sid: string
   did?: string
+  /**
+   * Opaque gateway cache namespace. Optional on input (createSession
+   * generates one when absent); always present on a resolved session. Never
+   * the NAS sid — caches are namespaced so one account can never read another
+   * account's cached facets, buckets, thumb bytes or asset-side metadata
+   * (2026-09-10 audit issue 2).
+   */
+  cacheNs?: string
+}
+
+/** A session restored from a valid cookie — `cacheNs` is always present. */
+export interface ResolvedSession extends SessionData {
+  cacheNs: string
 }
 
 function sign(payload: string, secret: string): string {
@@ -33,7 +53,7 @@ function verifySigned(value: string | undefined, secret: string): string | null 
 }
 
 export class SessionStore {
-  private readonly sessions = new Map<string, SessionData & { lastAccess: number }>()
+  private readonly sessions = new Map<string, SessionData & { cacheNs: string; lastAccess: number }>()
   /** Monotonic clock: Date.now() has ms granularity — same-ms touches would
    *  tie in the LRU eviction and wrongly drop a JUST-TOUCHED session. Every
    *  stamp is strictly newer than the previous one, so LRU is deterministic. */
@@ -54,7 +74,10 @@ export class SessionStore {
   createSession(data: SessionData): string {
     this.sweepExpired()
     const id = randomBytes(24).toString('base64url')
-    this.sessions.set(id, { ...data, lastAccess: this.stamp() })
+    // The cache namespace is per session: switching accounts must never
+    // observe a previous account's cached facets/buckets/thumb bytes.
+    const cacheNs = data.cacheNs ?? randomBytes(12).toString('base64url')
+    this.sessions.set(id, { ...data, cacheNs, lastAccess: this.stamp() })
     const maxSize = this.opts.maxSize ?? 1000
     // Abandoned sessions (logins without logout) must not grow memory
     // unbounded: when the cap is hit, evict the least-recently-used entry
@@ -74,7 +97,7 @@ export class SessionStore {
     return `${id}.${sign(id, this.secret)}`
   }
 
-  resolveSession(cookieValue: string | undefined): SessionData | null {
+  resolveSession(cookieValue: string | undefined): ResolvedSession | null {
     this.sweepExpired()
     const id = verifySigned(cookieValue, this.secret)
     if (id === null) return null
@@ -119,9 +142,10 @@ export class SessionStore {
 export function serializeCookie(
   name: string,
   value: string,
-  opts: { maxAge?: number; expire?: boolean } = {},
+  opts: { maxAge?: number; expire?: boolean; httpOnly?: boolean } = {},
 ): string {
-  const parts = [`${name}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax']
+  const parts = [`${name}=${value}`, 'Path=/', 'SameSite=Lax']
+  if (opts.httpOnly !== false) parts.push('HttpOnly')
   if (opts.expire === true) parts.push('Max-Age=0')
   else if (opts.maxAge !== undefined) parts.push(`Max-Age=${opts.maxAge}`)
   return parts.join('; ')

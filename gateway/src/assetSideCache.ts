@@ -9,22 +9,31 @@ import type { AssetSideEntry } from './mapping/asset.js'
  * routes resolve Asset.id → { unitId, cacheKey, thumb readiness } from here.
  * Bounded: oldest entries drop first (Map insertion order).
  */
+/**
+ * Session-scoped side-cache key (audit issue 2): a bare numeric item id is
+ * not enough identity — one account's entry must never answer another's
+ * media request.
+ */
+export function assetSideKey(cacheNs: string, itemId: number): string {
+  return `${cacheNs}:${itemId}`
+}
+
 export class AssetSideCache {
-  private readonly entries = new Map<number, AssetSideEntry>()
+  private readonly entries = new Map<string, AssetSideEntry>()
 
   constructor(private readonly max = 6000) {}
 
-  remember(itemId: number, entry: AssetSideEntry): void {
-    this.entries.delete(itemId)
+  remember(key: string, entry: AssetSideEntry): void {
+    this.entries.delete(key)
     if (this.entries.size >= this.max) {
       const oldest = this.entries.keys().next().value
       if (oldest !== undefined) this.entries.delete(oldest)
     }
-    this.entries.set(itemId, entry)
+    this.entries.set(key, entry)
   }
 
-  lookup(itemId: number): AssetSideEntry | undefined {
-    return this.entries.get(itemId)
+  lookup(key: string): AssetSideEntry | undefined {
+    return this.entries.get(key)
   }
 
   get size(): number {

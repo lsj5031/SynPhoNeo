@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { assetSideKey } from '../../../src/assetSideCache.js'
 import { loadConfig } from '../../../src/config.js'
 import { DsmClient } from '../../../src/dsm/client.js'
 import type { AssetSideEntry } from '../../../src/mapping/asset.js'
@@ -23,7 +24,9 @@ const SIDE: AssetSideEntry = {
   thumb: { sm: true, m: true, xl: false },
 }
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
-const IMMUTABLE = 'public, max-age=31536000, immutable'
+const CACHE_NS = 'NS-MEDIA'
+/** Thumb bytes are private to one account (audit issue 2). */
+const IMMUTABLE = 'private, max-age=31536000, immutable'
 
 function appWith(steps: Parameters<TransportDouble['enqueue']> = [], side: AssetSideEntry | null = SIDE) {
   const double = createTransportDouble()
@@ -31,15 +34,15 @@ function appWith(steps: Parameters<TransportDouble['enqueue']> = [], side: Asset
   const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
   const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
   const app = buildApp(config, { dsm })
-  if (side !== null) app.recentAssets.remember(ITEM_ID, side)
-  const cookie = app.sessions.createSession({ sid: 'SID-MEDIA' })
+  const cookie = app.sessions.createSession({ sid: 'SID-MEDIA', cacheNs: CACHE_NS })
+  if (side !== null) app.recentAssets.remember(assetSideKey(CACHE_NS, ITEM_ID), side)
   const inject = (url: string) =>
     app.inject({ method: 'GET', url, headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
   return { app, double, inject }
 }
 
-function thumbUrl(id: number | string, cacheKey: string, size: string): string {
-  return `/api/thumb/${id}/${cacheKey}/${size}`
+function thumbUrl(id: number | string, cacheKey: string, size: string, ns = CACHE_NS): string {
+  return `/api/thumb/${id}/${cacheKey}/${size}?ns=${ns}`
 }
 
 describe('GET /api/thumb/:id/:cacheKey/:size', () => {
@@ -169,6 +172,68 @@ describe('GET /api/thumb/:id/:cacheKey/:size', () => {
     const stale = await inject(thumbUrl(ITEM_ID, `${CACHE_KEY}x`, 'sm'))
     expect(stale.statusCode).toBe(404)
     expect(double.calls.length).toBe(1)
+  })
+})
+
+describe('session cache isolation (audit issue 2)', () => {
+  const JPEG_A = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01])
+  const JPEG_B = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x02])
+
+  function twoSessions() {
+    const double = createTransportDouble()
+    double.enqueue(
+      { kind: 'bytes', status: 200, bytes: JPEG_A, contentType: 'image/jpeg' },
+      { kind: 'bytes', status: 200, bytes: JPEG_B, contentType: 'image/jpeg' },
+    )
+    const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
+    const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
+    const app = buildApp(config, { dsm })
+    const cookieA = app.sessions.createSession({ sid: 'SID-A', cacheNs: 'NS-A' })
+    const cookieB = app.sessions.createSession({ sid: 'SID-B', cacheNs: 'NS-B' })
+    app.recentAssets.remember(assetSideKey('NS-A', ITEM_ID), SIDE)
+    app.recentAssets.remember(assetSideKey('NS-B', ITEM_ID), SIDE)
+    const get = (cookie: string, ns: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/api/thumb/${ITEM_ID}/${CACHE_KEY}/sm?ns=${ns}`,
+        headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+      })
+    return { app, double, get, cookieA, cookieB }
+  }
+
+  it('serves each session its OWN bytes for the same item URL; A cached is never B hit', async () => {
+    const { double, get, cookieA, cookieB } = twoSessions()
+    const a1 = await get(cookieA, 'NS-A')
+    const a2 = await get(cookieA, 'NS-A')
+    const b1 = await get(cookieB, 'NS-B')
+    expect(a1.statusCode).toBe(200)
+    expect(Buffer.compare(a1.rawPayload, JPEG_A)).toBe(0)
+    expect(Buffer.compare(a2.rawPayload, JPEG_A)).toBe(0)
+    expect(b1.statusCode).toBe(200)
+    expect(Buffer.compare(b1.rawPayload, JPEG_B)).toBe(0)
+    expect(Buffer.compare(b1.rawPayload, JPEG_A)).not.toBe(0)
+    expect(double.calls.length).toBe(2) // A cold + B cold; A repeat added none
+  })
+
+  it('404s a URL stamped with another session namespace instead of serving this session bytes', async () => {
+    const { get, cookieB } = twoSessions()
+    const res = await get(cookieB, 'NS-A')
+    expect(res.statusCode).toBe(404)
+    expect(Buffer.compare(res.rawPayload, JPEG_A)).not.toBe(0)
+  })
+
+  it('a session with no side entry never falls back to another session asset metadata', async () => {
+    const { app, double, cookieA } = twoSessions()
+    const cookieC = app.sessions.createSession({ sid: 'SID-C', cacheNs: 'NS-C' })
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/thumb/${ITEM_ID}/${CACHE_KEY}/sm?ns=NS-C`,
+      headers: { cookie: `${SESSION_COOKIE}=${cookieC}` },
+    })
+    expect(res.statusCode).toBe(404)
+    expect(double.calls.length).toBe(0)
+    // cookieA only documents that the warmed session is untouched by C.
+    expect(cookieA).toBeTruthy()
   })
 })
 

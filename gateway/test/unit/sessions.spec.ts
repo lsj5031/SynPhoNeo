@@ -11,7 +11,21 @@ describe('SessionStore', () => {
   it('creates and resolves a signed session cookie', () => {
     const store = new SessionStore('test-secret-placeholder')
     const cookie = store.createSession({ sid: 'SIDVAL', did: 'DIDVAL' })
-    expect(store.resolveSession(cookie)).toEqual({ sid: 'SIDVAL', did: 'DIDVAL' })
+    const resolved = store.resolveSession(cookie)
+    expect(resolved).toMatchObject({ sid: 'SIDVAL', did: 'DIDVAL' })
+    // Opaque per-session cache namespace (audit issue 2) — never the NAS sid.
+    expect(typeof resolved?.cacheNs).toBe('string')
+    expect(resolved?.cacheNs).not.toBe('')
+    expect(resolved?.cacheNs).not.toBe('SIDVAL')
+  })
+
+  it('gives every session its own cache namespace (audit issue 2)', () => {
+    const store = new SessionStore('s')
+    const a = store.resolveSession(store.createSession({ sid: 'S1' }))?.cacheNs
+    const b = store.resolveSession(store.createSession({ sid: 'S1' }))?.cacheNs
+    expect(a).toBeDefined()
+    expect(b).toBeDefined()
+    expect(a).not.toBe(b)
   })
 
   it('rejects tampered payloads, garbage, and foreign secrets', () => {

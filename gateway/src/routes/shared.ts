@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { Space } from '../dto.js'
 import { GatewayError, NasApiError } from '../errors.js'
-import { SESSION_COOKIE, parseCookies, type SessionData } from '../sessions.js'
+import { SESSION_COOKIE, parseCookies, type ResolvedSession } from '../sessions.js'
 
 /**
  * Shared helpers for the data endpoints: the session guard, the space→API
@@ -11,7 +11,7 @@ import { SESSION_COOKIE, parseCookies, type SessionData } from '../sessions.js'
  */
 
 /** Resolves the gateway session or throws the 401 envelope (no NAS call). */
-export function requireSession(app: FastifyInstance, request: FastifyRequest): SessionData {
+export function requireSession(app: FastifyInstance, request: FastifyRequest): ResolvedSession {
   const cookies = parseCookies(request.headers.cookie)
   const session = app.sessions.resolveSession(cookies[SESSION_COOKIE])
   if (session === null) throw new GatewayError(401, '登录已过期，请重新登录')

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../src/config.js'
 import { DsmClient } from '../../../src/dsm/client.js'
 import { buildApp } from '../../../src/server.js'
-import { DID_COOKIE, SESSION_COOKIE } from '../../../src/sessions.js'
+import { CNS_COOKIE, DID_COOKIE, SESSION_COOKIE } from '../../../src/sessions.js'
 import {
   captureLogs,
   createTransportDouble,
@@ -52,7 +52,7 @@ async function injectLogin(
 }
 
 describe('POST /api/login (VAL-AUTH-003)', () => {
-  it('returns exactly 204, empty body, one HttpOnly session cookie, no secrets anywhere', async () => {
+  it('returns exactly 204, empty body, an HttpOnly session cookie + a readable cache namespace, no secrets anywhere', async () => {
     const { app } = appWith([OK_LOGIN])
     const res = await injectLogin(app, { account: 'acct', password: 'pw' })
 
@@ -60,9 +60,16 @@ describe('POST /api/login (VAL-AUTH-003)', () => {
     expect(res.body).toBe('')
 
     const cookies = setCookies(res)
-    expect(cookies).toHaveLength(1)
-    expect(cookies[0]).toMatch(/^spn_session=/)
-    expect(cookies[0]).toContain('HttpOnly')
+    expect(cookies).toHaveLength(2)
+    const session = cookies.find((c) => c.startsWith(`${SESSION_COOKIE}=`))
+    const cns = cookies.find((c) => c.startsWith(`${CNS_COOKIE}=`))
+    expect(session).toBeDefined()
+    expect(session).toContain('HttpOnly')
+    // The per-session cache namespace is JS-readable by design so the browser
+    // can stamp it onto thumbnail URLs (audit issue 2); it is opaque and
+    // grants no access on its own.
+    expect(cns).toBeDefined()
+    expect(cns).not.toContain('HttpOnly')
 
     // The NAS sid never reaches the browser (VAL-AUTH-017/VAL-GW-026):
     const flat = res.body + JSON.stringify(res.headers)
@@ -79,7 +86,9 @@ describe('POST /api/login (VAL-AUTH-003)', () => {
     expect(didCookie).toContain('Max-Age=2592000')
 
     const withoutRemember = await injectLogin(app, { account: 'acct', password: 'pw' })
-    expect(setCookies(withoutRemember)).toHaveLength(1)
+    const without = setCookies(withoutRemember)
+    expect(without.find((c) => c.startsWith(`${DID_COOKIE}=`))).toBeUndefined()
+    expect(without).toHaveLength(2) // session + cache namespace, no did cookie
   })
 
   it('sends the VERIFIED login recipe: v6, format=sid, NO session param, device fields', async () => {

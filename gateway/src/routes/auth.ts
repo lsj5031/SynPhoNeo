@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { GatewayError, VALIDATION_COPY } from '../errors.js'
 import {
+  CNS_COOKIE,
   DID_COOKIE,
   DID_COOKIE_MAX_AGE,
   SESSION_COOKIE,
@@ -45,7 +47,14 @@ export default async function authRoutes(app: FastifyInstance): Promise<void> {
 
     // VAL-AUTH-023: a presented session is replaced, not accumulated.
     app.sessions.destroySession(cookies[SESSION_COOKIE])
-    const cookies_out = [serializeCookie(SESSION_COOKIE, app.sessions.createSession({ sid, did }))]
+    // Per-session cache namespace (audit issue 2): an opaque token the browser
+    // stamps onto thumbnail URLs so an account switch cannot reuse another
+    // account's browser-cached image. Readable by JS (not a credential).
+    const cacheNs = randomBytes(12).toString('base64url')
+    const cookies_out = [
+      serializeCookie(SESSION_COOKIE, app.sessions.createSession({ sid, did, cacheNs })),
+      serializeCookie(CNS_COOKIE, cacheNs, { httpOnly: false }),
+    ]
     if (remember && did !== undefined) {
       cookies_out.push(
         serializeCookie(DID_COOKIE, app.sessions.signRememberCookie(did), { maxAge: DID_COOKIE_MAX_AGE }),
@@ -70,7 +79,10 @@ export default async function authRoutes(app: FastifyInstance): Promise<void> {
       }
       app.sessions.destroySession(cookies[SESSION_COOKIE])
     }
-    reply.header('set-cookie', serializeCookie(SESSION_COOKIE, '', { expire: true }))
+    reply.header('set-cookie', [
+      serializeCookie(SESSION_COOKIE, '', { expire: true }),
+      serializeCookie(CNS_COOKIE, '', { expire: true, httpOnly: false }),
+    ])
     request.log.info({ event: 'auth.logout', result: 'ok' }, 'auth.logout')
     return reply.code(204).send()
   })

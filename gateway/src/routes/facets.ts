@@ -1,16 +1,19 @@
 import type { FastifyInstance } from 'fastify'
-import type { SessionData } from '../sessions.js'
+import { FacetCache } from '../caches.js'
+import type { ResolvedSession } from '../sessions.js'
 import { emptyFacets, mapFacets } from '../mapping/facets.js'
 import { API, apiFor, requireSession, spaceOf, withSharedGrace } from './shared.js'
 
 /**
  * GET /api/facets?space= (PRD §8.3) — Facets DTO incl. hasRating, cached per
- * space for FACET_TTL seconds (PRD §6.4, default 600; VAL-GW-015: two calls
- * within the window → exactly one Search.Filter list NAS call).
+ * SESSION namespace + space for FACET_TTL seconds (PRD §6.4, default 600;
+ * VAL-GW-015: two calls within the window → exactly one Search.Filter list
+ * NAS call). The session namespace keeps one account's facets out of another
+ * account's cache (audit issue 2).
  */
 
 export default async function facetRoutes(app: FastifyInstance): Promise<void> {
-  async function loadFacets(session: SessionData, space: 'personal' | 'shared') {
+  async function loadFacets(session: ResolvedSession, space: 'personal' | 'shared') {
     return withSharedGrace(space, () => emptyFacets(), async () => {
       // Sequential: the list-class semaphore caps NAS concurrency at 2, and
       // the facet payload needs both calls before the DTO is complete. The
@@ -40,6 +43,6 @@ export default async function facetRoutes(app: FastifyInstance): Promise<void> {
     // Cache hit OR join an in-flight load OR run `loadFacets` exactly once
     // per space (single-flight, misc-gateway-nits #4). The graceful
     // shared-empty shape caches too — the TTL bounds staleness.
-    return app.facets.getOrLoad(space, () => loadFacets(session, space))
+    return app.facets.getOrLoad(FacetCache.key(session.cacheNs, space), () => loadFacets(session, space))
   })
 }

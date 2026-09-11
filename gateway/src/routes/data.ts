@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { assetSideKey } from '../assetSideCache.js'
 import { NasBadResponseError } from '../errors.js'
 import { BucketCache } from '../caches.js'
 import { mapAssetRow } from '../mapping/asset.js'
@@ -50,8 +51,9 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
     const session = requireSession(app, request)
     const filter = normalizeFilter(request.body)
 
-    // Cache key = the normalized Filter (includes q in keyword mode).
-    return app.buckets.run(BucketCache.key(filter), () =>
+    // Cache key = session namespace + the normalized Filter (includes q in
+    // keyword mode) — two accounts never share bucket counts (audit issue 2).
+    return app.buckets.run(BucketCache.key(session.cacheNs, filter), () =>
       withSharedGrace(filter.space, () => [], async () => {
         if (isKeywordMode(filter)) {
           const count = await app.dsm.call(
@@ -127,7 +129,7 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
       const rows = listOf(await call)
       return rows.map((row) => {
         const { asset, side } = mapAssetRow(row)
-        if (side !== undefined) app.recentAssets.remember(asset.id, side)
+        if (side !== undefined) app.recentAssets.remember(assetSideKey(session.cacheNs, asset.id), side)
         return asset
       })
     })

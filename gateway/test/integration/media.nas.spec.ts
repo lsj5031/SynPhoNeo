@@ -131,7 +131,7 @@ d('gateway media proxy against the REAL NAS (seeded 20k library)', () => {
     for (const size of ['sm', 'm', 'xl'] as const) {
       const res = await get(`/api/thumb/${photo?.id}/${photo?.cacheKey}/${size}`)
       expect(res.statusCode, size).toBe(200)
-      expect(res.headers['cache-control'], size).toBe('public, max-age=31536000, immutable')
+      expect(res.headers['cache-control'], size).toBe('private, max-age=31536000, immutable')
       expect(String(res.headers['content-type']).startsWith('image/'), size).toBe(true)
       expect(res.rawPayload.length, size).toBeGreaterThan(1000)
       // JPEG magic:

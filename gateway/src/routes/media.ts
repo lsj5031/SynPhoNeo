@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
+import { assetSideKey } from '../assetSideCache.js'
 import { GatewayError, SessionExpiredError } from '../errors.js'
 import { API, pathId, requireSession } from './shared.js'
 
@@ -16,7 +17,13 @@ import { API, pathId, requireSession } from './shared.js'
  * sniffed.
  */
 
-const IMMUTABLE = 'public, max-age=31536000, immutable'
+/**
+ * Thumb bytes are immutable for a given (session, item, cacheKey, size) but
+ * belong to ONE account: `private` keeps shared/proxy caches from reusing
+ * them, and the session-scoped `?ns=` token keeps a shared browser from
+ * reusing a previous account's image (audit issue 2).
+ */
+const IMMUTABLE = 'private, max-age=31536000, immutable'
 const THUMB_NOT_FOUND_COPY = '缩略图不存在或未就绪'
 const ORIGINAL_NOT_FOUND_COPY = '原文件不存在'
 const VIDEO_NOT_FOUND_COPY = '视频无法播放'
@@ -63,11 +70,18 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     const itemId = pathId(id)
     const size = thumbSize(rawSize)
     if (cacheKey === '') throw new GatewayError(400, '无效的 cacheKey')
+    // A URL stamped with another session's namespace is stale (e.g. after an
+    // account switch): 404 instead of serving this session's bytes under it.
+    const ns = (request.query as Record<string, unknown>).ns
+    if (ns !== undefined && ns !== session.cacheNs) {
+      throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
+    }
 
     // Validation order is the security/behavior contract: size + id shape
     // (400) → side-cache presence + cacheKey match + readiness (404, zero NAS
-    // calls) → only then the NAS proxy (VAL-GW-019/020/029).
-    const side = app.recentAssets.lookup(itemId)
+    // calls) → only then the NAS proxy (VAL-GW-019/020/029). The side cache is
+    // session-scoped, so one account's page response never answers another's.
+    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, itemId))
     if (side === undefined) throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
     if (cacheKey !== side.cacheKey) {
       throw new GatewayError(404, '缩略图地址已过期，请刷新后重试')
@@ -75,25 +89,29 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     if (side.thumb[size] !== true) throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
 
     // D33: validated thumb bytes go through a byte-bounded LRU keyed
-    // itemId:size:cacheKey — a hit makes ZERO NAS calls and holds no
-    // semaphore (the cold-cache first-viewport floor, VAL-PERF-001/005/006).
+    // cacheNs:itemId:size:cacheKey — a hit makes ZERO NAS calls and holds no
+    // semaphore (the cold-cache first-viewport floor, VAL-PERF-001/005/006);
+    // the session namespace keeps two accounts' bytes apart (audit issue 2).
     // Only loader SUCCESS is cached: envelopes/404s throw and retry next call.
-    const thumb = await app.thumbCache.getOrLoad(`${itemId}:${size}:${side.cacheKey}`, async () => {
-      const bytes = await app.dsm.callBinary(
-        API.thumb,
-        'get',
-        { id: itemId, cache_key: side.cacheKey, type: 'unit', size },
-        { sid: session.sid },
-      )
-      const env = sniffEnvelope(bytes.body)
-      if (env !== null && env.success !== true) throwForEnvelope(env, THUMB_NOT_FOUND_COPY)
-      if (bytes.statusCode !== 200 || !(bytes.contentType ?? '').startsWith('image/')) {
-        // D20: NAS thumbnail failures are text/html — always the clean 404
-        // (includes the sub-240px-original 404 even when the DTO said ready, D27).
-        throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
-      }
-      return { body: bytes.body, contentType: bytes.contentType ?? 'image/jpeg' }
-    })
+    const thumb = await app.thumbCache.getOrLoad(
+      `${session.cacheNs}:${itemId}:${size}:${side.cacheKey}`,
+      async () => {
+        const bytes = await app.dsm.callBinary(
+          API.thumb,
+          'get',
+          { id: itemId, cache_key: side.cacheKey, type: 'unit', size },
+          { sid: session.sid },
+        )
+        const env = sniffEnvelope(bytes.body)
+        if (env !== null && env.success !== true) throwForEnvelope(env, THUMB_NOT_FOUND_COPY)
+        if (bytes.statusCode !== 200 || !(bytes.contentType ?? '').startsWith('image/')) {
+          // D20: NAS thumbnail failures are text/html — always the clean 404
+          // (includes the sub-240px-original 404 even when the DTO said ready, D27).
+          throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
+        }
+        return { body: bytes.body, contentType: bytes.contentType ?? 'image/jpeg' }
+      },
+    )
     reply.type(thumb.contentType)
     reply.header('cache-control', IMMUTABLE)
     return reply.send(thumb.body)
@@ -104,7 +122,7 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string }
     const itemId = pathId(id)
 
-    const side = app.recentAssets.lookup(itemId)
+    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, itemId))
     if (side === undefined) throw new GatewayError(404, ORIGINAL_NOT_FOUND_COPY)
 
     // D24: Download keys on unit_id (cache_key optional) — original bytes work
@@ -138,7 +156,7 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string }
     const itemId = pathId(id)
 
-    const side = app.recentAssets.lookup(itemId)
+    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, itemId))
     if (side === undefined) throw new GatewayError(404, VIDEO_NOT_FOUND_COPY)
 
     // PRD §5.6 fallback mechanic (API_MAP §4.5): Streaming FIRST — on this

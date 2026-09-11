@@ -84,6 +84,32 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     expect(filterCalls[1]?.api).toBe('SYNO.FotoTeam.Search.Filter')
   })
 
+  it('caches facets per SESSION, not per space (audit issue 2)', async () => {
+    const double = createTransportDouble()
+    double.enqueue(
+      { kind: 'json', envelope: { success: true, data: facetsFixture } },
+      { kind: 'json', envelope: { success: true, data: folderFixture } },
+      { kind: 'json', envelope: { success: true, data: facetsFixture } },
+      { kind: 'json', envelope: { success: true, data: folderFixture } },
+    )
+    const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
+    const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
+    const app = buildApp(config, { dsm })
+    const cookieA = app.sessions.createSession({ sid: 'SID-A', cacheNs: 'NS-A' })
+    const cookieB = app.sessions.createSession({ sid: 'SID-B', cacheNs: 'NS-B' })
+    const inject = (cookie: string) =>
+      app.inject({
+        method: 'GET',
+        url: '/api/facets?space=personal',
+        headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+      })
+    await inject(cookieA)
+    await inject(cookieA) // A repeats: cache hit, no further NAS call
+    await inject(cookieB) // B must NOT reuse A's cached facets
+    const filterCalls = callsOf(double).filter((c) => c.api.endsWith('Search.Filter'))
+    expect(filterCalls.length).toBe(2) // one cold load per SESSION
+  })
+
   it('FACET_TTL expiry refetches (class semantics: expired entries drop)', async () => {
     const cache = new FacetCache(20)
     const value = { person: [], camera: [], lens: [], tag: [], hasRating: true }
