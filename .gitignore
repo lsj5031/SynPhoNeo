@@ -7,6 +7,8 @@ build/
 
 # test output
 coverage/
+test-results/
+playwright-report/
 
 # logs
 *.log

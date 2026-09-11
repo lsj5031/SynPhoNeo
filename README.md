@@ -36,6 +36,38 @@ pnpm test
 Login with the DSM account of the target Photos library; TOTP applies if the
 account enforces 2FA (「记住此设备」 keeps the browser OTP-free for 30 days).
 
+## End-to-end (browser) tests
+
+A committed Playwright suite drives the REAL surface (the gateway behind the
+vite dev server, or the built single-port server) and asserts against visible
+results and failed requests: login, session expiry / inline re-login, logout,
+filter apply/clear (including the debounce-dismissal case), shared-space
+switching and the authenticated timeline boot. It supersedes the former
+placeholder `web/test/integration/smoke.spec.ts`.
+
+It needs the real gateway running behind the web server and a live NAS session,
+so every spec SKIPS when no credentials are present — the default `pnpm test`
+stays credential-free (CI-safe).
+
+```sh
+# Both dev servers must be running (see above) and the gateway reachable.
+set -a; . ./.env.nas; set +a
+E2E_NAS_ACCOUNT="$NAS_ACCOUNT" \
+E2E_NAS_PASSWORD="$NAS_PASSWORD" \
+  pnpm --filter synphoneo-web test:e2e
+```
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `E2E_WEB_URL` | Surface under test | `http://localhost:3101` |
+| `E2E_NAS_ACCOUNT` / `E2E_NAS_PASSWORD` | Required to run (absent → every spec skips) | — |
+| `E2E_NAS_OTP` | Explicit two-step code; otherwise generated from `NAS_TOTP_SECRET` | — |
+| `E2E_NAS_ACCOUNT_2` / `E2E_NAS_PASSWORD_2` | Optional second account for the account-switch journey | — |
+| `E2E_CHROME_PATH` | Browser binary override (defaults to the system Google Chrome — no Playwright download) | system Chrome |
+
+One DSM login per campaign (a worker-scoped fixture logs in once and reuses the
+session), per the account-protection discipline in `docs/PERF.md`.
+
 ## Docker run
 
 Build the image (verified with the colima daemon):
