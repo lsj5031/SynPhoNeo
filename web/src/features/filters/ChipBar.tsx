@@ -5,6 +5,7 @@ import { appActions, appStore, useAppStore } from '../../app/store'
 import { hasAnyCondition } from './conditions'
 import { getCachedFacets, loadFacets, subscribeFacets } from './facetsCache'
 import { DatePopover, FolderPopover, RatingPopover, SearchDimensionPopover } from './DimensionPopovers'
+import { flushPopoverDraft } from './popover'
 
 /**
  * Filter chip bar (PRD §7.3): one button per available dimension — a
@@ -124,9 +125,12 @@ export function ChipBar() {
     if (facets !== null && space === 'personal') appActions.reconcileFacetConditions(facets)
   }, [facets, space])
 
-  // Closing discards pending drafts (VAL-FLT-009) and unregisters the
-  // lightbox-stacking dismiss (VAL-LB-022).
+  // Closing FLUSHES a pending debounced check (audit issue 4: a check applies
+  // without a confirm button, so dismissing it must not silently drop it) and
+  // unregisters the lightbox-stacking dismiss (VAL-LB-022). A context change
+  // (space switch/sign-out) cancels the draft instead of flushing it.
   const close = (): void => {
+    flushPopoverDraft()
     setOpen(null)
     setAnchor(null)
     registerOpenPopover(null)

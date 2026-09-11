@@ -217,22 +217,84 @@ describe('filter chip bar', () => {
     }
   })
 
-  it('click-outside closes without applying a pending draft; re-open does not refetch (VAL-FLT-009)', async () => {
+  it('click-outside keeps a pending check; re-open does not refetch (VAL-FLT-009, audit issue 4)', async () => {
     render(<ChipBar />)
     fireEvent.click(screen.getByRole('button', { name: '相机' }))
     await waitFor(() => expect(screen.getByRole('option', { name: /ILCE-7M4/ })).toBeTruthy())
     expect(getFacetsMock).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('option', { name: /ILCE-7M4/ }))
-    // Close via click-outside BEFORE the 300ms debounce fires.
+    // Close via click-outside BEFORE the 300ms debounce fires — the check is
+    // flushed, not dropped (a check applies without a confirm button).
     act(() => {
       document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
     })
     expect(document.querySelector('.filter-popover')).toBeNull()
-    expect(appStore.getState().cameraIds).toEqual([])
-    // Re-open the same popover: zero new facet requests (session cache).
-    fireEvent.click(screen.getByRole('button', { name: '相机' }))
+    expect(appStore.getState().cameraIds).toEqual([182])
+    // Re-open the same popover (the trigger now carries its count badge):
+    // zero new facet requests (session cache).
+    fireEvent.click(screen.getByRole('button', { name: '相机 1' }))
     await waitFor(() => expect(screen.getByRole('option', { name: /ILCE-7M4/ })).toBeTruthy())
     expect(getFacetsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rapid checks then dismissal commit once, not twice (audit issue 4)', async () => {
+    render(<ChipBar />)
+    fireEvent.click(screen.getByRole('button', { name: '相机' }))
+    await waitFor(() => expect(screen.getByRole('option', { name: /ILCE-7M4/ })).toBeTruthy())
+    fireEvent.click(screen.getByRole('option', { name: /ILCE-7M4/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Canon EOS R6/ }))
+    expect(appStore.getState().cameraIds).toEqual([]) // still inside the debounce
+    act(() => {
+      document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    })
+    expect(appStore.getState().cameraIds).toEqual([182, 180])
+  })
+
+  it('switching space drops a pending check instead of applying it (audit issue 4)', async () => {
+    vi.useFakeTimers()
+    try {
+      render(<ChipBar />)
+      fireEvent.click(screen.getByRole('button', { name: '相机' }))
+      await act(async () => {})
+      fireEvent.click(screen.getByRole('option', { name: /ILCE-7M4/ }))
+      act(() => {
+        appStore.setState(() => ({ space: 'shared' }))
+      })
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(appStore.getState().cameraIds).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('sign-out teardown drops a pending check (audit issue 4)', async () => {
+    vi.useFakeTimers()
+    try {
+      const view = render(<ChipBar />)
+      fireEvent.click(screen.getByRole('button', { name: '相机' }))
+      await act(async () => {})
+      fireEvent.click(screen.getByRole('option', { name: /ILCE-7M4/ }))
+      act(() => view.unmount())
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(appStore.getState().cameraIds).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a debounced date edit survives dismissal (audit issue 4)', async () => {
+    render(<ChipBar />)
+    fireEvent.click(screen.getByRole('button', { name: '日期' }))
+    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2024-03-01' } })
+    expect(appStore.getState().dateFrom).toBeNull() // still inside the debounce
+    act(() => {
+      document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    })
+    expect(appStore.getState().dateFrom).toBe(Date.UTC(2024, 2, 1) / 1000)
   })
 
   it('shows exactly 3 gray placeholder rows while facets load, no spinner (VAL-FLT-010)', async () => {

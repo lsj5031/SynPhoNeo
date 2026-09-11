@@ -14,6 +14,39 @@ export const POPOVER_WIDTH = 320
 export const POPOVER_MAX_HEIGHT = 480
 export const ROW_HEIGHT = 40
 
+/**
+ * Pending-draft registry for the open dimension popover (audit issue 4).
+ *
+ * A check applies WITHOUT a confirm button (PRD §7.3 检查即生效, 300ms
+ * debounce), so an ordinary dismissal — click-outside, Esc, lightbox open —
+ * must FLUSH the pending draft instead of discarding it. Only a context
+ * change (space switch, sign-out teardown) may CANCEL it: a stale selection
+ * must never leak into another space or session. The popover body registers
+ * its controls here; the chip bar owns the explicit close path.
+ */
+export interface PopoverDraftControls {
+  /** Commit a pending draft now (ordinary dismissal). No-op when clean. */
+  flush: () => void
+  /** Drop a pending draft without committing (context change). */
+  cancel: () => void
+}
+
+let draftControls: PopoverDraftControls | null = null
+
+export function registerPopoverDraft(controls: PopoverDraftControls | null): void {
+  draftControls = controls
+}
+
+/** Commit the open popover's pending draft (chip-bar close / lightbox open). */
+export function flushPopoverDraft(): void {
+  draftControls?.flush()
+}
+
+/** Drop the open popover's pending draft (space switch / sign-out). */
+export function cancelPopoverDraft(): void {
+  draftControls?.cancel()
+}
+
 /** One row of a dimension list (already DTO-shaped by the dimension popover). */
 export interface FacetRow {
   id: number

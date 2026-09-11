@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { thumbUrl } from '../../api/client'
 import type { Facets } from '../../api/types'
 import { appActions, useAppStore } from '../../app/store'
@@ -10,47 +10,86 @@ import {
   secondsToDateInput,
   type ConditionDimension,
 } from './conditions'
-import { FilterPopover, SearchableList, type FacetRow } from './popover'
+import { FilterPopover, registerPopoverDraft, SearchableList, type FacetRow } from './popover'
 import { loadFacets } from './facetsCache'
 
 /**
  * Dimension popover bodies (PRD §7.3): checked rows apply AFTER a 300ms
  * debounce — no immediate request, no 确定 button (VAL-FLT-008); rapid checks
- * coalesce into one commit. Closing discards a pending (not-yet-committed)
- * draft (VAL-FLT-009: click-outside dismisses without applying anything new).
+ * coalesce into one commit. A check is never confirmed by a button, so an
+ * ordinary dismissal (click-outside/Esc/lightbox) FLUSHES the pending draft
+ * (2026-09-10 audit issue 4); only a context change — space switch or
+ * sign-out teardown — cancels it, so a stale selection never leaks into
+ * another space/session.
  */
 
 const APPLY_DEBOUNCE_MS = 300
 
-/** Draft selection + 300ms debounced commit to the store. */
-function useDimensionDraft(dimension: ConditionDimension, committed: number[]): {
+/**
+ * Draft selection + 300ms debounced commit to the store. `contextKey` names
+ * the surrounding context (space) whose change invalidates a pending draft.
+ */
+function useDimensionDraft(
+  dimension: ConditionDimension,
+  committed: number[],
+  contextKey: unknown,
+): {
   draft: ReadonlySet<number>
   toggle: (id: number) => void
+  flush: () => void
+  cancel: () => void
 } {
   const [draft, setDraft] = useState<number[]>(committed)
   const draftRef = useRef(draft)
   draftRef.current = draft
+  const committedRef = useRef(committed)
+  committedRef.current = committed
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  useEffect(() => () => {
-    // Close/unmount discards a pending draft (VAL-FLT-009).
-    if (timerRef.current !== null) clearTimeout(timerRef.current)
+  const cancel = useCallback((): void => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
   }, [])
 
+  const commit = useCallback((): void => {
+    timerRef.current = null
+    const next = draftRef.current
+    const base = committedRef.current
+    // Toggled on then off within the window: nothing to apply.
+    if (next.length === base.length && next.every((id, index) => id === base[index])) return
+    appActions.setCondition(dimension, next)
+  }, [dimension])
+
+  const flush = useCallback((): void => {
+    if (timerRef.current === null) return
+    clearTimeout(timerRef.current)
+    commit()
+  }, [commit])
+
+  // A context change (space switch) or teardown (sign-out unmount) drops a
+  // pending draft without applying it.
+  useEffect(() => () => cancel(), [contextKey, cancel])
+
   function toggle(id: number): void {
-    setDraft((prev) => {
-      const next = prev.includes(id) ? prev.filter((entry) => entry !== id) : [...prev, id]
-      draftRef.current = next
-      return next
-    })
-    if (timerRef.current !== null) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null
-      appActions.setCondition(dimension, draftRef.current)
-    }, APPLY_DEBOUNCE_MS)
+    const base = draftRef.current
+    const next = base.includes(id) ? base.filter((entry) => entry !== id) : [...base, id]
+    draftRef.current = next
+    setDraft(next)
+    cancel()
+    timerRef.current = setTimeout(commit, APPLY_DEBOUNCE_MS)
   }
 
-  return { draft: useMemo(() => new Set(draft), [draft]), toggle }
+  return { draft: useMemo(() => new Set(draft), [draft]), toggle, flush, cancel }
+}
+
+/** Register the open popover's draft controls for the chip bar's close path. */
+function usePopoverDraftControls(flush: () => void, cancel: () => void): void {
+  useEffect(() => {
+    registerPopoverDraft({ flush, cancel })
+    return () => registerPopoverDraft(null)
+  }, [flush, cancel])
 }
 
 /** Facet list rows → FacetRow (cover only for person/album — never fabricated). */
@@ -85,9 +124,11 @@ export function SearchDimensionPopover({ anchor, onClose, dimension, committed }
   const [facets, setFacets] = useState<Facets | null>(null)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const { draft, toggle } = useDimensionDraft(conditionKey(dimension), committed)
-  // Popovers list the ACTIVE space's facet values (VAL-EX-008/012).
+  // Popovers list the ACTIVE space's facet values (VAL-EX-008/012); a space
+  // switch invalidates a pending draft instead of applying it.
   const space = useAppStore((state) => state.space)
+  const { draft, toggle, flush, cancel } = useDimensionDraft(conditionKey(dimension), committed, space)
+  usePopoverDraftControls(flush, cancel)
 
   useEffect(() => {
     let active = true
@@ -252,7 +293,8 @@ export function RatingPopover({
   onClose: () => void
   committed: number[]
 }) {
-  const { draft, toggle } = useDimensionDraft('ratings', committed)
+  const { draft, toggle, flush, cancel } = useDimensionDraft('ratings', committed, 'ratings')
+  usePopoverDraftControls(flush, cancel)
   const rows: FacetRow[] = RATING_VALUES.map((value) => ({ id: value, name: String(value) }))
   return (
     <FilterPopover anchor={anchor} onClose={onClose}>
@@ -285,25 +327,40 @@ export function DatePopover({
   const [draftFrom, setDraftFrom] = useState<string>(secondsToDateInput(from))
   const [draftTo, setDraftTo] = useState<string>(secondsToDateInput(to))
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const draftRef = useRef({ from: secondsToDateInput(from), to: secondsToDateInput(to) })
 
-  useEffect(() => () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current)
+  const cancel = useCallback((): void => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
   }, [])
 
-  function commit(nextFrom: string, nextTo: string): void {
+  const commit = useCallback((nextFrom: string, nextTo: string): void => {
     // Empty/invalid input → null clears that side; both empty = no date
     // condition.
+    timerRef.current = null
     appActions.setDateRange(dateInputToSeconds(nextFrom), dateInputToSeconds(nextTo))
-  }
+  }, [])
+
+  const flush = useCallback((): void => {
+    if (timerRef.current === null) return
+    clearTimeout(timerRef.current)
+    const latest = draftRef.current
+    commit(latest.from, latest.to)
+  }, [commit])
+
+  // A pending date edit is applied on an ordinary dismissal (audit issue 4)
+  // and dropped on teardown (sign-out unmount).
+  useEffect(() => () => cancel(), [cancel])
+  usePopoverDraftControls(flush, cancel)
 
   function schedule(nextFrom: string, nextTo: string): void {
+    draftRef.current = { from: nextFrom, to: nextTo }
     setDraftFrom(nextFrom)
     setDraftTo(nextTo)
-    if (timerRef.current !== null) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null
-      commit(nextFrom, nextTo)
-    }, APPLY_DEBOUNCE_MS)
+    cancel()
+    timerRef.current = setTimeout(() => commit(nextFrom, nextTo), APPLY_DEBOUNCE_MS)
   }
 
   return (

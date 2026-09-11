@@ -4,6 +4,7 @@ import { pushOverlay } from './overlays'
 import { appActions, useAppStore } from './store'
 import { showToast } from '../ui/Toast'
 import { ChipBar } from '../features/filters/ChipBar'
+import { cancelPopoverDraft } from '../features/filters/popover'
 
 /**
  * Fixed 48px top bar (PRD §7.1), left→right: view switch (时间线 / 文件夹),
@@ -65,6 +66,9 @@ export function SpaceSwitch() {
         type="button"
         className={space === 'personal' ? 'is-active' : ''}
         aria-pressed={space === 'personal'}
+        // Switching space is a context change: drop an open popover's pending
+        // draft rather than committing it into the other space (audit issue 4).
+        onPointerDown={() => cancelPopoverDraft()}
         onClick={() => appActions.setSpace('personal')}
       >
         个人
@@ -73,6 +77,7 @@ export function SpaceSwitch() {
         type="button"
         className={space === 'shared' ? 'is-active' : ''}
         aria-pressed={space === 'shared'}
+        onPointerDown={() => cancelPopoverDraft()}
         onClick={() => appActions.setSpace('shared')}
       >
         共享
