@@ -66,6 +66,20 @@ describe('remember-state persistence', () => {
     expect(loaded?.cameraIds).toEqual([])
   })
 
+  it('drops a restored albumIds slice (D31) but keeps the other facet ids', () => {
+    // The album dimension is hidden on this DSM build and the gateway hard-
+    // 400s a non-empty albumIds — a restored value could never render a chip
+    // yet would fail every buckets/items call (web-session-restore).
+    localStorage.setItem(
+      REMEMBER_KEY,
+      JSON.stringify({ albumIds: [9], cameraIds: [182], tagIds: [3] }),
+    )
+    const loaded = loadRemembered()
+    expect(loaded?.albumIds).toEqual([])
+    expect(loaded?.cameraIds).toEqual([182])
+    expect(loaded?.tagIds).toEqual([3])
+  })
+
   it('offsetToY maps a global offset to its cell top', () => {
     // Section 0: top 0, header 28 → offset 0 at y=28; offset 5 (row 1) at 28+162.
     expect(offsetToY(layout, 0)).toBe(28)

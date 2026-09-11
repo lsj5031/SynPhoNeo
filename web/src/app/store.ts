@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { Space } from '../api/types'
+import type { Facets, Space } from '../api/types'
 import { createStore } from './createStore'
 import { clearRemembered, loadRemembered } from './remember'
 import { clearSessionHint, readSessionHint, writeSessionHint } from '../features/auth/sessionHint'
@@ -105,6 +105,9 @@ function readAccountName(): string | null {
  */
 const remembered = loadRemembered()
 
+/** One-shot guard for appActions.reconcileFacetConditions (web-session-restore). */
+let reconciled = false
+
 const store = createStore<AppState>({
   view: remembered?.view ?? 'timeline',
   density: remembered?.density ?? 160,
@@ -208,6 +211,35 @@ export const appActions = {
   },
   setTotalCount(totalCount: number | null): void {
     store.setState(() => ({ totalCount }))
+  },
+  /**
+   * Facet reconciliation (web-session-restore, runs ONCE per session): the
+   * boot-restored condition ids may reference facet entries that no longer
+   * exist (older session, library change, hidden dimension). Such an id can
+   * never render a chip (ChipBar looks names up in facets) and cannot be
+   * removed through the UI — while still poisoning every buckets/items call
+   * (observed: restored tagIds → NAS 120; restored albumIds → D31 400).
+   * When the personal facets land, drop every facet-backed committed id that
+   * is missing from its facet list; a fully-absent facet key (D31 album)
+   * drops the whole dimension. Runs on the boot space only (个人, VAL-EX-011)
+   * — 共享's honest-empty facets must never clear personal conditions.
+   */
+  reconcileFacetConditions(facets: Facets): void {
+    if (reconciled) return
+    reconciled = true
+    const keepKnown = (key: 'person' | 'album' | 'camera' | 'lens' | 'tag', ids: number[]): number[] => {
+      const entries = (facets as unknown as Record<string, unknown>)[key]
+      if (!Array.isArray(entries)) return [] // key hidden (e.g. D31 album) — drop all
+      const known = new Set(entries.map((entry) => (entry as { id: number }).id))
+      return ids.filter((id) => known.has(id))
+    }
+    store.setState((prev) => ({
+      personIds: keepKnown('person', prev.personIds),
+      albumIds: keepKnown('album', prev.albumIds),
+      cameraIds: keepKnown('camera', prev.cameraIds),
+      lensIds: keepKnown('lens', prev.lensIds),
+      tagIds: keepKnown('tag', prev.tagIds),
+    }))
   },
   setAccountName(accountName: string | null): void {
     try {

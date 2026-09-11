@@ -117,6 +117,12 @@ export function ChipBar() {
     // on a possibly unmounted bar needed.
     void loadFacets(space).catch(() => {})
   }, [space])
+  // web-session-restore: the boot-restored condition ids may reference facet
+  // entries that no longer exist — drop them once the boot space's facets
+  // land (one-shot, personal only; see appActions.reconcileFacetConditions).
+  useEffect(() => {
+    if (facets !== null && space === 'personal') appActions.reconcileFacetConditions(facets)
+  }, [facets, space])
 
   // Closing discards pending drafts (VAL-FLT-009) and unregisters the
   // lightbox-stacking dismiss (VAL-LB-022).

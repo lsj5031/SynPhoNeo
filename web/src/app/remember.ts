@@ -101,7 +101,10 @@ export function loadRemembered(): RememberedState | null {
     view: isView(p.view) ? p.view : DEFAULTS.view,
     density: isDensity(p.density) ? p.density : DEFAULTS.density,
     keyword: typeof p.keyword === 'string' ? p.keyword : DEFAULTS.keyword,
-    albumIds: numberArray(p.albumIds),
+    // D31: the album dimension is hidden on this DSM build and the gateway
+    // hard-400s any non-empty albumIds — a restored value could never render
+    // a chip (the facet key is gone) yet would fail every buckets/items call.
+    albumIds: [],
     personIds: numberArray(p.personIds),
     cameraIds: numberArray(p.cameraIds),
     lensIds: numberArray(p.lensIds),

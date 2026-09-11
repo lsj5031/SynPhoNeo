@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
+import type { Facets } from '../../../src/api/types'
 
 /**
  * App-wide state store skeleton (shell feature). The store module reads a
@@ -254,5 +255,70 @@ describe('remember-state boot (VAL-EX-001..003/011)', () => {
     const { appActions } = await importStore()
     appActions.signOut()
     expect(localStorage.getItem(REMEMBER_KEY)).toBeNull()
+  })
+})
+
+describe('facet reconciliation after boot restore (web-session-restore)', () => {
+  beforeEach(() => {
+    vi.resetModules() // fresh registry → the one-shot guard starts clear
+    localStorage.clear()
+  })
+
+  /** Recorded personal facets: camera 182/180 exist, no album key (D31). */
+  const facets = (overrides: Partial<Facets> = {}): Facets => ({
+    person: [],
+    camera: [
+      { id: 182, name: 'ILCE-7M4' },
+      { id: 180, name: 'Canon EOS R6' },
+    ],
+    lens: [],
+    tag: [],
+    hasRating: true,
+    ...overrides,
+  })
+
+  it('drops restored ids missing from the facet lists and keeps the known ones', async () => {
+    const { appStore, appActions } = await importStore()
+    appActions.setCondition('cameraIds', [182, 999])
+    appActions.setCondition('personIds', [7])
+    appActions.reconcileFacetConditions(facets())
+    expect(appStore.getState().cameraIds).toEqual([182])
+    expect(appStore.getState().personIds).toEqual([])
+  })
+
+  it('drops a whole dimension whose facet key is absent (D31 album)', async () => {
+    const { appStore, appActions } = await importStore()
+    appActions.setCondition('albumIds', [9])
+    appActions.reconcileFacetConditions(facets())
+    expect(appStore.getState().albumIds).toEqual([])
+  })
+
+  it('drops an id whose facet key exists but is empty (honest-empty tag facet)', async () => {
+    const { appStore, appActions } = await importStore()
+    appActions.setCondition('tagIds', [3])
+    appActions.reconcileFacetConditions(facets())
+    expect(appStore.getState().tagIds).toEqual([])
+  })
+
+  it('runs once — a later facet load cannot clear a fresh selection', async () => {
+    const { appStore, appActions } = await importStore()
+    appActions.reconcileFacetConditions(facets())
+    appActions.setCondition('cameraIds', [182])
+    // Switching space and back re-fetches facets; the second load must not
+    // re-drop a selection the user made during the session.
+    appActions.reconcileFacetConditions(facets({ camera: [] }))
+    expect(appStore.getState().cameraIds).toEqual([182])
+  })
+
+  it('leaves the non-facet conditions (rating/date/folder) alone', async () => {
+    const { appStore, appActions } = await importStore()
+    appActions.setCondition('ratings', [5])
+    appActions.setDateRange(1672531200, 1704067199)
+    appActions.setFolderId(10331)
+    appActions.reconcileFacetConditions(facets())
+    const state = appStore.getState()
+    expect(state.ratings).toEqual([5])
+    expect(state.dateFrom).toBe(1672531200)
+    expect(state.folderId).toBe(10331)
   })
 })

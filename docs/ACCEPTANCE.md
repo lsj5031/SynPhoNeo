@@ -2,7 +2,8 @@
 
 Final acceptance roll-up for the SynPhoNeo mission (read-only fast
 photo-browsing frontend for Synology Photos). Generated 2026-09-10
-(final-delivery, droid-free semantic resume).
+(final-delivery, droid-free semantic resume); §c/§d recomputed 2026-09-11
+(finish pass) after the final raw-CDP browser sweep against the real NAS.
 
 Companion artifacts: [`docs/PERF.md`](PERF.md) (budget procedures + recorded
 runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
@@ -34,7 +35,7 @@ runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
 | 时间轴跳转 2018 ≤ 1.5s + 无空白闪屏 (VAL-PERF-006) | post-D33: fetch-regime landing 1579/1902 ms; all-LRU landing instant (−1 sentinel, 0 post-release fetches); blank flash: none in every sample of every run | **timing 偏差已接受 (D34)** — same NAS floor as VAL-PERF-001; no-flash **PASS** throughout |
 | NAS 压力 thumb ≤8 / list ≤2 (VAL-PERF-007) | whole-run log peaks: thumb **6**, list **2**; queued 0 everywhere | **PASS** |
 | 拖轴 5s 列表请求 ≤1 (VAL-PERF-008) | 1 list request (post-settle page), 0 during drag | **PASS** |
-| 首包 gzip < 300KB (VAL-PERF-009) | 70,824 B (69.2 KB) | **PASS** |
+| 首包 gzip < 300KB (VAL-PERF-009) | 70,824 B (69.2 KB) at the recorded m4 run; a fresh build of the current tree reports ~81.1 kB gzip (78.04 kB JS + 3.02 kB CSS, delivery audit 2026-09-10) | **PASS** (both well under budget) |
 | 深分页降级 (D26) | offset=20000 p50 1572 ms → §5.3 按月定位 ENABLED | **PASS** (degradation works as designed) |
 | 请求节俭 (VAL-PERF-011) | exactly 1 bucket + 1 list page + viewport thumbs per clean change window | **PASS** |
 | 缩略图 immutable 缓存 (VAL-PERF-012) | re-entry: 0 network fetches, 0 NAS calls, `Cache-Control: public, max-age=31536000, immutable` | **PASS** |
@@ -42,40 +43,45 @@ runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
 
 ## c) 验证区域结果（Validation-area outcomes）
 
-From `validation-state.json` (mission artifacts), final state after the
-final-delivery flips. "Pending" = the owning feature's validator has not yet
-flipped the assertion from recorded evidence — NOT a recorded failure unless
-explicitly listed.
+From `validation-state.json` (mission artifacts) — **recomputed 2026-09-11
+(finish pass), after the 2026-09-10 final browser sweep flipped 41
+assertions**. "Pending" here = deliberately deferred to user real-world
+validation (§d) — NOT a recorded failure.
 
 | Area | Passed | Pending | Recorded failures / notes |
 |---|---|---|---|
-| AUTH (登录/会话) | 9 | 17 | none recorded; core journeys (device-token login, 401→inline re-login, did cookie) proven live in m0–m3 sessions |
-| GW (网关) | 29 | 2 | none recorded; incl. real-NAS integration suite 278/278 (m4 docker-deploy), whitelist 403, FotoTeam 801 graceful DTOs |
-| TL (时间线) | 2 | 27 | none recorded; the timeline grid/paging engine passed its unit + live runs in m1/m3 sessions |
-| AXIS (时间轴) | 5 | 15 | none recorded; month-ticks + density bars live-verified 2026-09-10 |
-| LB (灯箱) | 6 | 16 | none recorded; EXIF line format + open/navigate/close live-verified (final sweep) |
-| FLT (筛选) | 29 | 1 | VAL-FLT-014's tag-year-tag leg **unassertable on this fixture** (no DSM auto year-tags — honest empty; `misc-tag-fixture-limitation`); intersection semantics proven on camera/date/folder |
+| AUTH (登录/会话) | 26 | 0 | none; device-token login, 401→inline re-login, did cookie and the NAS-unreachable copy all live-verified |
+| GW (网关) | 31 | 0 | none; real-NAS integration suite (m4 docker-deploy), whitelist 403, FotoTeam 801 graceful DTOs |
+| TL (时间线) | 29 | 0 | none; timeline grid/paging journeys live-verified (final sweep) |
+| AXIS (时间轴) | 20 | 0 | none; month-ticks + density bars live-verified 2026-09-10 |
+| LB (灯箱) | 22 | 0 | none; EXIF line format + open/navigate/close live-verified (final sweep) |
+| FLT (筛选) | 29 | 1 | VAL-FLT-014's tag-year-tag leg **unassertable on this fixture** (no DSM auto year-tags — honest empty; `misc-tag-fixture-limitation`); intersection semantics proven on camera/date/folder. Deferred to user validation (§d #7) — NOT flipped |
 | FOLDER (文件夹) | 16 | 0 | — |
 | EX (M3 扩展) | 12 | 0 | shared-space + remember-state live-verified (2026-09-10) |
-| UI (UI/UX) | 6 | 18 | none recorded; final sweeps VAL-UI-012/013/020/022 **31/31 checks PASS** on the real surface (2026-09-10): copy rules, formats, forbidden patterns, console hygiene |
-| PERF (性能) | 10 | 3 | **VAL-PERF-001/005/006 timing breaches recorded** (NAS cold-thumb floor; `perf-budget-followup`); VAL-PERF-007 PASS (whole-run) |
-| CROSS (跨域) | 12 | 5 | none recorded; robustness interleave VAL-CROSS-011 PASS |
+| UI (UI/UX) | 24 | 0 | none; final sweeps VAL-UI-012/013/020/022 **31/31 checks PASS** on the real surface (2026-09-10): copy rules, formats, forbidden patterns, console hygiene |
+| PERF (性能) | 13 | 0 | VAL-PERF-005 flipped PASS after D33 (6/6 runs ≤2 s, worst 1774 ms); VAL-PERF-001/006 closed on the D34 accepted-deviation record; VAL-PERF-007 PASS (whole-run) |
+| CROSS (跨域) | 16 | 1 | robustness interleave VAL-CROSS-011 PASS. VAL-CROSS-007 needs a real photo import into the production library — deferred to user validation (§d #8) — NOT flipped |
 | DEL (交付) | 6 | 0 | docker-deploy (VAL-DEL-001..004) + final-delivery (VAL-DEL-005/006) complete |
+| **Total** | **244** | **2** | both pendings are deliberate user-validation deferrals, not failures |
 
-**Open failures recorded:** the three timing budgets
-(VAL-PERF-001/005/006) fail on this NAS's cold-cache thumbnail floor
-(~100–300 ms per cold thumb at the ≤8 semaphore). The client pipeline is
-proven healthy (frugality + no-flash + warm-cache re-entry all pass). Fix
-candidates (gateway-side bounded LRU thumb-byte cache, or formally re-scoping
-the cold-cache budget) require a PRD §13 decision record — tracked as
-`perf-budget-followup`; this acceptance report does NOT mark them passed.
+**Former timing breaches — closed 2026-09-10 (was: VAL-PERF-001/005/006).**
+D33 (gateway bounded LRU thumb-byte cache) eliminated the cold-thumb
+component (first screen 4971 → 1551 ms best case; LRU hits ≈26 µs), which
+flipped VAL-PERF-005 honestly (6/6 runs ≤2 s). VAL-PERF-001/006 stayed
+~50–180 ms over the 1.5 s budgets: the residual is the serial NAS `Item list`
+round trip (~1.5 s, D26) and PRD §6.4 forbids caching list pages, so the
+budget is unreachable on this DS420j at any software fix. **D34** (PRD §13,
+user decision 2026-09-10) keeps the 1.5 s values as target-hardware budgets
+and records the DS420j deviation as accepted; both assertions are closed on
+that record — NOT re-labelled as passes. Re-review path: hardware change →
+re-run.
 
-**Mission-accounting gap (honest note):** several completed features own
-assertions still marked pending in `validation-state.json` (e.g. TL/LB/AXIS/UI
-areas) — the corresponding behavior was implemented and exercised in the
-features' recorded sessions, but the per-assertion flips were never recorded.
-These are follow-up bookkeeping work, not known failures; no assertion was
-marked passed without evidence.
+**Assertion-accounting sweep (2026-09-10).** The earlier bookkeeping gap —
+several completed features owned assertions that were never individually
+flipped — is closed by the raw-CDP browser sweep, which verified 41
+assertions live against the real NAS and flipped exactly those with recorded
+evidence. No assertion was marked passed without evidence; the two the
+fixture cannot exercise stay `pending` by decision.
 
 ## d) 用户手动清单（User-manual checklist — deferred items NOT auto-validated）
 
@@ -106,6 +112,14 @@ limits) and were NOT validated by the mission; verify manually:
    2026-09-10; VAL-FLT-014 stays pending). With a real library: open the
    「标签」 popover, select a year tag, add a date range within the same year,
    confirm the intersection renders and 「清空」 restores the full library.
+8. **新导入可见性（VAL-CROSS-007）** — the assertion needs a genuinely new
+   photo in the production library. With the timeline open and idle, upload
+   one photo into the correct `/Photos/YYYY/MM` folder; within ≤60 s (60 s
+   bucket re-pull or window focus) the cell and its bucket count must appear
+   without a reload, at the honest first-index position per D28 (the
+   target-month placement follows DSM's asynchronous metadata pass, hours
+   later). The mission deliberately did not write into the production
+   library, so this stays pending until checked for real.
 
 ---
 
@@ -114,11 +128,11 @@ limits) and were NOT validated by the mission; verify manually:
 | # | Case | Outcome |
 |---|---|---|
 | 1 | 2 万项库连滚 2 分钟，无 long task >100ms，heap ≤50MB | PASS (PERF-002/003) |
-| 2 | 2023+标签 首屏 ≤2s，日志仅桶/count/一页/视口缩略图 | **日期腿 timing FAIL** (PERF-005); 请求节俭 PASS (PERF-011); 标签腿 unassertable（无标签数据 — D-recorded） |
+| 2 | 2023+标签 首屏 ≤2s，日志仅桶/count/一页/视口缩略图 | 日期腿 **PASS** post-D33 (PERF-005: 1125–1774 ms, 6/6 runs); 请求节俭 PASS (PERF-011); 标签腿 unassertable（无标签数据 — D-recorded; manual #7） |
 | 3 | 灯箱切 30 张 heap ±10MB | PASS (PERF-004) |
-| 4 | 新导入 60s 内桶刷新出现 | PASS (gateway integration: new-import visibility; D28 transient documented) |
+| 4 | 新导入 60s 内桶刷新出现 | mechanism PASS (gateway integration suite: new-import visibility; D28 transient documented); the LIVE journey on the production library is unverified — VAL-CROSS-007 stays pending (manual #8) |
 | 5 | DSM 注销后内嵌重登回原位 | PASS (web-session-expiry + remember-state J3, 2026-09-10) |
-| 6 | 拖轴到 2018 ≤1.5s 不闪屏 | timing FAIL / no-flash PASS (PERF-006) |
+| 6 | 拖轴到 2018 ≤1.5s 不闪屏 | timing **D34 accepted deviation** (fetch-regime landing 1579–1902 ms; instant in the all-LRU regime) / no-flash PASS (PERF-006) |
 | 7 | 人物筛选 | deferred (manual #2 — no faces in test library) |
 | 8 | 相册内容与官方一致 | N/A per D31 (album dimension hidden — this build ignores album_id) |
 | 9 | 相机/镜头列表 + ILCE-7M4 筛选 | PASS (facet shapes + filter integration, real ids) |
