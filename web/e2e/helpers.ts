@@ -196,15 +196,21 @@ export async function waitForTimeline(page: Page): Promise<void> {
  * Collects every `/api/*` answer with status ≥ 400 for a later assertion — the
  * suite fails on an unexpected failed request instead of silently passing.
  * `/api/login` is exempt: a 403 there is the expected two-step challenge, and
- * login errors are asserted by the journey itself.
+ * login errors are asserted by the journey itself. A bare `/api/thumb/` 404 is
+ * also exempt: not-ready and stale-cacheKey thumbnails are DESIGNED gateway
+ * answers (PRD §6.6, VAL-GW-019 — zero NAS calls) with the BrokenIcon UI
+ * fallback, and the NAS flips readiness under live libraries. Space-qualified
+ * thumb answers are NOT exempt — a cross-space 404 is exactly the audit-issue-3
+ * regression this suite exists to catch.
  */
 export function trackFailedRequests(page: Page): string[] {
   const failures: string[] = []
   page.on('response', (response) => {
     const url = response.url()
-    if (url.includes('/api/') && !url.includes('/api/login') && response.status() >= 400) {
-      failures.push(`${response.status()} ${url}`)
-    }
+    if (!url.includes('/api/') || url.includes('/api/login')) return
+    if (response.status() < 400) return
+    if (response.status() === 404 && url.includes('/api/thumb/') && !url.includes('space=')) return
+    failures.push(`${response.status()} ${url}`)
   })
   return failures
 }

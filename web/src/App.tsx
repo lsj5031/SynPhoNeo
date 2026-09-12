@@ -34,6 +34,7 @@ export default function App() {
   const authenticated = useAppStore((state) => state.authenticated)
   const reloginOpen = useAppStore((state) => state.reloginOpen)
   const view = useAppStore((state) => state.view)
+  const space = useAppStore((state) => state.space)
   const keywordRef = useRef<HTMLInputElement | null>(null)
   useGlobalKeys(keywordRef)
 
@@ -95,10 +96,14 @@ export default function App() {
       <TopBar keywordRef={keywordRef} />
       <main className="grid-area">
         <div className={`view-pane timeline-pane${view === 'timeline' ? '' : ' is-hidden'}`}>
-          <TimelineGrid />
+          {/* key={space} (audit issue 3 regression): a space switch is a NEW
+              result set — remounting drops the old space's cells before they
+              could ever render under the other space's media URLs. A kept-alive
+              grid re-URLs its stale cells mid-toggle (thumb 404 churn). */}
+          <TimelineGrid key={space} />
         </div>
         <div className={`view-pane folder-pane${view === 'folder' ? '' : ' is-hidden'}`}>
-          <FolderView />
+          <FolderView key={space} />
         </div>
       </main>
       <ToastHost />
