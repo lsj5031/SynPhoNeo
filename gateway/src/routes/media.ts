@@ -1,16 +1,19 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { assetSideKey } from '../assetSideCache.js'
 import { GatewayError, SessionExpiredError } from '../errors.js'
-import { API, pathId, requireSession } from './shared.js'
+import { API, apiFor, pathId, requireSession, spaceOf } from './shared.js'
 
 /**
  * GET /api/thumb/:id/:cacheKey/:size · GET /api/original/:id · GET
  * /api/video/:id (PRD §8.3/§5.6 — video-live).
  *
- * All three routes resolve Asset.id → { unitId, cacheKey, thumb readiness }
- * from the page-DTO side cache BEFORE any NAS byte (D24: unit_id is a
- * DIFFERENT id space retained server-side from page responses; PRD §6.6:
- * readiness from the DTO, non-ready → 404 without touching the NAS).
+ * All three routes resolve Asset.id → { space, unitId, cacheKey, thumb
+ * readiness } from the page-DTO side cache BEFORE any NAS byte (D24: unit_id
+ * is a DIFFERENT id space retained server-side from page responses; PRD §6.6:
+ * readiness from the DTO, non-ready → 404 without touching the NAS). The
+ * `?space=` query picks the NAS namespace (audit issue 3): the side cache is
+ * keyed by it and every NAS call goes through apiFor(space), so a personal
+ * and a shared item sharing a numeric id are never confused.
  * Stale-URL protection and the immutable header are gateway-side (D27: the
  * NAS validates neither). NAS binary answers are never trusted by status
  * alone (D20/D24): a JSON error envelope can ride on HTTP 200 — the body is
@@ -62,6 +65,7 @@ function throwForEnvelope(env: NasJsonEnvelope, notFoundCopy: string): never {
 export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/thumb/:id/:cacheKey/:size', async (request, reply: FastifyReply) => {
     const session = requireSession(app, request)
+    const space = spaceOf(request.query as Record<string, unknown>)
     const { id, cacheKey, size: rawSize } = request.params as {
       id: string
       cacheKey: string
@@ -80,9 +84,12 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     // Validation order is the security/behavior contract: size + id shape
     // (400) → side-cache presence + cacheKey match + readiness (404, zero NAS
     // calls) → only then the NAS proxy (VAL-GW-019/020/029). The side cache is
-    // session-scoped, so one account's page response never answers another's.
-    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, itemId))
-    if (side === undefined) throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
+    // session- AND space-scoped, so one account's page response never answers
+    // another's and personal/shared ids never cross (audit issues 2/3).
+    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, space, itemId))
+    if (side === undefined || side.space !== space) {
+      throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
+    }
     if (cacheKey !== side.cacheKey) {
       throw new GatewayError(404, '缩略图地址已过期，请刷新后重试')
     }
@@ -94,10 +101,10 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     // the session namespace keeps two accounts' bytes apart (audit issue 2).
     // Only loader SUCCESS is cached: envelopes/404s throw and retry next call.
     const thumb = await app.thumbCache.getOrLoad(
-      `${session.cacheNs}:${itemId}:${size}:${side.cacheKey}`,
+      `${session.cacheNs}:${space}:${itemId}:${size}:${side.cacheKey}`,
       async () => {
         const bytes = await app.dsm.callBinary(
-          API.thumb,
+          apiFor(API.thumb, space),
           'get',
           { id: itemId, cache_key: side.cacheKey, type: 'unit', size },
           { sid: session.sid },
@@ -119,16 +126,19 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/original/:id', async (request, reply: FastifyReply) => {
     const session = requireSession(app, request)
+    const space = spaceOf(request.query as Record<string, unknown>)
     const { id } = request.params as { id: string }
     const itemId = pathId(id)
 
-    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, itemId))
-    if (side === undefined) throw new GatewayError(404, ORIGINAL_NOT_FOUND_COPY)
+    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, space, itemId))
+    if (side === undefined || side.space !== space) {
+      throw new GatewayError(404, ORIGINAL_NOT_FOUND_COPY)
+    }
 
     // D24: Download keys on unit_id (cache_key optional) — original bytes work
     // for photos AND videos regardless of thumbnail readiness.
     const bytes = await app.dsm.callBinary(
-      API.download,
+      apiFor(API.download, space),
       'download',
       { unit_id: [side.unitId] },
       { sid: session.sid },
@@ -153,11 +163,14 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/video/:id', async (request, reply: FastifyReply) => {
     const session = requireSession(app, request)
+    const space = spaceOf(request.query as Record<string, unknown>)
     const { id } = request.params as { id: string }
     const itemId = pathId(id)
 
-    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, itemId))
-    if (side === undefined) throw new GatewayError(404, VIDEO_NOT_FOUND_COPY)
+    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, space, itemId))
+    if (side === undefined || side.space !== space) {
+      throw new GatewayError(404, VIDEO_NOT_FOUND_COPY)
+    }
 
     // PRD §5.6 fallback mechanic (API_MAP §4.5): Streaming FIRST — on this
     // DSM build every valid quality 404s for an untranscoded video (error 120
@@ -166,7 +179,7 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     // player mechanics are asserted behaviorally (VAL-LB-014), never by
     // internals.
     const streaming = await app.dsm.callBinary(
-      API.streaming,
+      apiFor(API.streaming, space),
       'streaming',
       { id: side.unitId, quality: 'original' },
       { sid: session.sid },
@@ -177,7 +190,7 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const download = await app.dsm.callBinary(
-      API.download,
+      apiFor(API.download, space),
       'download',
       { unit_id: [side.unitId] },
       { sid: session.sid },

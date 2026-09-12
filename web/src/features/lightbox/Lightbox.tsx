@@ -3,6 +3,7 @@ import { originalUrl, thumbUrl, videoUrl } from '../../api/client'
 import type { Asset, ExifMap } from '../../api/types'
 import { BrokenIcon } from '../../ui/BrokenIcon'
 import { pushOverlay } from '../../app/overlays'
+import { useAppStore } from '../../app/store'
 import type { SparseListEngine } from '../timeline/engine'
 import { PAGE_SIZE } from '../timeline/layout'
 import { fetchExifOnce } from './exifCache'
@@ -57,6 +58,9 @@ const CHROME_IDLE_MS = 2000
 const NAV_SETTLE_MS = 250
 
 export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
+  // The NAS space rides every media/EXIF URL (audit issue 3): a shared item id
+  // and a personal item id are different photos, so the gateway must be told.
+  const space = useAppStore((state) => state.space)
   const [offset, setOffset] = useState(initialOffset)
   const offsetRef = useRef(offset)
   offsetRef.current = offset
@@ -154,13 +158,13 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
     const settledId = settled.id
     if (settledId === null) return
     let cancelled = false
-    fetchExifOnce(settledId).then((map) => {
+    fetchExifOnce(settledId, space).then((map) => {
       if (!cancelled) setExifState({ id: settledId, map })
     })
     return () => {
       cancelled = true
     }
-  }, [settled])
+  }, [settled, space])
 
   // ±2 neighbor xl preloads (PRD §5.6) — ready thumbs only, never beyond the
   // window, and only once the navigation settles (a fast march skips them).
@@ -176,14 +180,14 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
       const neighbor = engine.getPage(Math.floor(neighborOffset / PAGE_SIZE))?.[neighborOffset % PAGE_SIZE]
       if (neighbor === undefined || !neighbor.thumb.xl) continue
       const image = new Image()
-      image.src = thumbUrl(neighbor.id, neighbor.cacheKey, 'xl')
+      image.src = thumbUrl(neighbor.id, neighbor.cacheKey, 'xl', space)
       preloads.set(neighborOffset, image)
     }
     return () => {
       for (const image of preloads.values()) image.src = ''
       preloads.clear()
     }
-  }, [settled, settledOffset, engine, totalItems])
+  }, [settled, settledOffset, engine, totalItems, space])
 
   // Chrome reveal: visible on open and on mouse move, hidden after 2s idle.
   const hideTimerRef = useRef<number | null>(null)
@@ -215,7 +219,7 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
             <video
               key={display.id}
               className={`lightbox-video${videoErroredId === display.id ? ' is-broken' : ''}`}
-              src={videoUrl(display.id)}
+              src={videoUrl(display.id, space)}
               // Muted autoplay loop: playback starts without a user gesture
               // (VAL-LB-014 asserts playing state right after open) and the
               // lightbox has no scrubber UI of its own on this build.
@@ -231,7 +235,7 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
               {smOk && (
                 <img
                   className="lightbox-img-sm"
-                  src={thumbUrl(display.id, display.cacheKey, 'sm')}
+                  src={thumbUrl(display.id, display.cacheKey, 'sm', space)}
                   alt={display.filename}
                   onError={() => setSmErroredId(display.id)}
                 />
@@ -239,7 +243,7 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
               {xlSettled && (
                 <img
                   className="lightbox-img-xl"
-                  src={thumbUrl(display.id, display.cacheKey, 'xl')}
+                  src={thumbUrl(display.id, display.cacheKey, 'xl', space)}
                   alt={display.filename}
                   hidden={xlStatus !== 'ok'}
                   ref={(el) => {
@@ -279,7 +283,7 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
         ×
       </button>
       {display !== null && (
-        <a className="lightbox-original" href={originalUrl(display.id)} target="_blank" rel="noopener noreferrer">
+        <a className="lightbox-original" href={originalUrl(display.id, space)} target="_blank" rel="noopener noreferrer">
           原图
         </a>
       )}

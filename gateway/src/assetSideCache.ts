@@ -1,3 +1,4 @@
+import type { Space } from './dto.js'
 import type { AssetSideEntry } from './mapping/asset.js'
 
 /**
@@ -10,12 +11,13 @@ import type { AssetSideEntry } from './mapping/asset.js'
  * Bounded: oldest entries drop first (Map insertion order).
  */
 /**
- * Session-scoped side-cache key (audit issue 2): a bare numeric item id is
- * not enough identity — one account's entry must never answer another's
- * media request.
+ * Session- AND space-scoped side-cache key (audit issues 2/3): a bare numeric
+ * item id is not enough identity — one account's entry must never answer
+ * another's media request, and personal/shared item ids are different photos
+ * in different NAS namespaces, so they must never collide either.
  */
-export function assetSideKey(cacheNs: string, itemId: number): string {
-  return `${cacheNs}:${itemId}`
+export function assetSideKey(cacheNs: string, space: Space, itemId: number): string {
+  return `${cacheNs}:${space}:${itemId}`
 }
 
 export class AssetSideCache {

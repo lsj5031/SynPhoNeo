@@ -234,7 +234,7 @@ describe('POST /api/items — pages, mapping, no list caching (VAL-GW-002/006/01
     expect(page.offset).toBe(0)
     expect(page.items.length).toBe(pageFixture.list.length)
     expect(page.items[0]).toMatchObject({ id: 260945, type: 'photo' })
-    expect(app.recentAssets.lookup(assetSideKey(DATA_NS, 260945))?.unitId).toBe(260729)
+    expect(app.recentAssets.lookup(assetSideKey(DATA_NS, 'personal', 260945))?.unitId).toBe(260729)
     const call = callsOf(double)[0]
     expect(call?.api).toBe('SYNO.Foto.Browse.Item')
     expect(call?.method).toBe('list_with_filter')

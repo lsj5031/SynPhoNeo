@@ -128,8 +128,12 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
             )
       const rows = listOf(await call)
       return rows.map((row) => {
-        const { asset, side } = mapAssetRow(row)
-        if (side !== undefined) app.recentAssets.remember(assetSideKey(session.cacheNs, asset.id), side)
+        // The side entry retains the space it was observed in (audit issue 3):
+        // media/EXIF routes resolve their NAS prefix (and cache key) from it.
+        const { asset, side } = mapAssetRow(row, filter.space)
+        if (side !== undefined) {
+          app.recentAssets.remember(assetSideKey(session.cacheNs, filter.space, asset.id), side)
+        }
         return asset
       })
     })

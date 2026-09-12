@@ -1,4 +1,4 @@
-import type { Asset, AssetType } from '../dto.js'
+import type { Asset, AssetType, Space } from '../dto.js'
 
 /**
  * Official Browse.Item / Search.Search row → Asset (API_MAP §5).
@@ -11,6 +11,13 @@ import type { Asset, AssetType } from '../dto.js'
  */
 
 export interface AssetSideEntry {
+  /**
+   * The NAS space the row was observed in (audit issue 3): shared ids come
+   * from SYNO.FotoTeam.* and personal ids from SYNO.Foto.* — equal numbers are
+   * DIFFERENT photos. The media routes resolve their API prefix from this and
+   * the side cache is keyed by it, so ids never cross spaces.
+   */
+  space: Space
   /** `additional.thumbnail.unit_id` — the Download/Streaming id space (D24). */
   unitId: number
   cacheKey: string
@@ -53,7 +60,7 @@ function optionalNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
-export function mapAssetRow(row: unknown): MappedAsset {
+export function mapAssetRow(row: unknown, space: Space): MappedAsset {
   const source = (row ?? {}) as OfficialRow
   const thumbnail = source.additional?.thumbnail
   const cacheKey = typeof thumbnail?.cache_key === 'string' ? thumbnail.cache_key : ''
@@ -90,6 +97,6 @@ export function mapAssetRow(row: unknown): MappedAsset {
 
   const unitId = optionalNumber(thumbnail?.unit_id)
   const side: AssetSideEntry | undefined =
-    unitId !== undefined ? { unitId, cacheKey, thumb } : undefined
+    unitId !== undefined ? { space, unitId, cacheKey, thumb } : undefined
   return { asset, ...(side !== undefined ? { side } : {}) }
 }

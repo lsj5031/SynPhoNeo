@@ -309,6 +309,7 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
                       scrollTop={scrollTop}
                       viewportHeight={viewport.height}
                       asset={asset}
+                      space={space}
                       broken={asset !== undefined && erroredAssets.current.get(asset.id) === asset}
                       onBroken={handleBroken}
                       onOpen={handleOpen}

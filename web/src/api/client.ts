@@ -179,8 +179,8 @@ export function getFolders(space: Space, parent?: number): Promise<FolderNode[]>
   return requestJson<FolderNode[]>(`/api/folders?${params.toString()}`)
 }
 
-export function getExif(id: number): Promise<ExifMap> {
-  return requestJson<ExifMap>(`/api/exif/${id}`)
+export function getExif(id: number, space: Space = 'personal'): Promise<ExifMap> {
+  return requestJson<ExifMap>(`/api/exif/${id}${spaceQuery(space)}`)
 }
 
 /**
@@ -197,19 +197,39 @@ function readCacheNs(): string | null {
 }
 
 /**
+ * Space qualifier for media/EXIF URLs (audit issue 3): the gateway routes
+ * shared reads to SYNO.FotoTeam.* and keys its side cache by space, so a
+ * shared item id and a personal item id (different photos) never collide.
+ * Personal is the contract default, so it is left implicit.
+ */
+function spaceQuery(space: Space): string {
+  return space === 'shared' ? '?space=shared' : ''
+}
+
+/**
  * Immutable thumbnail URL (§6.4) — size ∈ {sm, m, xl}, never others (§6.6).
  * Carries the session cache namespace when present so private browser caches
- * stay per-account (audit issue 2); before login the parameter is omitted.
+ * stay per-account (audit issue 2), plus the space when not personal (issue 3);
+ * before login the namespace is omitted.
  */
-export function thumbUrl(id: number, cacheKey: string, size: 'sm' | 'm' | 'xl'): string {
+export function thumbUrl(
+  id: number,
+  cacheKey: string,
+  size: 'sm' | 'm' | 'xl',
+  space: Space = 'personal',
+): string {
+  const params = new URLSearchParams()
   const ns = readCacheNs()
-  const suffix = ns === null ? '' : `?ns=${encodeURIComponent(ns)}`
+  if (ns !== null) params.set('ns', ns)
+  if (space === 'shared') params.set('space', 'shared')
+  const query = params.toString()
+  const suffix = query === '' ? '' : `?${query}`
   return `/api/thumb/${id}/${encodeURIComponent(cacheKey)}/${size}${suffix}`
 }
 
 /** Original bytes — opens in a new tab (§7.6), never requested inline. */
-export function originalUrl(id: number): string {
-  return `/api/original/${id}`
+export function originalUrl(id: number, space: Space = 'personal'): string {
+  return `/api/original/${id}${spaceQuery(space)}`
 }
 
 /**
@@ -217,6 +237,6 @@ export function originalUrl(id: number): string {
  * recorded Download fallback served server-side — one URL, one <video src>.
  * Only valid for `type: 'video' | 'live'` assets.
  */
-export function videoUrl(id: number): string {
-  return `/api/video/${id}`
+export function videoUrl(id: number, space: Space = 'personal'): string {
+  return `/api/video/${id}${spaceQuery(space)}`
 }

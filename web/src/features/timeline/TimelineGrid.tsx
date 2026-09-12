@@ -402,6 +402,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
                   scrollTop={scrollTop}
                   viewportHeight={viewport.height}
                   asset={asset}
+                  space={space}
                   broken={asset !== undefined && erroredAssets.current.get(asset.id) === asset}
                   onBroken={handleBroken}
                   onOpen={handleOpen}
@@ -438,13 +439,15 @@ interface CellViewProps {
   viewportHeight: number
   cell: { offset: number; row: number; col: number }
   asset: Asset | undefined
+  /** NAS space the cell's thumb URL must resolve in (audit issue 3). */
+  space: Space
   broken: boolean
   onBroken: (asset: Asset) => void
   onOpen?: (asset: Asset, offset: number) => void
 }
 
 /** Shared grid cell (timeline sections + the folder grid) — PRD §6.1/§7.5. */
-export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset, broken, onBroken, onOpen }: CellViewProps) {
+export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset, space, broken, onBroken, onOpen }: CellViewProps) {
   const cellSize = layout.cell
   const step = layout.cell + layout.gap
   const style = {
@@ -480,7 +483,7 @@ export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell,
         </span>
       ) : ready ? (
         <img
-          src={thumbUrl(asset.id, asset.cacheKey, tier)}
+          src={thumbUrl(asset.id, asset.cacheKey, tier, space)}
           alt={asset.filename}
           decoding="async"
           {...(prefetchBand ? { fetchPriority: 'low' as const } : {})}

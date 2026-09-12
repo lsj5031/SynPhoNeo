@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { thumbUrl } from '../../api/client'
-import type { Facets } from '../../api/types'
+import type { Facets, Space } from '../../api/types'
 import { appActions, useAppStore } from '../../app/store'
 import {
   dateInputToSeconds,
@@ -96,13 +96,14 @@ function usePopoverDraftControls(flush: () => void, cancel: () => void): void {
 function facetRows(
   entries: { id: number; name: string; count?: number; coverId?: number; coverCacheKey?: string }[],
   withCover: boolean,
+  space: Space,
 ): FacetRow[] {
   return entries.map((entry) => ({
     id: entry.id,
     name: entry.name,
     ...(entry.count !== undefined ? { count: entry.count } : {}),
     ...(withCover && entry.coverId !== undefined && entry.coverCacheKey !== undefined
-      ? { coverUrl: thumbUrl(entry.coverId, entry.coverCacheKey, 'sm') }
+      ? { coverUrl: thumbUrl(entry.coverId, entry.coverCacheKey, 'sm', space) }
       : {}),
   }))
 }
@@ -153,7 +154,7 @@ export function SearchDimensionPopover({ anchor, onClose, dimension, committed }
 
   const { rows, emptyCopy, placeholder } = useMemo(() => {
     const entries = facets?.[facetKey(dimension)] ?? []
-    const raw = facetRows(entries, dimension === 'album' || dimension === 'person')
+    const raw = facetRows(entries, dimension === 'album' || dimension === 'person', space)
     const query = search.trim().toLowerCase()
     const filtered = query === '' ? raw : raw.filter((row) => row.name.toLowerCase().includes(query))
     return {
@@ -161,7 +162,7 @@ export function SearchDimensionPopover({ anchor, onClose, dimension, committed }
       emptyCopy: dimension === 'person' ? '暂无人物' : `暂无${labelFor(dimension)}`,
       placeholder: `${labelFor(dimension)}搜索`,
     }
-  }, [facets, search, dimension])
+  }, [facets, search, dimension, space])
 
   return (
     <FilterPopover anchor={anchor} onClose={onClose}>

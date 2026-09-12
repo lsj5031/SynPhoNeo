@@ -19,6 +19,7 @@ const UNIT_ID = 260729
 const CACHE_KEY = '260729_1756399054'
 /** side entry as a page response would have cached it (xl NOT ready). */
 const SIDE: AssetSideEntry = {
+  space: 'personal',
   unitId: UNIT_ID,
   cacheKey: CACHE_KEY,
   thumb: { sm: true, m: true, xl: false },
@@ -35,7 +36,7 @@ function appWith(steps: Parameters<TransportDouble['enqueue']> = [], side: Asset
   const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
   const app = buildApp(config, { dsm })
   const cookie = app.sessions.createSession({ sid: 'SID-MEDIA', cacheNs: CACHE_NS })
-  if (side !== null) app.recentAssets.remember(assetSideKey(CACHE_NS, ITEM_ID), side)
+  if (side !== null) app.recentAssets.remember(assetSideKey(CACHE_NS, side.space, ITEM_ID), side)
   const inject = (url: string) =>
     app.inject({ method: 'GET', url, headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
   return { app, double, inject }
@@ -190,8 +191,8 @@ describe('session cache isolation (audit issue 2)', () => {
     const app = buildApp(config, { dsm })
     const cookieA = app.sessions.createSession({ sid: 'SID-A', cacheNs: 'NS-A' })
     const cookieB = app.sessions.createSession({ sid: 'SID-B', cacheNs: 'NS-B' })
-    app.recentAssets.remember(assetSideKey('NS-A', ITEM_ID), SIDE)
-    app.recentAssets.remember(assetSideKey('NS-B', ITEM_ID), SIDE)
+    app.recentAssets.remember(assetSideKey('NS-A', 'personal', ITEM_ID), SIDE)
+    app.recentAssets.remember(assetSideKey('NS-B', 'personal', ITEM_ID), SIDE)
     const get = (cookie: string, ns: string) =>
       app.inject({
         method: 'GET',
@@ -234,6 +235,106 @@ describe('session cache isolation (audit issue 2)', () => {
     expect(double.calls.length).toBe(0)
     // cookieA only documents that the warmed session is untouched by C.
     expect(cookieA).toBeTruthy()
+  })
+})
+
+describe('space-scoped media routing (audit issue 3)', () => {
+  const SHARED_UNIT = 500001
+  const SHARED_KEY = '500001_1787960'
+  /** The SAME numeric id as SIDE, but the shared space's photo. */
+  const SHARED_SIDE: AssetSideEntry = {
+    space: 'shared',
+    unitId: SHARED_UNIT,
+    cacheKey: SHARED_KEY,
+    thumb: { sm: true, m: true, xl: true },
+  }
+
+  function spaceApp(steps: Parameters<TransportDouble['enqueue']> = []) {
+    const double = createTransportDouble()
+    double.enqueue(...steps)
+    const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
+    const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
+    const app = buildApp(config, { dsm })
+    const cookie = app.sessions.createSession({ sid: 'SID-SPACE', cacheNs: CACHE_NS })
+    app.recentAssets.remember(assetSideKey(CACHE_NS, 'personal', ITEM_ID), SIDE)
+    app.recentAssets.remember(assetSideKey(CACHE_NS, 'shared', ITEM_ID), SHARED_SIDE)
+    const get = (url: string) =>
+      app.inject({ method: 'GET', url, headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
+    return { app, double, get }
+  }
+
+  it('a shared thumb resolves through SYNO.FotoTeam.Thumbnail, its own cacheKey, not the personal entry', async () => {
+    const { get, double } = spaceApp([
+      { kind: 'bytes', status: 200, bytes: JPEG, contentType: 'image/jpeg' },
+      { kind: 'bytes', status: 200, bytes: JPEG, contentType: 'image/jpeg' },
+    ])
+    const shared = await get(`/api/thumb/${ITEM_ID}/${SHARED_KEY}/sm?space=shared&ns=${CACHE_NS}`)
+    expect(shared.statusCode).toBe(200)
+    const sharedQuery = double.queryOf(double.calls[0]!)
+    expect(sharedQuery.api).toBe('SYNO.FotoTeam.Thumbnail')
+    expect(sharedQuery.cache_key).toBe(SHARED_KEY)
+
+    const personal = await get(`/api/thumb/${ITEM_ID}/${CACHE_KEY}/sm?space=personal&ns=${CACHE_NS}`)
+    expect(personal.statusCode).toBe(200)
+    const personalQuery = double.queryOf(double.calls[1]!)
+    expect(personalQuery.api).toBe('SYNO.Foto.Thumbnail')
+    expect(personalQuery.cache_key).toBe(CACHE_KEY)
+  })
+
+  it('a personal side entry never answers a shared request for the same numeric id (zero NAS calls)', async () => {
+    const double = createTransportDouble()
+    const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
+    const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
+    const app = buildApp(config, { dsm })
+    const cookie = app.sessions.createSession({ sid: 'SID-ONLY-PERSONAL', cacheNs: CACHE_NS })
+    app.recentAssets.remember(assetSideKey(CACHE_NS, 'personal', ITEM_ID), SIDE)
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/thumb/${ITEM_ID}/${CACHE_KEY}/sm?space=shared&ns=${CACHE_NS}`,
+      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+    })
+    expect(res.statusCode).toBe(404)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it('a stored entry whose space disagrees with the request is rejected (defense in depth)', async () => {
+    const double = createTransportDouble()
+    const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
+    const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
+    const app = buildApp(config, { dsm })
+    const cookie = app.sessions.createSession({ sid: 'SID-MISMATCH', cacheNs: CACHE_NS })
+    // Mismatched on purpose: a PERSONAL entry filed under the SHARED key.
+    app.recentAssets.remember(assetSideKey(CACHE_NS, 'shared', ITEM_ID), SIDE)
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/thumb/${ITEM_ID}/${CACHE_KEY}/sm?space=shared&ns=${CACHE_NS}`,
+      headers: { cookie: `${SESSION_COOKIE}=${cookie}` },
+    })
+    expect(res.statusCode).toBe(404)
+    expect(double.calls.length).toBe(0)
+  })
+
+  it('shared original + video resolve through FotoTeam with the shared unit id', async () => {
+    const MP4 = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from('ftypisom', 'latin1'),
+      Buffer.alloc(16),
+    ])
+    const { get, double } = spaceApp([
+      { kind: 'bytes', status: 200, bytes: JPEG, contentType: 'image/jpeg' },
+      { kind: 'bytes', status: 200, bytes: MP4, contentType: 'video/mp4' },
+    ])
+    const original = await get(`/api/original/${ITEM_ID}?space=shared`)
+    expect(original.statusCode).toBe(200)
+    const dl = double.queryOf(double.calls[0]!)
+    expect(dl.api).toBe('SYNO.FotoTeam.Download')
+    expect(dl.unit_id).toBe(`[${SHARED_UNIT}]`)
+
+    const video = await get(`/api/video/${ITEM_ID}?space=shared`)
+    expect(video.statusCode).toBe(200)
+    const stream = double.queryOf(double.calls[1]!)
+    expect(stream.api).toBe('SYNO.FotoTeam.Streaming')
+    expect(stream.id).toBe(String(SHARED_UNIT))
   })
 })
 
