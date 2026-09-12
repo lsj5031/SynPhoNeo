@@ -203,8 +203,8 @@
 }
 
 .filter-row-check.is-checked {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-strong); /* white check glyph needs ≥4.5:1 vs #fff */
+  border-color: var(--accent-strong);
   color: #fff;
 }
 

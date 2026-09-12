@@ -130,6 +130,19 @@
   cursor: pointer;
 }
 
+/* Position counter — "n / m", sits left of 原图 in the same chrome style. */
+.lightbox-count {
+  position: absolute;
+  right: 64px;
+  bottom: 12px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--font-size-aux);
+  user-select: none;
+}
+
 .lightbox-original:hover {
   background: var(--border);
 }

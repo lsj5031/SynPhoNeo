@@ -52,6 +52,16 @@ test.describe('space isolation + lightbox', () => {
     // Open the folder view and drill into a folder that renders PERSONAL
     // cells (the regression needs a populated folder grid at toggle time).
     await authedPage.locator('.view-switch').getByRole('button', { name: '文件夹' }).click()
+
+    // Tree targets (UX pass 2026-09-12): rows are 28px tall (was 20px, under
+    // the 24px minimum), and the root 照片 span no longer fakes a pointer.
+    const rootLabel = authedPage.locator('span.folder-tree-label').first()
+    await expect(rootLabel).toBeVisible()
+    await expect(rootLabel).toHaveCSS('cursor', 'default')
+    await expect(authedPage.locator('button.folder-tree-label').first()).toHaveCSS('cursor', 'pointer')
+    const rowHeight = await authedPage.locator('.folder-tree-row').first().evaluate((el) => el.getBoundingClientRect().height)
+    expect(rowHeight).toBeGreaterThanOrEqual(24)
+
     const populated = await openFolderWithCells(authedPage)
     test.skip(!populated, 'the NAS serves no folder items right now (synthetic library mid-reindex) — nothing to regress against')
 
@@ -120,6 +130,13 @@ test.describe('space isolation + lightbox', () => {
     const exif = (await authedPage.locator('.lightbox-exif').innerText()).trim()
     expect(exif).not.toBe('')
 
+    // Position counter (UX pass 2026-09-12): "n / m" sits left of 原图.
+    const counter = authedPage.locator('.lightbox-count')
+    await expect(counter).toHaveText(/^1 \/ \d+$/)
+    const counterBox = await counter.boundingBox()
+    const originalBox = await authedPage.locator('.lightbox-original').boundingBox()
+    expect(counterBox!.x + counterBox!.width).toBeLessThanOrEqual(originalBox!.x)
+
     // Arrow navigation settles onto another frame; Escape closes.
     await authedPage.keyboard.press('ArrowRight')
     await expect(authedPage.locator('.lightbox')).toBeVisible()
@@ -139,5 +156,27 @@ test.describe('space isolation + lightbox', () => {
     const chipBar = authedPage.locator('.chip-bar')
     await expect(chipBar.getByRole('button', { name: '文件夹' })).toBeVisible({ timeout: 30_000 })
     await expect(chipBar.getByRole('button', { name: '相册' })).toHaveCount(0)
+  })
+
+  test('the shared-space empty state hides 清空筛选 when no condition is active', async ({ authedPage }) => {
+    const failures = trackFailedRequests(authedPage)
+    await authedPage.goto('/')
+    await waitForTimeline(authedPage)
+
+    const spaceSwitch = authedPage.locator('.space-switch')
+    await spaceSwitch.getByRole('button', { name: '共享' }).click()
+    await waitForTimeline(authedPage)
+
+    // No condition is active here — the empty copy is "this space has no
+    // photos" and the dead 清空筛选 button must be gone (UX pass 2026-09-12).
+    // Scoped to the timeline pane: the folder pane's placeholder shares .grid-empty.
+    const empty = authedPage.locator('.timeline-pane .grid-empty')
+    await expect(empty).toBeVisible()
+    await expect(empty).not.toContainText('清空筛选')
+    await expect(empty).toContainText('没有照片')
+
+    await spaceSwitch.getByRole('button', { name: '个人' }).click()
+    await waitForTimeline(authedPage)
+    expect(failures, failures.join('\n')).toEqual([])
   })
 })

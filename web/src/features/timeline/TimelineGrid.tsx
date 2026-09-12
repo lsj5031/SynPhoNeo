@@ -13,6 +13,7 @@ import type { Asset, Filter, Space } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
 import { consumeRestoreOffset, firstVisibleOffset, offsetToY, saveOffsetSoon } from '../../app/remember'
 import { dismissFilterPopover } from '../filters/ChipBar'
+import { hasAnyCondition } from '../filters/conditions'
 import { BrokenIcon } from '../../ui/BrokenIcon'
 import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 import { AxisBar } from '../axis/AxisBar'
@@ -133,6 +134,9 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const dateFrom = useAppStore((state) => state.dateFrom)
   const dateTo = useAppStore((state) => state.dateTo)
   const folderId = useAppStore((state) => state.folderId)
+  // Empty-state honesty (§7.3): a condition-free empty result means the SPACE
+  // itself has no photos — offering 清空筛选 there is a dead button.
+  const hasConditions = useAppStore((state) => hasAnyCondition(state) || state.keyword !== '')
   const filter = useMemo(
     () =>
       buildFilter({ space, keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId }),
@@ -366,10 +370,16 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
       <>
         <div ref={rootRef} className="timeline-content" style={{ height: 0 }} />
         <div className="grid-empty" role="status">
-          <p>没有符合条件的照片</p>
-          <button type="button" onClick={() => appActions.clearConditions()}>
-            清空筛选
-          </button>
+          {hasConditions ? (
+            <>
+              <p>没有符合条件的照片</p>
+              <button type="button" onClick={() => appActions.clearConditions()}>
+                清空筛选
+              </button>
+            </>
+          ) : (
+            <p>这个空间没有照片</p>
+          )}
         </div>
       </>
     )

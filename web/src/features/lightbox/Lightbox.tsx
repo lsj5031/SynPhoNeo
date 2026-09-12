@@ -283,9 +283,16 @@ export function Lightbox({ engine, initialOffset, onClose }: LightboxProps) {
         ×
       </button>
       {display !== null && (
-        <a className="lightbox-original" href={originalUrl(display.id, space)} target="_blank" rel="noopener noreferrer">
-          原图
-        </a>
+        <>
+          {totalItems > 0 && (
+            <span className="lightbox-count">
+              {offset + 1} / {totalItems}
+            </span>
+          )}
+          <a className="lightbox-original" href={originalUrl(display.id, space)} target="_blank" rel="noopener noreferrer">
+            原图
+          </a>
+        </>
       )}
       {exifLine !== null && (
         <div className="lightbox-exif" hidden={!showExif}>
