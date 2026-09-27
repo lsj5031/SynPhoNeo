@@ -13,7 +13,7 @@ export interface GatewayConfig {
   nasTlsInsecure: boolean
   nasCaFile?: string
   port: number
-  /** Required when NODE_ENV=production; dev may omit it (auto-generated later, with a logged warning). */
+  /** Resolved from SESSION_SECRET or SESSION_SECRET_FILE; required in production/persistent stores. */
   sessionSecret?: string
   sessionFile?: string
   thumbConcurrency: number
@@ -59,9 +59,9 @@ function parseNonNegativeInt(value: string | undefined, fallback: number): numbe
  * Dev restart stability (VAL-CROSS-002): the remembered-device cookie is
  * SIGNED with the session secret — a per-process random secret would make
  * every signature unverifiable after a gateway restart, forever breaking the
- * password-only re-login journey. When SESSION_SECRET is absent (dev), the
+ * password-only re-login journey. When SESSION_SECRET is absent, the
  * secret loads from — or is generated once into — SESSION_SECRET_FILE.
- * Production is untouched: SESSION_SECRET stays required there (PRD §8.5).
+ * Production requires a resolved secret, including one supplied by this file (PRD §8.5).
  */
 function resolveSessionSecret(env: Record<string, string | undefined>): string | undefined {
   if (env.SESSION_SECRET) return env.SESSION_SECRET

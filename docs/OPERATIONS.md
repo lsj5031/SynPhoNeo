@@ -35,7 +35,7 @@ PORT=3101 pnpm --filter synphoneo-web dev       # terminal 2
 
 # Build + production-style start (gateway serves web/dist when WEB_DIST_DIR is set):
 pnpm build
-PORT=3100 WEB_DIST_DIR=../web/dist node gateway/dist/main.js
+PORT=3100 WEB_DIST_DIR="$PWD/web/dist" node --env-file=.env.nas gateway/dist/main.js
 
 # Unit suites for all packages (no NAS or credentials needed):
 pnpm test
@@ -62,11 +62,13 @@ vite dev server, or the built single-port server) and asserts against visible
 results and failed requests: login, session expiry / inline re-login, logout,
 filter apply/clear (including the debounce-dismissal case), shared-space
 switching and the authenticated timeline boot. It supersedes the former
-placeholder `web/test/integration/smoke.spec.ts`.
+placeholder `web/test/integration/smoke.spec.ts` (since removed).
 
 It needs the real gateway running behind the web server and a live NAS session,
 so every spec SKIPS when no credentials are present — the default `pnpm test`
-stays credential-free (CI-safe).
+stays credential-free. An all-skipped E2E run is not a passing browser validation.
+The folder space-isolation case also skips when the library has no folder items;
+inspect skip counts and reasons in the test output.
 
 ```sh
 # Both dev servers must be running (see above) and the gateway reachable.
@@ -82,6 +84,7 @@ E2E_NAS_PASSWORD="$NAS_PASSWORD" \
 | `E2E_NAS_ACCOUNT` / `E2E_NAS_PASSWORD` | Required to run (absent → every spec skips) | — |
 | `E2E_NAS_OTP` | Explicit two-step code; otherwise generated from `NAS_TOTP_SECRET` | — |
 | `E2E_NAS_ACCOUNT_2` / `E2E_NAS_PASSWORD_2` | Optional second account for the account-switch journey | — |
+| `E2E_NAS_OTP_2` | Explicit current OTP for the optional second account; no second-account TOTP-secret fallback | — |
 | `E2E_CHROME_PATH` | Browser binary override (defaults to the system Google Chrome — no Playwright download) | system Chrome |
 
 One DSM login per campaign (a worker-scoped fixture logs in once and reuses the
@@ -112,8 +115,12 @@ docker run -d --name synphoneo \
 curl -sf http://localhost:3180/health
 ```
 
-The image sets `NODE_ENV=production`, so `SESSION_SECRET` is mandatory.
-`NAS_URL` and `SESSION_SECRET` fail fast with named startup errors when missing;
+The image sets `NODE_ENV=production`, which requires a resolved session secret.
+The example supplies `SESSION_SECRET`; alternatively configure a stable, writable
+`SESSION_SECRET_FILE` on persistent storage. The entry point defaults that file
+to `.fixtures/dev-session-secret` relative to the package parent, so container
+deployments should set explicit mounted paths. `NAS_URL` and a missing resolved
+secret fail fast with named startup errors;
 `.env.nas` itself is never copied into the image. The image also sets
 `WEB_DIST_DIR=/app/web/dist` and declares `EXPOSE 3100`, so overriding `PORT`
 requires overriding the published port to match (as above).
@@ -129,19 +136,38 @@ reach the port; see the security note below.
 |---|---|---|
 | `NAS_URL` | Base URL of the DSM host, e.g. `http://192.168.1.10:5000` or `https://192.168.1.10:5001` (**required** — clear startup error when missing) | — |
 | `NAS_TLS_INSECURE` | `true` skips TLS verification against the NAS self-signed certificate | `false` (strict verification) |
-| `NAS_CA_FILE` | Path to a CA bundle used to verify the NAS certificate (alternative to `NAS_TLS_INSECURE`) | — (system trust) |
+| `NAS_CA_FILE` | Path to a CA bundle used to verify the NAS certificate (takes precedence over `NAS_TLS_INSECURE`; a supplied CA always enables strict verification) | — (system trust) |
 | `PORT` | HTTP port the gateway listens on (serves API + static web UI) | `3100` |
-| `WEB_DIST_DIR` | Directory of the built SPA to serve; when unset the gateway serves the API only | — (API only) |
-| `SESSION_SECRET` | Signing key for the gateway session + remembered-device cookies. **Required when `NODE_ENV=production`**; in dev an optional `SESSION_SECRET_FILE` supplies or persists one | — |
-| `THUMB_CONCURRENCY` | Max in-flight gateway→NAS thumbnail calls | `8` |
+| `WEB_DIST_DIR` | Directory of the built SPA, absolute or relative to the process working directory; unset means API only; a missing `index.html` warns and leaves API-only mode | — (API only) |
+| `SESSION_SECRET` | Signing key for the gateway session + remembered-device cookies. Takes precedence over `SESSION_SECRET_FILE`; production requires a resolved secret from either source | — |
+| `THUMB_CONCURRENCY` | Max aggregate in-flight gateway→NAS media calls (thumbnails plus originals/video) | `8` |
 | `LIST_CONCURRENCY` | Max in-flight gateway→NAS list/bucket/facet/count calls | `2` |
 | `THUMB_CACHE_MB` | In-memory LRU cache of thumbnail bytes (D33); hits skip the NAS entirely. `0` disables | `64` |
 | `FACET_TTL` | Facet cache TTL, seconds | `600` |
+| `NODE_ENV` | `production` requires a resolved session secret | unset locally; `production` in Docker |
+| `SESSION_SECRET_FILE` | Persistent secret file used when `SESSION_SECRET` is absent | entry point: repository `.fixtures/dev-session-secret`; set an explicit mounted container path |
+| `SESSION_STORE_FILE` | Encrypted session snapshot; one gateway writer per file | entry point: repository `.fixtures/sessions.enc`; set an explicit mounted container path |
+| `BUCKET_TTL` | Gateway bucket-cache lifetime, seconds | `30` |
+| `SESSION_TTL` | Sliding session idle lifetime, seconds | `86400` |
+| `SESSION_MAX` | Maximum retained sessions | `1000` |
 | `LOG_LEVEL` | Log verbosity (`debug`/`info`/`warn`/`error`) | `info` |
 
-`SESSION_TTL` (default 86 400 s = 24 h idle, sliding) / `SESSION_MAX` (default
-1000) bound the in-memory session store; `BUCKET_TTL` (default 30 s) bounds the
-timeline-bucket cache.
+Each list/media/long-stream semaphore has a FIFO queue of at most 200 waiting
+requests; overflow returns 503. The Undici pool allows at most 64 connections.
+Long streams also pass a gate of `max(1, THUMB_CONCURRENCY - 2)` before aggregate
+media admission, reserving two slots for thumbnails at the default capacity.
+Higher concurrency can overload a slow NAS; measure queue wait and upstream
+latency before tuning it rather than assuming higher limits reduce delays.
+
+Performance CLI configuration is separate from gateway configuration:
+
+| Variable | Meaning |
+|---|---|
+| `SPN_PERF_CHROME` | Override the Chrome executable used by the measurement runner |
+| `SPN_SESSION_COOKIE` | Existing authorized gateway session cookie; a credential, never commit or log it |
+
+See the [performance runner guide](../tools/src/perf/README.md) for the remaining
+campaign inputs, defaults, and session handling.
 
 ## HTTP deployment and security (PRD §8.4 #8)
 
@@ -236,13 +262,36 @@ from [`../tools/src/perf/README.md`](../tools/src/perf/README.md).
 `pnpm build` emits gzip and Brotli sidecars for fingerprinted JS/CSS. The gateway
 serves these when the client accepts them, with immutable asset caching; HTML
 remains revalidatable. Normal `pnpm test` needs neither Chrome nor NAS credentials.
+The sidecars are the actual compressed files sent over HTTP; Vite's printed
+gzip estimate is a different measurement. Inspect `.gz` and `.br` byte sizes
+for a particular build; do not replace historical estimates with new totals.
+Brotli is preferred when supported by the client's encoding negotiation.
+
 Local browser tests for the measurement runner are explicit:
 
 ```sh
 pnpm --filter synphoneo-tools test:perf-browser
 ```
 
+The separate **built-app fixture smoke** requires system Chrome (or
+`E2E_CHROME_PATH`) but no credentials or NAS. From the repository root:
+
+```sh
+pnpm --filter synphoneo-web build
+pnpm --filter synphoneo-web test:smoke
+```
+
+It serves the production frontend on a temporary loopback port, intercepts API
+DTOs, and checks 18 browsing assertions. The report and screenshot are written
+to a unique temporary directory printed on completion. This reproduces the
+fixture smoke cited in the performance reports; `test:e2e` is the separate
+live-NAS suite. Neither fixture suite establishes live-NAS acceptance.
+
 ## Delivery artifacts
+
+The [documentation consistency resolution](DOC-CONSISTENCY-RESOLUTION.md) records
+the latest documentation/startup checks and their limits; dated reports below
+retain their original measurements.
 
 - [`IMPLEMENTATION-STATUS.md`](IMPLEMENTATION-STATUS.md) — implemented, deferred, and API-only PRD
   features for this release.
@@ -259,6 +308,19 @@ pnpm --filter synphoneo-tools test:perf-browser
 The gateway entry point persists encrypted sessions in `.fixtures/sessions.enc` and a stable signing/encryption secret in `.fixtures/dev-session-secret`. Override with `SESSION_STORE_FILE` and `SESSION_SECRET_FILE` (or `SESSION_SECRET`). Keep both stable across restarts; for containers, mount persistent storage and set these paths inside it. The session store supports a single gateway process. Passwords are never stored. Logout removes the persisted session; idle expiry remains 24 hours by default (`SESSION_TTL`), and NAS-side expiry can still require login. Activity is checkpointed at most once a minute and on graceful shutdown. Changing the secret requires removing the old encrypted session file and logging in again.
 
 “Remember this device” remembers NAS two-factor approval; it does not extend a NAS session's lifetime. Login and thumbnail-namespace cookies persist across browser restarts. Their lifetime follows `SESSION_TTL` (24 hours by default), renewed on successful authenticated metadata requests. Existing cookies are upgraded on the next such request; logout clears both.
+
+| Cookie | Purpose | Script-readable | Lifetime / logout |
+|---|---|---|---|
+| `spn_session` | Signed gateway session credential | No (`HttpOnly`) | Sliding `SESSION_TTL`; cleared by logout |
+| `spn_cns` | Opaque thumbnail cache namespace; grants no authority | Yes, intentionally | Follows the session; cleared by logout |
+| `spn_did` | Signed remembered NAS device token | No (`HttpOnly`) | 30 days; survives logout |
+
+All three use `SameSite=Lax` and `Path=/`; none sets `Secure`, allowing the
+supported plain-HTTP local deployment. Logout does **not** forget remembered
+2FA approval. There is no in-app forget-device control: clearing site cookies
+removes this browser's token, but does not establish NAS-side revocation of a
+previously issued device approval. A remembered device still needs the account
+password; it is not a persistent logged-in session.
 
 ## Slideshow
 

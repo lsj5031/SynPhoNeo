@@ -67,6 +67,21 @@ describe('read-only whitelist — the security boundary (VAL-GW-007)', () => {
     expect(double.calls.length).toBe(0)
   })
 
+  it.each([
+    ['Browse.Item', 'list_basic_timeline_info'],
+    ['Browse.Item', 'list_basic_timeline_info_with_filter'],
+    ['Browse.Folder', 'get'],
+    ['Browse.Folder', 'count'],
+    ['Browse.Diff', 'get'],
+    ['Browse.Diff', 'get_version'],
+  ])('rejects probe-only %s %s in both spaces before transport', async (api, method) => {
+    const { client, double } = makeClient()
+    for (const prefix of ['SYNO.Foto.', 'SYNO.FotoTeam.']) {
+      await expect(client.call(prefix + api, method, {})).rejects.toBeInstanceOf(WhitelistError)
+    }
+    expect(double.calls).toHaveLength(0)
+  })
+
   it('allows whitelisted read methods through', async () => {
     const { client, double } = makeClient([
       { kind: 'json', envelope: { success: true, data: { count: 5 } } },

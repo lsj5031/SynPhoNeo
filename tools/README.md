@@ -3,8 +3,11 @@
 Mission tooling: M0 probe kit (→ `API_MAP.md`), synthetic fixture library
 (generator + File Station uploader), TOTP/device-token login helper,
 thumbnail-readiness monitor, and a TCP forwarder for NAS-down validation.
-Normative fixture spec: `architecture.md` §6; what lives on the NAS:
-`library/fixtures.md` (mission dir); probe results: repo-root `API_MAP.md`.
+Product/validation requirements: [PRD.md](../PRD.md) §1.1 and §9. The checked-in
+fixture definition is [src/fixtures/plan.ts](src/fixtures/plan.ts); generated
+`manifest.json` records the local run. The old `architecture.md` and mission
+`library/fixtures.md` are not repository resources. Probe results:
+[API_MAP.md](../API_MAP.md).
 
 Build first (CLI entry points run from `dist/`):
 
@@ -128,6 +131,6 @@ simulate a NAS outage mid-session. Never touch the real NAS.
 ## Tests
 
 ```bash
-pnpm --filter synphoneo-tools test -- --project unit         # pure logic (no NAS)
-pnpm --filter synphoneo-tools test -- --project integration  # real NAS, serial
+pnpm --filter synphoneo-tools test              # pure logic (no NAS)
+pnpm --filter synphoneo-tools test:integration  # real NAS, serial
 ```

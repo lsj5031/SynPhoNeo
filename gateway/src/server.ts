@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type { FastifyLoggerStreamDestination } from 'fastify/types/logger.js'
@@ -131,8 +131,13 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   // explicit opt-in via options.webDistDir or WEB_DIST_DIR. Dev/test leave it
   // unset → API-only, existing 404 contracts unchanged.
   const candidate = options.webDistDir ?? process.env.WEB_DIST_DIR
+  const resolved = candidate === undefined ? undefined : resolve(candidate)
   const webRoot =
-    candidate !== undefined && existsSync(join(candidate, 'index.html')) ? candidate : undefined
+    resolved !== undefined && existsSync(join(resolved, 'index.html')) ? resolved : undefined
+  if (resolved !== undefined && webRoot === undefined) {
+    app.log.warn({ event: 'web.static.missing', webDist: resolved },
+      'WEB_DIST_DIR has no index.html; serving API only')
+  }
   if (webRoot !== undefined) {
     void app.register(fastifyStatic, {
       root: webRoot,

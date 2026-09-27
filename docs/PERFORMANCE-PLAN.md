@@ -1,5 +1,7 @@
 # Performance improvement plan
 
+Historical review of base `969d32a`. The main pass shipped in `9e5fe55`; recent-query reuse followed in `d20f87c`. The observations, test counts, and build estimates below describe that original review. See [implementation evidence](PERFORMANCE-IMPLEMENTATION.md), [query-reuse evidence](PERFORMANCE-RECENT-QUERIES.md), and the [remaining next-stage plan](PERFORMANCE-NEXT.md) for subsequent work.
+
 Reviewed 2026-09-27 against the current working tree at base commit `969d32a`, including uncommitted changes. This is a code review and implementation plan, not a new live-NAS benchmark. No application source changes were made for this review.
 
 The next stage should focus on reducing time to usable photos across every interaction. The existing virtualization, bounded page cache, HTTP thumbnail cache, gateway thumbnail LRU, and NAS concurrency limits are a sound base. The highest-value work is removing redundant requests, prioritizing visible content, and shortening serial dependencies. Bundle splitting or a framework change is a lower priority.

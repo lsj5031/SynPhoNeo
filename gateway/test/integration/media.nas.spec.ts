@@ -350,7 +350,6 @@ d('gateway media proxy against the REAL NAS (seeded 20k library)', () => {
       'SYNO.Foto.Thumbnail',
       'SYNO.Foto.Download',
       'SYNO.Foto.Streaming',
-      'SYNO.Foto.Browse.Diff',
       'SYNO.FotoTeam.Browse.Item',
       'SYNO.FotoTeam.Browse.Timeline',
       'SYNO.FotoTeam.Browse.Folder',

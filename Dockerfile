@@ -35,7 +35,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://localhost:'+(process.env.PORT||'3100')+'/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 
 # Config comes from the environment at run time (never baked in):
-#   NAS_URL, NAS_TLS_INSECURE / NAS_CA_FILE, PORT, SESSION_SECRET (required in
-#   production), THUMB_CONCURRENCY, LIST_CONCURRENCY, FACET_TTL, LOG_LEVEL.
-# Missing NAS_URL / SESSION_SECRET fail fast with a named startup error.
+#   NAS_URL, NAS_TLS_INSECURE / NAS_CA_FILE, PORT, SESSION_SECRET (or a persistent
+#   SESSION_SECRET_FILE), SESSION_STORE_FILE, THUMB_CONCURRENCY, LIST_CONCURRENCY, FACET_TTL, LOG_LEVEL.
+# Missing NAS_URL / resolved session secret fail fast. Use explicit mounted
+# secret/store paths for persistence; see docs/OPERATIONS.md.
 CMD ["node", "dist/main.js"]

@@ -1,7 +1,7 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../src/config.js'
 import { buildApp } from '../../src/server.js'
@@ -54,4 +54,31 @@ it('serves available gzip hashed assets immutably while HTML must revalidate', a
     expect((await app.inject('/')).headers['cache-control']).toBe('no-cache')
     expect((await app.inject('/folders')).headers['cache-control']).toBe('no-cache')
   } finally { await app.close() }
+})
+
+
+it('serves a relative WEB_DIST_DIR resolved from the working directory', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spn-web-relative-'))
+  writeFileSync(join(dir, 'index.html'), '<main>relative build</main>')
+  const app = buildApp(config(), { webDistDir: relative(process.cwd(), dir) })
+  try {
+    const response = await app.inject('/')
+    expect(response.statusCode).toBe(200)
+    expect(response.body).toContain('relative build')
+  } finally { await app.close(); rmSync(dir, { recursive: true }) }
+})
+
+it('warns for an explicitly missing index while retaining API-only behavior', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spn-web-missing-'))
+  const lines: string[] = []
+  const app = buildApp(loadConfig({ NAS_URL: 'http://localhost:9', LOG_LEVEL: 'warn' }), {
+    webDistDir: dir,
+    logStream: { write: (line: string) => { lines.push(line) } },
+  })
+  try {
+    expect((await app.inject('/')).statusCode).toBe(404)
+    expect(lines.map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({
+      event: 'web.static.missing', webDist: dir,
+    }))
+  } finally { await app.close(); rmSync(dir, { recursive: true }) }
 })

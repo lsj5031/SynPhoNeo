@@ -7,9 +7,9 @@ pnpm run build
 node dist/perf/measure.js first-screen --config /path/to/campaign.json --runs 3 --out /tmp/perf-campaign
 ```
 
-Reuse an authorized campaign session through `SPN_SESSION_COOKIE`. Without that variable the runner retains its existing gateway login behavior.
+Reuse an authorized campaign session through `SPN_SESSION_COOKIE` (a credential: never log or commit it). Without that variable the runner retains its existing gateway login behavior.
 
-`pnpm test` runs pure unit tests, including campaign config validation, without Chrome or NAS credentials. Run the browser probes explicitly with `pnpm run test:perf-browser` from `tools` (or `pnpm --dir tools run test:perf-browser` from the repository root). These tests use local browser fixtures and never log in. They require Chrome/Chromium and fail if it is unavailable; set `SPN_PERF_CHROME` to its executable when the local macOS candidates are unavailable. The `perf-browser` project is separate from the live-NAS `integration` project.
+`pnpm test` runs pure unit tests, including campaign config validation, without Chrome or NAS credentials. Run the browser probes explicitly with `pnpm --filter synphoneo-tools test:perf-browser` from the repository root. These tests use local browser fixtures and never log in. They require Chrome/Chromium and fail if it is unavailable; set `SPN_PERF_CHROME` to its executable when the local macOS candidates are unavailable. The `perf-browser` project is separate from the live-NAS `integration` project.
 
 A campaign must explicitly identify the deployed build, measurement hardware, library, gateway cache state, viewport, view, and fixture expectations. Replace every example value with the actual campaign values; the runner does not infer or verify a build label or gateway cache state.
 

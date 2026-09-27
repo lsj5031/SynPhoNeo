@@ -13,6 +13,8 @@ Implemented the first experiment from [PERFORMANCE-NEXT.md](PERFORMANCE-NEXT.md)
 
 ## Evidence
 
+These measurements describe the query-reuse tranche (`d20f87c`), not a rolling current-build status. The separate 18-assertion fixture smoke can be repeated with `pnpm --filter synphoneo-web test:smoke` after building; see [OPERATIONS.md](OPERATIONS.md).
+
 The repeatable fixture browser comparison is [web/test/performance/recent-queries.mjs](../web/test/performance/recent-queries.mjs). It serves two production builds on isolated loopback ports, intercepts all API requests, rejects external calls, and uses a separate browser context per build. No NAS login or live cache changes occur.
 
 Baseline: saved commit `9e5fe55`, production asset `index-Bc2yPL_y.js`. Current: asset `index-CrBCmvrB.js`. Chrome, 1280×800 viewport; each bucket/count/list response delayed by 250 ms. Thirty A→keyword→A round trips per build. The timer starts immediately before the actual Enter action and ends after the expected thumbnail decodes plus two animation frames. It includes browser automation overhead and is not INP or physical display presentation.

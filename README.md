@@ -66,6 +66,10 @@ build from source, see [`docs/OPERATIONS.md`](docs/OPERATIONS.md).)
 
 ---
 
+Historical NAS measurements used a DS420j; recorded DSM/version details and
+accepted timing deviations are in [the dated acceptance report](docs/ACCEPTANCE.md).
+Those figures are not current-build benchmarks.
+
 ## Quick start
 
 ### 1. Build the image
@@ -76,7 +80,20 @@ From a checkout of this repository:
 docker build -t synphoneo:latest .
 ```
 
-This takes a few minutes the first time.
+This takes a few minutes the first time. You can build on another Docker host
+and transfer the image to a compatible NAS instead of compiling there:
+
+```sh
+# Build machine (choose the target Docker host's CPU architecture):
+docker buildx build --platform linux/arm64 --load -t synphoneo:latest .
+docker save -o synphoneo.tar synphoneo:latest
+# Copy synphoneo.tar to the target, then run there:
+docker load -i synphoneo.tar
+```
+
+Use `linux/amd64` for an x86 target. The target must support Docker/Container
+Manager; a NAS can also serve only as the Photos backend while SynPhoNeo runs
+on another computer. There is currently no published registry image.
 
 ### 2. Note your NAS address
 
@@ -175,6 +192,7 @@ tagged beach". **清空筛选** ("clear filters") resets everything.
 | `Esc` | Close whatever is open |
 | `←` `→` | Previous / next photo in the lightbox |
 | `Space` | Play or pause the slideshow |
+| `i` | Show or hide the EXIF line in the lightbox |
 
 ---
 
@@ -210,8 +228,10 @@ The authoritative, item-by-item status is in
 You didn't include `-e NAS_URL=...`. It's the only genuinely required setting.
 
 **The log mentions `SESSION_SECRET`**
-Only needed when `NODE_ENV=production`, which the shipped image sets. Add
-`-e SESSION_SECRET="$(openssl rand -hex 32)"` to your `docker run` command.
+Production needs a resolved signing secret; persistence also needs a stable
+secret. Supply `SESSION_SECRET` as in the quick start, or configure a persistent
+`SESSION_SECRET_FILE`. Keep it stable when reusing the session store; see
+[session persistence](docs/OPERATIONS.md#session-persistence).
 
 **`连不上 NAS（...），检查网关配置` — "can't reach the NAS"**
 The address in step 2 is wrong or unreachable from the Docker host. Check the
@@ -239,7 +259,8 @@ Too many failed login attempts. Unblock it in the DSM control panel under
 **Log Security / Block List**, then try again. Wait a few minutes first.
 
 **"当前请求过多，请稍后重试" — too many requests**
-The NAS is catching up. Wait a few seconds and retry; it clears on its own.
+The gateway or NAS is busy. Wait a few seconds and retry. Gateway queues are
+bounded; see [concurrency details](docs/OPERATIONS.md) before changing limits.
 
 **Photos load but thumbnails are slow at first**
 Normal. The first pass asks the NAS for images and caches them; scrolling back
@@ -281,6 +302,13 @@ Two more things worth knowing:
 - Your session cookie is `HttpOnly` (web pages can't read it) but is
   deliberately **not** marked `Secure`, so browsers will send it over plain
   HTTP. That's what makes local HTTP work at all.
+- The thumbnail namespace cookie `spn_cns` is intentionally readable by the
+  app to separate cached images between sessions. It is not a credential.
+  `spn_session` and the remembered-device cookie `spn_did` are HttpOnly.
+  Logout clears the session and namespace but keeps the 30-day device token.
+  There is no in-app forget-device button; clearing site cookies removes the
+  browser token, which is distinct from revoking NAS-side device approval.
+  See the [cookie inventory](docs/OPERATIONS.md#session-persistence).
 - The `/health` endpoint needs no login and reveals your NAS address. Harmless
   on a LAN; another reason not to expose the port.
 

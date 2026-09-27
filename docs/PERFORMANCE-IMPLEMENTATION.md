@@ -20,6 +20,8 @@ Implemented against the existing working tree (base `969d32a`), preserving earli
 
 ## Validation
 
+These counts and sizes describe the first implementation tranche (`9e5fe55`), not the current suite. [Recent-query validation](PERFORMANCE-RECENT-QUERIES.md) records the following tranche. The fixture browser smoke is now reproducible with `pnpm --filter synphoneo-web test:smoke` after building the frontend; see [OPERATIONS.md](OPERATIONS.md).
+
 Before implementation, all 671 unit tests passed. Integrated workspace typecheck, lint and production build pass. Final unit results total **742 tests** (57 tools, 296 gateway, 389 web); the final full web run includes the visibility, re-login and stale-bucket race regressions. The old real-time TTL test is now deterministic under parallel load. Chrome-dependent measurement tests live in an explicit project: all 12 pass, while the default unit command requires no browser. The independent targeted review cleared all findings after verifying both successful recovery and bounded terminal failure.
 
 The built-app browser smoke passed 18 assertions: actual scrolling, decoded XL navigation, bounded rapid repeat (198 repeat events produced 5 XL requests), one edge metadata fetch, crossing the page boundary, close cleanup, lazy folder activation and retained timeline return. No page/console errors, failed/external requests, or login calls occurred. This uses intercepted frontend DTO fixtures; it is not a NAS benchmark. [Sanitized browser evidence](performance/browser-smoke-2026-09-27.json).

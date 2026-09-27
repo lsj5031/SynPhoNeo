@@ -163,7 +163,7 @@ Priority here means repair order, not the PRD's P0/P1 feature tiers. Critical = 
 
 **Acceptance.** Every PRD §11 case has one noncontradictory status and evidence. All pending assertions have either fresh evidence or an explicit unverified disposition. D31/D33/D34 are reflected consistently in README, acceptance, and performance summaries. Repeat the relevant journeys on the actual library after issue 1 is resolved.
 
-**Repeatable browser coverage.** The side note correctly identifies [web/test/integration/smoke.spec.ts](../web/test/integration/smoke.spec.ts) as a placeholder: its sole assertion checks that global `fetch` exists. Historical agent-driven browser journeys and the CDP performance tooling do exist, so this is not an absence of all browser testing. Add a documented, repeatable functional browser command covering login/session expiry, filter apply/clear, shared media, and logout/account switching, with assertions against visible results and failed requests. Reuse existing browser tooling where practical. A green placeholder suite must not be presented as release-level integration coverage. Report required test-data/permission gaps explicitly rather than silently skipping them.
+**Repeatable browser coverage.** The side note correctly identifies `web/test/integration/smoke.spec.ts` (historical placeholder, since removed; replacement commands are in [OPERATIONS.md](OPERATIONS.md)) as a placeholder: its sole assertion checks that global `fetch` exists. Historical agent-driven browser journeys and the CDP performance tooling do exist, so this is not an absence of all browser testing. Add a documented, repeatable functional browser command covering login/session expiry, filter apply/clear, shared media, and logout/account switching, with assertions against visible results and failed requests. Reuse existing browser tooling where practical. A green placeholder suite must not be presented as release-level integration coverage. Report required test-data/permission gaps explicitly rather than silently skipping them.
 
 ## Issue 10: state which P1 features remain undelivered
 
@@ -192,6 +192,8 @@ Priority here means repair order, not the PRD's P0/P1 feature tiers. Critical = 
 **Acceptance.** Use a controlled chunked transport/local HTTP fixture to prove the client receives bytes before upstream EOF and memory does not grow with total file size. Verify full GET, valid byte range returning 206/Content-Range, unsatisfiable range returning 416, cancellation, and permit release. Then test playback and seeking on a large authorized NAS video and a transcoded sample. Preserve thumbnail caching and map NAS JSON failures cleanly without sending them as video.
 
 ## Issue 13: correct the documented subpath deployment
+
+Resolution after this audit: the example now uses root-path `location /` and explicitly excludes subpath hosting; see [OPERATIONS.md](OPERATIONS.md). The original finding below is retained as history.
 
 **Evidence.** README's nginx example exposes only `location /synphoneo/` and strips that prefix when forwarding. [web/vite.config.ts](../web/vite.config.ts) sets no build `base`; freshly built `web/dist/index.html` references `/assets/index-t8Ebi3_G.js` and `/assets/index-DyAwmZlb.css`. [web/src/api/client.ts](../web/src/api/client.ts) requests `/api/...` and `/health` from the origin root. These URLs bypass `/synphoneo/`, so the example alone cannot serve the application correctly. No nginx deployment was executed in this cross-check.
 

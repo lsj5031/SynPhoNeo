@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "test": "vitest run --project unit",
     "test:e2e": "playwright test",
+    "test:smoke": "node test/performance/built-app-smoke.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

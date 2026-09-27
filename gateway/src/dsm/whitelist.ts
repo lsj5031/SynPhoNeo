@@ -16,11 +16,9 @@ const READ_METHODS: Readonly<Record<string, ReadonlySet<string>>> = {
     'count_with_filter',
     'get',
     'get_exif',
-    'list_basic_timeline_info',
-    'list_basic_timeline_info_with_filter',
   ]),
   'SYNO.Foto.Browse.Timeline': new Set(['get', 'get_with_filter']),
-  'SYNO.Foto.Browse.Folder': new Set(['list', 'get', 'count']),
+  'SYNO.Foto.Browse.Folder': new Set(['list']),
   'SYNO.Foto.Browse.Album': new Set(['list']),
   'SYNO.Foto.Browse.Person': new Set(['list']),
   'SYNO.Foto.Search.Filter': new Set(['list']),
@@ -28,7 +26,6 @@ const READ_METHODS: Readonly<Record<string, ReadonlySet<string>>> = {
   'SYNO.Foto.Thumbnail': new Set(['get']),
   'SYNO.Foto.Download': new Set(['download']),
   'SYNO.Foto.Streaming': new Set(['streaming']),
-  'SYNO.Foto.Browse.Diff': new Set(['get_version', 'get']),
 }
 
 const TEAM_PREFIX = 'SYNO.FotoTeam.'

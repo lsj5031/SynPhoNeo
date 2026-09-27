@@ -403,8 +403,10 @@ totalHeight = top[last] + height[last]
 ### 7.8 键盘
 
 - 全局：`/` 聚焦关键词框；`Esc` 关弹层
-- 灯箱：`←` `→` `Esc` `i`
-- 网格方向键导航是 P1
+- 关键词输入框：`Enter` 提交搜索
+- 灯箱：`←` `→` `Esc` `i`；`Space` 播放/暂停幻灯片（输入框和按钮保留原生键盘行为）
+- 筛选列表：`↑` `↓` 移动，`PageUp` / `PageDown` 翻页，`Home` / `End` 首尾，`Enter` / `Space` 选择；搜索框 `↓` 进入列表
+- 网格方向键导航是 P1，当前延后，见 `docs/IMPLEMENTATION-STATUS.md`
 - 所有可点元素有可见焦点环（accent 2px）；文字对比度 ≥ 4.5:1；`<img alt>` 用文件名
 
 ### 7.9 文案
@@ -448,20 +450,20 @@ totalHeight = top[last] + height[last]
 | 登录 / 注销 | `SYNO.API.Auth login / logout` | `account, passwd, otp_code, enable_device_token, device_name, device_id` | |
 | 列表 | `SYNO.Foto.Browse.Item list / list_with_filter` | `offset, limit, sort_by, sort_direction, additional, folder_id, album_id, 筛选参数` | |
 | 总数 | `Browse.Item count / count_with_filter` | 同上 | |
-| 桶 | `Browse.Timeline get`；备选 `Browse.Item list_basic_timeline_info_with_filter` | 筛选参数 | M0 #6 定 |
+| 桶 | `Browse.Timeline get / get_with_filter` | 筛选参数 | 当前网关实现 |
+| 元数据恢复 | `Browse.Item get` | `id` | 媒体侧缓存淘汰后的鉴权恢复 |
 | facet | `SYNO.Foto.Search.Filter list` | | 缓存 10 分钟 |
 | 关键词 | `SYNO.Foto.Search.Search list_item / count_item` | `keyword, offset, limit, start_time, end_time` | |
 | 相册 | `Browse.Album list` | `additional=["thumbnail"]` | normal + condition |
 | 人物 | `Browse.Person list` | `additional=["thumbnail"]` | 或直接用 facet `person` |
-| 文件夹 | `Browse.Folder list / get` | `id` | |
+| 文件夹 | `Browse.Folder list` | `id` | |
 | 缩略图 | `SYNO.Foto.Thumbnail get` | `id, cache_key, type="unit", size, _sid` | |
 | EXIF | `Browse.Item get_exif` | `id` | |
 | 原图 | `SYNO.Foto.Download download` | `unit_id=[id], cache_key` | 新标签页 |
 | 视频 | `SYNO.Foto.Streaming streaming` | | P1 |
-| 增量 | `Browse.Diff get` | | P1 可选 |
 | 共享空间 | 以上全部换前缀 `SYNO.FotoTeam.*` | | P1，网关按 `space` 路由 |
 
-不在表里的 method 一律 403。
+不在表里的 method 一律 403。探针工具可单独研究 Diff、Folder get/count 和 Item basic timeline 方法，但这些研究方法不在运行时网关白名单内。
 
 ### 8.3 DTO（前端唯一认的形状）
 
@@ -527,7 +529,7 @@ GET  /api/video/:id                                              → 视频（D3
 3. **cache_key** 格式 `{id}_{ts}`，缩略图重新生成时会变，因此可以当 immutable 缓存键。
 4. **参数编码**：数组和字符串要 JSON 编码（`person=[1,2]`、`sort_by="takentime"`），不是逗号分隔、不是裸字符串。
 5. **错误码**：119 = sid 失效。Photos 自己的错误码以 API_MAP 实测为准。
-6. **自签证书**：网关提供 `NAS_TLS_INSECURE=true` 或 `NAS_CA_FILE` 两种选项，默认严格校验。
+6. **自签证书**：网关提供 `NAS_TLS_INSECURE=true` 或 `NAS_CA_FILE` 两种选项，默认严格校验；同时设置时 `NAS_CA_FILE` 优先，保持严格校验。
 7. **并发会话**：每个用户会话对应一个 NAS sid；DSM 可能限制同账号并发数，登录失败时文案要提示。
 8. **明文口令**：网关走 HTTP 时密码明文过网。README 写明：要么给网关配 HTTPS，要么只在可信局域网用。
 

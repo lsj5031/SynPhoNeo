@@ -12,6 +12,8 @@ Historical PASS rows below retain their original conditions and are not
 acceptance evidence for that new implementation. See
 [`PERFORMANCE-PLAN.md`](PERFORMANCE-PLAN.md) for its scope.
 
+The original mission `validation-state.json` and raw budget artifacts are not included in this repository. This document preserves their historical summaries; see [PERF.md](PERF.md) for artifact availability and [PERFORMANCE-NEXT.md](PERFORMANCE-NEXT.md) for current measurement work.
+
 Companion artifacts: [`docs/PERF.md`](PERF.md) (budget procedures + recorded
 runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
 [`README.md`](../README.md) (run/deploy docs).

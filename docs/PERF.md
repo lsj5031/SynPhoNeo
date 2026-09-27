@@ -1,5 +1,7 @@
 # SynPhoNeo — Performance Measurements (PRD §1.1 / §6.7)
 
+Artifact availability: the September 9–10 raw files formerly under `/tmp/spn-perf-artifacts/` and the mission validation state were not retained in this repository and are unavailable in the current workspace. Their filenames below are historical identifiers, not downloadable evidence; the summaries survive. Newer checked-in evidence lives in [performance/](performance/).
+
 > **2026-09-27 implementation update:** the historical results below predate
 > the performance pass in [PERFORMANCE-PLAN.md](PERFORMANCE-PLAN.md). The runner
 > now measures the active inner scroll pane, successful image decode plus a
