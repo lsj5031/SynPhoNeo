@@ -12,7 +12,7 @@ import { expect, type Page } from '@playwright/test'
  * The suite needs a REAL gateway + NAS session. Credentials come from the
  * environment (`.env.nas` supplies `NAS_*`); when no account/password is
  * present the specs SKIP, so the default workspace `pnpm test` never depends
- * on a NAS. See README "End-to-end (browser) tests".
+ * on a NAS. See docs/OPERATIONS.md "End-to-end (browser) tests".
  */
 
 /** Web surface under test — the vite dev server, or the built single-port server. */

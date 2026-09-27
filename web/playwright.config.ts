@@ -7,7 +7,7 @@ import { VIEWPORT, WEB_URL } from './e2e/helpers'
  * the built single-port server — and asserts against visible results and
  * failed requests instead of the old placeholder.
  *
- * Prerequisites (see README "End-to-end (browser) tests"):
+ * Prerequisites (see docs/OPERATIONS.md "End-to-end (browser) tests"):
  *   set -a; . ./.env.nas; set +a
  *   E2E_NAS_ACCOUNT="$NAS_ACCOUNT" E2E_NAS_PASSWORD="$NAS_PASSWORD" \
  *     pnpm --filter synphoneo-web test:e2e

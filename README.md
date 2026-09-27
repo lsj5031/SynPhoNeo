@@ -1,219 +1,307 @@
 # SynPhoNeo
 
-Read-only, fast photo-browsing web frontend for Synology Photos (product contract: `PRD.md`).
+A faster way to browse the photos on your Synology NAS.
 
-One Fastify gateway serves both the API and the built SPA; the gateway talks to
-the NAS's official Synology Photos API with the account's credentials, keeps
-the `sid` server-side, whitelists read-only methods only, maps responses to the
-DTO contract (PRD §8.3), and enforces the NAS concurrency limits.
+SynPhoNeo is a private, read-only web app for **Synology Photos**. It shows your
+whole library as a fast, scrollable photo grid with a timeline, and it stays
+responsive on large libraries — it has been developed and measured against a
+seeded library of 20,000+ photos.
 
-## Local development (PRD §14)
+It runs entirely on your own hardware. Your photos never leave your LAN, and
+nothing is uploaded anywhere.
 
-Requirements: Node 22, pnpm 11 (workspace: `gateway/`, `web/`, `tools/`).
+> **The interface is in Chinese.** Every button and label is Chinese. There's a
+> translation table in [Using it](#using-it) below.
 
-```sh
-pnpm install
+---
 
-# Gateway config — the NAS address/credentials are read from .env.nas (gitignored).
-# Copy the template and fill in your NAS_URL / NAS_ACCOUNT / NAS_PASSWORD /
-# NAS_TOTP_SECRET / NAS_TLS_INSECURE:
-cp .env.nas.example .env.nas
+## What it can do
 
-# Dev servers (ports 3100 = gateway API, 3101 = web UI with /api proxied to 3100):
-set -a; . ./.env.nas; set +a
-PORT=3100 pnpm --filter synphoneo-gateway dev   # terminal 1
-PORT=3101 pnpm --filter synphoneo-web dev       # terminal 2
+- **Fast photo grid** — scroll through your whole library; only what's visible
+  gets loaded, so huge libraries stay responsive.
+- **Timeline** — photos are grouped by month, with a year rail down the side you
+  can drag to jump around, and density bars showing which months are busiest.
+- **Search and filters** — search by keyword, or narrow down by date, person,
+  camera, lens, tag, star rating, and folder. Filters combine.
+- **Folder view** — browse by folder with a lazy-loading tree, for when you
+  think in files rather than dates.
+- **Lightbox** — click any photo to see it full size, with EXIF details, and
+  arrow-key navigation that loads the next photo as you reach the edge.
+- **Video and Live Photos** — videos play in the lightbox; iPhone Live Photos
+  show as a single photo that plays its video part when opened.
+- **Slideshow** — press play in the lightbox for a hands-free show with 3, 5, or
+  10 seconds per photo.
+- **Personal and shared spaces** — switch between your own library and shared
+  libraries your account can see.
+- **Remembers where you were** — reopen the browser and it restores your view,
+  scroll position, filters, and density.
 
-# Build + production-style start (gateway serves web/dist when WEB_DIST_DIR is set):
-pnpm build
-PORT=3100 WEB_DIST_DIR=../web/dist node gateway/dist/main.js
+## What it will not do
 
-# Unit suites for all packages (no NAS or credentials needed):
-pnpm test
+Being straight with you up front — SynPhoNeo is **read-only**:
 
-# Explicit live NAS suites, serialized across packages; needs .env.nas:
-pnpm test:integration
-```
+| | |
+|---|---|
+| ✅ Browse, search, filter, view | |
+| ❌ Upload, edit, delete, or share photos | |
+| ❌ Manage albums or tags | |
+| ❌ Replace Synology Photos — it complements it | |
 
-Login with the DSM account of the target Photos library; TOTP applies if the
-account enforces 2FA (「记住此设备」 keeps the browser OTP-free for 30 days).
+Your existing Synology Photos app keeps working exactly as before. SynPhoNeo is
+just a faster window onto the same library.
 
-## End-to-end (browser) tests
+---
 
-A committed Playwright suite drives the REAL surface (the gateway behind the
-vite dev server, or the built single-port server) and asserts against visible
-results and failed requests: login, session expiry / inline re-login, logout,
-filter apply/clear (including the debounce-dismissal case), shared-space
-switching and the authenticated timeline boot. It supersedes the former
-placeholder `web/test/integration/smoke.spec.ts`.
+## Requirements
 
-It needs the real gateway running behind the web server and a live NAS session,
-so every spec SKIPS when no credentials are present — the default `pnpm test`
-stays credential-free (CI-safe).
+- A **Synology NAS** with the **Synology Photos** package installed and a
+  library already in it
+- A DSM account that has the **Synology Photos** permission (read access is
+  enough)
+- **Docker** on the machine that will run the app — typically the NAS itself
+  (Container Manager), a Mac, a Linux box, or a Raspberry Pi
 
-```sh
-# Both dev servers must be running (see above) and the gateway reachable.
-set -a; . ./.env.nas; set +a
-E2E_NAS_ACCOUNT="$NAS_ACCOUNT" \
-E2E_NAS_PASSWORD="$NAS_PASSWORD" \
-  pnpm --filter synphoneo-web test:e2e
-```
+You do **not** need Node.js or pnpm for the Docker route. (If you'd rather
+build from source, see [`docs/OPERATIONS.md`](docs/OPERATIONS.md).)
 
-| Variable | Meaning | Default |
-|---|---|---|
-| `E2E_WEB_URL` | Surface under test | `http://localhost:3101` |
-| `E2E_NAS_ACCOUNT` / `E2E_NAS_PASSWORD` | Required to run (absent → every spec skips) | — |
-| `E2E_NAS_OTP` | Explicit two-step code; otherwise generated from `NAS_TOTP_SECRET` | — |
-| `E2E_NAS_ACCOUNT_2` / `E2E_NAS_PASSWORD_2` | Optional second account for the account-switch journey | — |
-| `E2E_CHROME_PATH` | Browser binary override (defaults to the system Google Chrome — no Playwright download) | system Chrome |
+---
 
-One DSM login per campaign (a worker-scoped fixture logs in once and reuses the
-session), per the account-protection discipline in `docs/PERF.md`.
+## Quick start
 
-## Docker run
+### 1. Build the image
 
-Build the image (verified with the colima daemon):
+From a checkout of this repository:
 
 ```sh
 docker build -t synphoneo:latest .
 ```
 
-Run the container on a spare port (the container serves web UI + API on the
-single configured `PORT`; NAS connection settings are passed as env — never
-baked into the image):
+This takes a few minutes the first time.
+
+### 2. Note your NAS address
+
+You need the web address of your NAS, including the port. It's shown in DSM
+under **Control Panel → Logged-in Users / Login Portal → DSM port**, and
+usually looks like one of:
+
+- `http://192.168.1.10:5000` — if your NAS has no HTTPS certificate
+- `https://192.168.1.10:5001` — the DSM default, usually with a self-signed
+  certificate
+
+### 3. Run it
+
+Pick a port that's free on this machine. `3180` below is an example — any
+unused port works, as long as both numbers match.
 
 ```sh
-# NAS_URL (+ TLS flags) from .env.nas:
-set -a; . ./.env.nas; set +a
 docker run -d --name synphoneo \
   -p 3180:3180 \
   -e PORT=3180 \
-  -e NAS_URL="$NAS_URL" \
-  -e NAS_TLS_INSECURE="${NAS_TLS_INSECURE:-false}" \
+  -e NAS_URL="http://192.168.1.10:5000" \
   -e SESSION_SECRET="$(openssl rand -hex 32)" \
   synphoneo:latest
+```
+
+Replace the address with yours. If your NAS uses a self-signed HTTPS
+certificate, add one more line before the image name:
+
+```sh
+  -e NAS_TLS_INSECURE=true \
+```
+
+`SESSION_SECRET` keeps your login session signed. Generating a fresh random one
+each time is fine and is the safest option — it just means everyone gets logged
+out if the container is recreated.
+
+> **Only your NAS address goes here.** Your account and password are *not* part
+> of the command — you type them into the web page on the next step. That's
+> deliberate: credentials are never baked into a container image.
+
+### 4. Open it
+
+Go to `http://<this-machine>:3180` — for example `http://192.168.1.20:3180` if
+the Docker host is at that address.
+
+To confirm it's healthy before you open a browser:
+
+```sh
 curl -sf http://localhost:3180/health
 ```
 
-`NAS_URL` and `SESSION_SECRET` (required when `NODE_ENV=production`, which the
-image sets) fail fast with named startup errors when missing; `.env.nas` itself
-is never copied into the image.
+### 5. Log in
 
-## Configuration — environment variables (PRD §8.5)
+Sign in with your **DSM account and password** — the same ones you use for the
+NAS itself. If that account has two-factor authentication switched on, a
+verification code field appears; enter a current code from your
+authenticator app. Ticking **「记住此设备」** ("remember this device") means you
+only need the code once every 30 days or so.
 
-| Variable | Meaning | Default |
-|---|---|---|
-| `NAS_URL` | Base URL of the DSM host, e.g. `https://192.168.1.10:5001` (**required** — clear startup error when missing) | — |
-| `NAS_TLS_INSECURE` | `true` skips TLS verification against the NAS self-signed certificate | `false` (strict verification) |
-| `NAS_CA_FILE` | Path to a CA bundle used to verify the NAS certificate (alternative to `NAS_TLS_INSECURE`) | — (system trust) |
-| `PORT` | HTTP port the gateway listens on (serves API + static web UI) | `3100` |
-| `SESSION_SECRET` | Signing key for the gateway session + remembered-device cookies. **Required when `NODE_ENV=production`**; in dev an optional `SESSION_SECRET_FILE` supplies or persists one | — |
-| `THUMB_CONCURRENCY` | Max in-flight gateway→NAS thumbnail calls | `8` |
-| `LIST_CONCURRENCY` | Max in-flight gateway→NAS list/bucket/facet/count calls | `2` |
-| `THUMB_CACHE_MB` | In-memory LRU cache of thumbnail bytes (D33); hits skip the NAS entirely. `0` disables | `64` |
-| `FACET_TTL` | Facet cache TTL, seconds | `600` |
-| `LOG_LEVEL` | Log verbosity (`debug`/`info`/`warn`/`error`) | `info` |
+---
 
-`SESSION_TTL` / `SESSION_MAX` (advanced) bound the in-memory session store;
-`BUCKET_TTL` (default 30 s) bounds the timeline-bucket cache.
+## Using it
 
-## HTTP deployment and security (PRD §8.4 #8)
+A few pointers to get comfortable, then just explore.
 
-Plain HTTP is supported. The session cookie is `HttpOnly` and intentionally has
-no `Secure` attribute so browsers send it over HTTP. The login request also
-posts your DSM account **password** to the gateway; over HTTP, both the password
-and session cookie cross the network unencrypted. Keep the gateway on a trusted
-LAN and do not expose its HTTP port to the internet or untrusted networks.
+**Start here:** the timeline is the home view. Drag the year rail on the side to
+jump through your library, and the month ticks to jump within a year.
 
-The browser→gateway connection is separate from the gateway→NAS connection;
-`NAS_URL` may still use HTTPS even when you access SynPhoNeo over HTTP.
+**Filters** live in the bar across the top. Each one is a popover you open, pick
+from, and confirm. They combine, so you can ask for "2019, shot on this lens,
+tagged beach". **清空筛选** ("clear filters") resets everything.
 
-## Optional HTTP reverse-proxy example (root path; configuration only)
+**Translations** for the labels you'll meet:
 
-```nginx
-server {
-  listen 80;
-  server_name photos.example.lan;
+| Chinese | English |
+|---|---|
+| 个人 / 共享 | Personal / Shared |
+| 日期 | Date |
+| 人物 | Person |
+| 相机 | Camera |
+| 镜头 | Lens |
+| 标签 | Tag |
+| 评分 | Rating (stars) |
+| 文件夹 | Folder |
+| 相册 | Album — *not available on this DSM build, see limitations* |
+| 播放 / 循环 | Play / Loop |
+| 重试 / 跳过 | Retry / Skip |
+| 清空 / 清空筛选 | Clear / Clear filters |
+| 记住此设备 | Remember this device |
 
-  # Serve SynPhoNeo at the site root (container on 127.0.0.1:3180).
-  location / {
-    proxy_pass http://127.0.0.1:3180;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-  }
-}
-```
+**Keyboard shortcuts:**
 
-Subpath hosting (for example `/synphoneo/`) is not supported: the built SPA
-uses root-relative asset, API, and health paths.
+| Key | Does |
+|---|---|
+| `/` | Jump to the search box |
+| `Esc` | Close whatever is open |
+| `←` `→` | Previous / next photo in the lightbox |
+| `Space` | Play or pause the slideshow |
 
-## User-manual checklist (deferred, not auto-validated)
+---
 
-These paths could not be exercised by the mission's automated validation —
-verify them manually against your own library:
+## Known limitations
 
-- **共享空间（shared space）浏览** — the test account has no shared-space
-  permission (every `SYNO.FotoTeam.*` call answers 801, which the gateway maps
-  to honest empty results). With a real account that HAS shared content: switch
-  「共享」 in the top bar and confirm timelines, folders and facet popovers show
-  the shared library's data.
-- **人物（person/face）筛选** — the synthetic test library has no faces. With a
-  library that has named people: open the 「人物」 popover, select a person, and
-  confirm only that person's photos remain (names must match the official
-  Photos UI).
-- **实况照片（Live Photos）** — the seeded live-photo pairs never merge on the
-  test build (no real iOS pairing metadata). With real iOS live photos: a live
-  pair shows ONE grid cell with the live badge, and the lightbox plays the
-  video part.
-- **官方播放器转码后的视频画质阶梯** — on the test build no video was
-  transcoded, so Streaming always fell back to the original MP4 download. After
-  the official player has transcoded a video at least once, `/api/video/:id`
-  serves the Streaming rendition.
-- **30 天「记住此设备」过期** — the remembered-device cookie lifetime was not
-  aged through; after ~30 days the next login should ask for TOTP again.
+Being honest about what isn't finished, so you don't waste time on it:
 
-## Performance development
+- **Albums can't be filtered** on this DSM build. Synology's API accepts the
+  request but silently ignores it, so the app hides the album filter entirely
+  rather than showing you wrong results.
+- **Some features are built but unverified against a real library.** Shared-space
+  browsing, person filtering, Live Photos, and the remember-device expiry were
+  all developed against synthetic test data, so their first run on a real
+  library is unproven. They should work — that's just untested, not known-broken.
+- **Videos may play at original quality** rather than a transcoded version,
+  until Synology Photos itself has played/transcoded a given video once.
+- **No star-rating or EXIF *range* filters.** Rating filtering works; filtering
+  by focal length, aperture, shutter speed, or ISO does not exist yet.
+- **It must be served from the root of a domain.** You can't put it at
+  `example.com/photos/` — the app assumes it lives at `/`.
+- **One instance serves one NAS.** The NAS address is fixed when the container
+  starts, so a single instance can't cover two libraries. Run a second container
+  on another port if you need that — two instances on one machine is untested.
 
-The current scheduling, cancellation, media and cache changes are documented in
-[`docs/PERFORMANCE-IMPLEMENTATION.md`](docs/PERFORMANCE-IMPLEMENTATION.md).
-The next experiments, measurement gates, and stable local preview setup are in
-[`docs/PERFORMANCE-NEXT.md`](docs/PERFORMANCE-NEXT.md).
-The subsequent bounded filter/folder result cache and before/after browser evidence
-are recorded in [`docs/PERFORMANCE-RECENT-QUERIES.md`](docs/PERFORMANCE-RECENT-QUERIES.md).
-[`docs/PERF.md`](docs/PERF.md) retains historical measurements; do not treat those
-numbers as acceptance for the current build. New campaigns use explicit inputs
-from [`tools/src/perf/README.md`](tools/src/perf/README.md).
+The authoritative, item-by-item status is in
+[`docs/IMPLEMENTATION-STATUS.md`](docs/IMPLEMENTATION-STATUS.md).
 
-`pnpm build` emits gzip and Brotli sidecars for fingerprinted JS/CSS. The gateway
-serves these when the client accepts them, with immutable asset caching; HTML
-remains revalidatable. Normal `pnpm test` needs neither Chrome nor NAS credentials.
-Local browser tests for the measurement runner are explicit:
+---
+
+## Troubleshooting
+
+**The container won't start, and the log mentions `NAS_URL`**
+You didn't include `-e NAS_URL=...`. It's the only genuinely required setting.
+
+**The log mentions `SESSION_SECRET`**
+Only needed when `NODE_ENV=production`, which the shipped image sets. Add
+`-e SESSION_SECRET="$(openssl rand -hex 32)"` to your `docker run` command.
+
+**`连不上 NAS（...），检查网关配置` — "can't reach the NAS"**
+The address in step 2 is wrong or unreachable from the Docker host. Check the
+port, and remember a NAS on `5000` is plain HTTP while `5001` is HTTPS — using
+the wrong one fails here. If you're running Docker on a different machine than
+the NAS, make sure that machine can actually see the NAS on your network.
+
+**Certificate errors on an HTTPS NAS**
+Add `-e NAS_TLS_INSECURE=true`. This is the normal fix for a NAS with a
+self-signed certificate, which is most of them. It means the connection isn't
+verified, so only use it on a network you trust.
+
+**"这个账号没有 Photos 权限" — account has no Photos permission**
+Your DSM account is fine, but it hasn't been given access to Synology Photos.
+Fix it in DSM under **Control Panel → Shared Folder** or the user's permission
+settings, then log in again.
+
+**"需要两步验证码" or "验证码不对" — two-factor problems**
+Your account enforces 2FA. Enter a fresh code — they're only valid for about 30
+seconds, so if it fails, wait for the next one. Tick **「记住此设备」** to avoid
+this most days.
+
+**"这个 IP 被 NAS 封了" — your IP is blocked**
+Too many failed login attempts. Unblock it in the DSM control panel under
+**Log Security / Block List**, then try again. Wait a few minutes first.
+
+**"当前请求过多，请稍后重试" — too many requests**
+The NAS is catching up. Wait a few seconds and retry; it clears on its own.
+
+**Photos load but thumbnails are slow at first**
+Normal. The first pass asks the NAS for images and caches them; scrolling back
+through is fast afterwards. Thumbnail caching is tunable — see
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+
+**The page won't load at all**
+Confirm the container is running (`docker ps`), that the port really is
+published, and that nothing else on the network is blocking that port. If you're
+on a remote machine, `localhost` won't work — use the Docker host's LAN address.
+
+**Updating to a new version**
 
 ```sh
-pnpm --filter synphoneo-tools test:perf-browser
+docker rm -f synphoneo
+docker build -t synphoneo:latest .
+# re-run the docker run command from step 3
 ```
 
-## Delivery artifacts
+Removing the container loses your session, so you'll log in again. Your photos
+are untouched — nothing was ever written to them.
 
-- `docs/IMPLEMENTATION-STATUS.md` — implemented, deferred, and API-only PRD
-  features for this release.
-- `API_MAP.md` — official-API ground truth probed on a real NAS (version map,
-  row shapes, filter semantics, error codes, decisions D17–D32).
-- `docs/PERF.md` — perf-budget measurement procedures + recorded runs (PRD §1.1).
-- `docs/ACCEPTANCE.md` — acceptance report: test conditions, budget outcomes,
-  validation-area roll-up, deferred-manual checklist.
-- NAS model and DSM version are user-supplied in the historical acceptance
-  conditions; the installed Photos package version was not separately recorded.
+---
 
-## Session persistence
+## A note on security
 
-The gateway entry point persists encrypted sessions in `.fixtures/sessions.enc` and a stable signing/encryption secret in `.fixtures/dev-session-secret`. Override with `SESSION_STORE_FILE` and `SESSION_SECRET_FILE` (or `SESSION_SECRET`). Keep both stable across restarts; for containers, mount persistent storage and set these paths inside it. The session store supports a single gateway process. Passwords are never stored. Logout removes the persisted session; idle expiry remains 24 hours by default (`SESSION_TTL`), and NAS-side expiry can still require login. Activity is checkpointed at most once a minute and on graceful shutdown. Changing the secret requires removing the old encrypted session file and logging in again.
+SynPhoNeo is meant for your own network. Please keep it there.
 
-“Remember this device” remembers NAS two-factor approval; it does not extend a NAS session's lifetime. Login and thumbnail-namespace cookies persist across browser restarts. Their lifetime follows `SESSION_TTL` (24 hours by default), renewed on successful authenticated metadata requests. Existing cookies are upgraded on the next such request; logout clears both.
+The login page sends your **DSM password** to the app, and the app talks to your
+NAS. Over plain HTTP — which is the default and totally normal on a home LAN —
+that password crosses the network without encryption. That's fine on a network
+only you can see. It's not fine over the open internet.
 
-## Slideshow
+**Don't port-forward this to the internet.** If you need access from outside
+your home, put it behind a real HTTPS reverse proxy or a VPN.
 
-Open a photo in the current timeline/filter or folder results and press **播放** in the lightbox (Space toggles play/pause). Choose 3, 5, or 10 seconds per loaded photo; videos play once and advance on completion. Playback follows the existing result order and stops at the end unless **循环** is enabled. Arrow navigation, switching to a hidden tab, or a media failure pauses playback. Failed media exposes **重试** / **跳过** controls. Closing the lightbox clears playback timers.
+Two more things worth knowing:
+
+- Your session cookie is `HttpOnly` (web pages can't read it) but is
+  deliberately **not** marked `Secure`, so browsers will send it over plain
+  HTTP. That's what makes local HTTP work at all.
+- The `/health` endpoint needs no login and reveals your NAS address. Harmless
+  on a LAN; another reason not to expose the port.
+
+The app never writes to your library, and it only ever calls read-only
+Synology Photos API methods — that read-only allowlist is enforced in the
+gateway before any request reaches the NAS.
+
+---
+
+## For developers
+
+Setup, architecture, configuration reference, the full environment-variable
+table, the test suites, and the login-error code map are in
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+
+- [`PRD.md`](PRD.md) — the product contract
+- [`API_MAP.md`](API_MAP.md) — how Synology's API actually behaves, probed on real hardware
+- [`docs/`](docs/) — implementation status, acceptance report, performance work
+
+## Project status
+
+Actively developed, pre-1.0 (`0.0.0`). Not yet published to a registry — build
+the image yourself as shown above. Because it's a young project, please back up
+your NAS configuration before pointing it at anything you care about.
