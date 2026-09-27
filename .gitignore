@@ -24,5 +24,7 @@ logs/
 .idea/
 .vscode/
 
-# mission runtime state (generated fixtures, upload ledger, NAS device token)
+# mission + agent runtime state (generated fixtures, upload ledger, NAS device
+# token, local agent skills and fiend scene credentials)
 .fixtures/
+.agents/
