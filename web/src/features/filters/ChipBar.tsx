@@ -37,15 +37,20 @@ const DIMENSIONS: readonly DimensionDef[] = [
   { id: 'folder', label: '文件夹', facetKey: 'folder' },
 ]
 
-function dimensionAvailable(dim: DimensionDef, facets: Facets | null, space: 'personal' | 'shared'): boolean {
+function dimensionAvailable(
+  dim: DimensionDef,
+  facets: Facets | null,
+  space: 'personal' | 'shared',
+  facetError: boolean,
+): boolean {
   if (dim.facetKey === undefined) {
     // 日期 is a core dimension; 评分 needs hasRating (VAL-FLT-003). Both are
     // optimistic before the first fetch (this DSM exposes every P0 dimension).
-    return dim.id === 'date' ? true : facets === null || facets.hasRating
+    return dim.id === 'date' ? true : facets === null ? !facetError : facets.hasRating
   }
   // Optimistic before the first fetch (all P0 keys exist on this DSM);
   // once known, a missing key hides its button (VAL-FLT-002/UI-011).
-  if (facets === null) return true
+  if (facets === null) return !facetError
   if ((facets as unknown as Record<string, unknown>)[dim.facetKey] === undefined) return false
   // Shared space (VAL-EX-012): an EMPTY facet array means the dimension has
   // no data in 共享 — hide its button instead of offering an always-empty
@@ -97,26 +102,66 @@ export function dismissFilterPopover(): void {
   dismissOpenPopover?.()
 }
 
+type Selection = Pick<AppState, 'keyword' | 'albumIds' | 'personIds' | 'cameraIds' | 'lensIds' | 'tagIds' | 'ratings' | 'dateFrom' | 'dateTo' | 'folderId'>
+
 export function ChipBar() {
   const keyword = useAppStore((state) => state.keyword)
   const keywordMode = keyword.trim() !== ''
-  const selection = useAppStore((state) => state)
+  const albumIds = useAppStore((state) => state.albumIds)
+  const personIds = useAppStore((state) => state.personIds)
+  const cameraIds = useAppStore((state) => state.cameraIds)
+  const lensIds = useAppStore((state) => state.lensIds)
+  const tagIds = useAppStore((state) => state.tagIds)
+  const ratings = useAppStore((state) => state.ratings)
+  const dateFrom = useAppStore((state) => state.dateFrom)
+  const dateTo = useAppStore((state) => state.dateTo)
+  const folderId = useAppStore((state) => state.folderId)
+  const selection = useMemo(() => ({ keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId }),
+    [keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId])
   // The chip bar renders the ACTIVE space's facets (VAL-EX-005/012): a
   // space switch swaps the cache entry and fires the new space's fetch when
   // it is still missing — personal entries never render in 共享.
   const space = useAppStore((state) => state.space)
 
-  const [facets, setFacets] = useState<Facets | null>(() => getCachedFacets(space))
+  const [facetState, setFacetState] = useState<{ space: typeof space; facets: Facets | null }>(() => ({ space, facets: getCachedFacets(space) }))
+  const facets = facetState.space === space ? facetState.facets : getCachedFacets(space)
+  const facetGeneration = useRef(0)
+  const [facetError, setFacetError] = useState(false)
   const [open, setOpen] = useState<DimensionId | null>(null)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const triggerRefs = useRef(new Map<DimensionId, HTMLButtonElement>())
 
-  useEffect(() => subscribeFacets(() => setFacets(getCachedFacets(appStore.getState().space))), [])
+  useEffect(
+    () =>
+      subscribeFacets(() => {
+        const next = getCachedFacets(appStore.getState().space)
+        setFacetState({ space: appStore.getState().space, facets: next })
+        if (next !== null) setFacetError(false)
+      }),
+    [],
+  )
   useEffect(() => {
-    setFacets(getCachedFacets(space))
-    // Fire-and-forget: resolution notifies subscribers (above) — no setState
-    // on a possibly unmounted bar needed.
-    void loadFacets(space).catch(() => {})
+    setFacetState({ space, facets: getCachedFacets(space) })
+    setFacetError(false)
+    let active = true
+    const generation = ++facetGeneration.current
+    const timer = setTimeout(() => { void loadFacets(space)
+      .then((next) => {
+        if (!active || generation !== facetGeneration.current) return
+        setFacetState({ space, facets: next })
+        setFacetError(false)
+      })
+      .catch(() => {
+        if (!active || generation !== facetGeneration.current) return
+        setFacetState({ space, facets: null })
+        setFacetError(true)
+      })
+    }, 0) // let the active grid start its metadata before optional enumeration
+    return () => {
+      clearTimeout(timer)
+      facetGeneration.current++
+      active = false
+    }
   }, [space])
   // web-session-restore: the boot-restored condition ids may reference facet
   // entries that no longer exist — drop them once the boot space's facets
@@ -138,6 +183,7 @@ export function ChipBar() {
 
   const openDimension = (id: DimensionId): void => {
     if (keywordMode) return // greyed chips are no-ops (VAL-FLT-021)
+    if (facets === null) retryFacets()
     const button = triggerRefs.current.get(id)
     setAnchor(button ?? null)
     setOpen(id)
@@ -145,9 +191,25 @@ export function ChipBar() {
   }
 
   const dimensions = useMemo(
-    () => DIMENSIONS.filter((dim) => dimensionAvailable(dim, facets, space)),
-    [facets, space],
+    () => DIMENSIONS.filter((dim) => dimensionAvailable(dim, facets, space, facetError)),
+    [facets, space, facetError],
   )
+
+  const retryFacets = (): void => {
+    const generation = ++facetGeneration.current
+    setFacetError(false)
+    void loadFacets(space)
+      .then((next) => {
+        if (generation !== facetGeneration.current || appStore.getState().space !== space) return
+        setFacetState({ space, facets: next })
+        setFacetError(false)
+      })
+      .catch(() => {
+        if (generation !== facetGeneration.current || appStore.getState().space !== space) return
+        setFacetState({ space, facets: null })
+        setFacetError(true)
+      })
+  }
 
   const selectedCounts = useMemo(() => {
     const counts: Record<DimensionId, number> = {
@@ -237,6 +299,14 @@ export function ChipBar() {
           </button>
         )
       })}
+      {facetError && (
+        <span className="filter-load-error" role="status">
+          筛选项加载失败
+          <button type="button" onClick={retryFacets}>
+            重试
+          </button>
+        </span>
+      )}
       {keywordMode && <span className="filter-keyword-hint">关键词搜索暂不能叠加其他条件</span>}
       {shownChips.map((chip) => (
         <ChipView key={chip.key} chip={chip} chipRefs={chipRefs} />
@@ -295,7 +365,7 @@ function OpenPopover({
   id: DimensionId
   anchor: HTMLElement | null
   onClose: () => void
-  selection: AppState
+  selection: Selection
 }) {
   switch (id) {
     case 'date':
@@ -324,7 +394,7 @@ function OpenPopover({
 }
 
 /** Selected values → removable chips (name from facets; rating/date are static). */
-function buildChips(selection: AppState, facets: Facets | null): Chip[] {
+function buildChips(selection: Selection, facets: Facets | null): Chip[] {
   const chips: Chip[] = []
   const facetName = (dimension: 'person' | 'album' | 'camera' | 'lens' | 'tag' | 'folder', id: number): string | null => {
     const entry = facets?.[dimension]?.find((row) => row.id === id)
@@ -401,4 +471,3 @@ function dateRangeChipLabel(from: number | null, to: number | null): string {
   if (fromText !== '' && toText !== '') return `${fromText} — ${toText}`
   return fromText !== '' ? `${fromText} —` : `— ${toText}`
 }
-

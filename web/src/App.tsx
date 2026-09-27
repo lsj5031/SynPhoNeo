@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './ui/tokens.css'
 import './App.css'
 import { setUnauthorizedHandler } from './api/client'
@@ -11,6 +11,7 @@ import { TopBar } from './app/TopBar'
 import { useGlobalKeys } from './app/useGlobalKeys'
 import { LoginPage } from './features/auth/LoginPage'
 import { ToastHost } from './ui/Toast'
+import { clearFailureRecovery, FailureRecovery } from './features/states/requestStates'
 
 /**
  * App shell (PRD §4/§7, architecture §5.2): unauthenticated sessions render
@@ -25,8 +26,8 @@ import { ToastHost } from './ui/Toast'
  * open lightbox survive; the failed request re-issues after re-login. No
  * redirect, no silent re-login.
  *
- * View switch (PRD §7.1, VAL-FOLDER-001/013/014, VAL-CROSS-005): BOTH views
- * stay mounted in their own scroll panes — the inactive pane is CSS-hidden,
+ * View switch: each view mounts on first activation and then stays mounted
+ * in its own scroll pane — the inactive pane is CSS-hidden,
  * so each view's engine, scroll position and filter state survive a
  * round-trip untouched (no re-mount, no re-pull on switch-back).
  */
@@ -46,6 +47,10 @@ export default function App() {
       setUnauthorizedHandler(null)
     }
   }, [])
+
+  useEffect(() => {
+    clearFailureRecovery()
+  }, [authenticated, space])
 
   useEffect(() => {
     // Remember-state writer (VAL-EX-001..003): every store change persists
@@ -100,14 +105,22 @@ export default function App() {
               result set — remounting drops the old space's cells before they
               could ever render under the other space's media URLs. A kept-alive
               grid re-URLs its stale cells mid-toggle (thumb 404 churn). */}
-          <TimelineGrid key={space} />
+          <RetainedView key={space} active={view === 'timeline'}><TimelineGrid /></RetainedView>
         </div>
         <div className={`view-pane folder-pane${view === 'folder' ? '' : ' is-hidden'}`}>
-          <FolderView key={space} />
+          <RetainedView key={space} active={view === 'folder'}><FolderView /></RetainedView>
         </div>
       </main>
       <ToastHost />
+      <FailureRecovery />
       {reloginOpen && <ReLoginDialog />}
     </div>
   )
+}
+
+/** First activation mounts a pane; subsequent switches retain its local state. */
+function RetainedView({ active, children }: { active: boolean; children: React.ReactNode }) {
+  const [visited, setVisited] = useState(active)
+  if (active && !visited) setVisited(true)
+  return active || visited ? children : null
 }

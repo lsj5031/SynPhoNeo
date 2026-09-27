@@ -131,6 +131,11 @@
   position: relative;
 }
 
+.filter-popover-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .filter-popover-window {
   position: relative;
   width: 100%;
@@ -156,6 +161,10 @@
 }
 
 .filter-row:hover {
+  background: var(--border);
+}
+
+.filter-row.is-active {
   background: var(--border);
 }
 
@@ -221,6 +230,34 @@
   padding: 16px 12px;
   color: var(--muted);
   text-align: center;
+}
+
+.filter-popover-error {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.filter-popover-error button,
+.filter-load-error button {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.filter-load-error {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--font-size-aux);
+  white-space: nowrap;
 }
 
 /* ---------- Date popover ---------- */

@@ -30,7 +30,7 @@ export interface ChromeProcess {
 }
 
 export async function launchChrome(headless = true): Promise<ChromeProcess> {
-  const bin = CHROME_CANDIDATES.find((p) => existsSync(p))
+  const bin = process.env.SPN_PERF_CHROME ?? CHROME_CANDIDATES.find((p) => existsSync(p))
   if (bin === undefined) throw new Error('no Chrome/Chromium binary found')
   const userDataDir = mkdtempSync(join(tmpdir(), 'spn-perf-chrome-'))
   const args = [

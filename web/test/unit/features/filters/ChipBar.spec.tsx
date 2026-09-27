@@ -6,6 +6,8 @@ import type { Facets } from '../../../../src/api/types'
 import { appStore } from '../../../../src/app/store'
 import { useGlobalKeys } from '../../../../src/app/useGlobalKeys'
 import { ChipBar, computeChipFit, dismissFilterPopover } from '../../../../src/features/filters/ChipBar'
+import { SearchDimensionPopover } from '../../../../src/features/filters/DimensionPopovers'
+import { SearchableList } from '../../../../src/features/filters/popover'
 import { clearFacetsCache } from '../../../../src/features/filters/facetsCache'
 
 /**
@@ -136,6 +138,31 @@ describe('filter chip bar', () => {
     consoleError.mockRestore()
   })
 
+  it('reports initial facet failure, hides unknown dimensions, and restores them after retry', async () => {
+    getFacetsMock.mockRejectedValueOnce(new Error('gateway unavailable')).mockResolvedValueOnce(fullFacets)
+    render(<ChipBar />)
+
+    expect((await screen.findByRole('status')).textContent).toContain('筛选项加载失败')
+    expect(screen.getByRole('button', { name: '日期' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '相册' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '相机' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '评分' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '相机' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: '相册' })).toBeTruthy()
+  })
+
+  it('shows facet fetch failures separately from a successful empty list and retries in place', async () => {
+    getFacetsMock.mockRejectedValueOnce(new Error('gateway unavailable')).mockResolvedValueOnce(fullFacets)
+    render(<SearchDimensionPopover anchor={null} onClose={() => {}} dimension="camera" committed={[]} />)
+
+    expect((await screen.findByRole('alert')).textContent).toContain('筛选列表加载失败')
+    expect(screen.queryByText('暂无相机')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.getByRole('option', { name: /ILCE-7M4/ })).toBeTruthy())
+  })
+
   it('rating is a static multi-select 1–5 with no facet dependency (VAL-FLT-003)', async () => {
     vi.useFakeTimers()
     try {
@@ -144,7 +171,7 @@ describe('filter chip bar', () => {
       // The bar fetches the active space's facets once on mount (VAL-EX-005);
       // opening the static 评分 popover fires NO further fetch.
       expect(getFacetsMock).toHaveBeenCalledTimes(1)
-      expect(getFacetsMock).toHaveBeenCalledWith('personal')
+      expect(getFacetsMock).toHaveBeenCalledWith('personal', expect.any(AbortSignal))
       const options = screen.getAllByRole('option')
       expect(options).toHaveLength(5)
       expect(options.map((option) => option.textContent)).toEqual(['1', '2', '3', '4', '5'])
@@ -390,7 +417,7 @@ describe('filter chip bar', () => {
     }
   })
 
-  it('Esc closes the open popover (VAL-UI-015)', async () => {
+  it('filter dialog is named and Escape closes it back to its trigger (VAL-UI-015)', async () => {
     render(
       <Harness>
         <ChipBar />
@@ -398,8 +425,10 @@ describe('filter chip bar', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: '相机' }))
     await waitFor(() => expect(document.querySelector('.filter-popover')).toBeTruthy())
+    expect(screen.getByRole('dialog', { name: '筛选相机' })).toBeTruthy()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(document.querySelector('.filter-popover')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '相机' }))
   })
 
   it('opening the lightbox path dismisses the popover (VAL-LB-022 stacking)', async () => {
@@ -434,6 +463,34 @@ describe('filter chip bar', () => {
       await new Promise((resolve) => setTimeout(resolve, 40)) // rAF flush
     })
     expect(screen.getByRole('option', { name: /CAM 100/ })).toBeTruthy()
+  })
+
+  it('supports keyboard navigation and selection across virtualized rows', () => {
+    const rows = Array.from({ length: 60 }, (_, id) => ({ id, name: `CAM ${id}` }))
+    const onToggle = vi.fn()
+    render(
+      <SearchableList
+        search=""
+        onSearch={() => {}}
+        searchPlaceholder="相机搜索"
+        loading={false}
+        rows={rows}
+        checked={new Set()}
+        onToggle={onToggle}
+        emptyCopy="暂无相机"
+      />,
+    )
+    const search = screen.getByRole('textbox', { name: '相机搜索' })
+    const list = screen.getByRole('listbox', { name: '相机' })
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(list)
+
+    fireEvent.keyDown(list, { key: 'End' })
+    const activeOptionId = list.getAttribute('aria-activedescendant')
+    expect(document.getElementById(activeOptionId ?? '')?.textContent).toContain('CAM 59')
+    fireEvent.keyDown(list, { key: 'ArrowUp' })
+    fireEvent.keyDown(list, { key: 'Enter' })
+    expect(onToggle).toHaveBeenCalledWith(58)
   })
 
   it('chip overflow collapses to +N and expands (VAL-FLT-018, pure fit)', () => {
@@ -485,7 +542,9 @@ describe('filter chip bar', () => {
     try {
       render(<ChipBar />)
       fireEvent.click(screen.getByRole('button', { name: '日期' }))
+      fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2024-03-01' } })
       fireEvent.click(screen.getByRole('button', { name: '去年' }))
+      await act(async () => { vi.advanceTimersByTime(1000) })
       const state = appStore.getState()
       expect(state.dateFrom).toBe(Date.UTC(2025, 0, 1) / 1000)
       expect(state.dateTo).toBe(Date.UTC(2025, 11, 31, 23, 59, 59) / 1000)

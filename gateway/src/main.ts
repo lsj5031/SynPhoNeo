@@ -1,9 +1,14 @@
+import { fileURLToPath } from 'node:url'
 import { loadConfig } from './config.js'
 import { sanitizeMessage } from './log.js'
 import { buildApp } from './server.js'
 
 // Dev/production entry: reads process.env (services.yaml sources .env.nas).
-const config = loadConfig()
+const config = loadConfig({
+  ...process.env,
+  SESSION_SECRET_FILE: process.env.SESSION_SECRET_FILE ?? fileURLToPath(new URL('../../.fixtures/dev-session-secret', import.meta.url)),
+  SESSION_STORE_FILE: process.env.SESSION_STORE_FILE ?? fileURLToPath(new URL('../../.fixtures/sessions.enc', import.meta.url)),
+})
 const app = buildApp(config)
 
 async function main(): Promise<void> {
@@ -34,3 +39,7 @@ main().catch((err: unknown) => {
   )
   process.exit(1)
 })
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => { void app.close().then(() => process.exit(0)) })
+}

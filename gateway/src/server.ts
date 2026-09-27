@@ -7,7 +7,7 @@ import type { FastifyLoggerStreamDestination } from 'fastify/types/logger.js'
 import { AssetSideCache } from './assetSideCache.js'
 import { BucketCache, FacetCache, ThumbCache } from './caches.js'
 import type { GatewayConfig } from './config.js'
-import { DsmClient, type DsmTransport } from './dsm/client.js'
+import { DsmClient, type DsmTimeouts, type DsmTransport } from './dsm/client.js'
 import {
   BODY_PARSE_COPY,
   BODY_TOO_LARGE_COPY,
@@ -22,7 +22,7 @@ import exifRoutes from './routes/exif.js'
 import facetRoutes from './routes/facets.js'
 import folderRoutes from './routes/folders.js'
 import mediaRoutes from './routes/media.js'
-import { SessionStore } from './sessions.js'
+import { CNS_COOKIE, SESSION_COOKIE, SessionStore, parseCookies, serializeCookie } from './sessions.js'
 
 /** pino destination for captured log lines (tests). */
 export type LogStream = FastifyLoggerStreamDestination
@@ -38,6 +38,8 @@ export interface BuildAppOptions {
   dsm?: DsmClient
   /** Injected DSM transport only — the client then logs via the app logger. */
   dsmTransport?: DsmTransport
+  /** DSM timeout override for slow real-NAS integration environments. */
+  dsmTimeouts?: Partial<DsmTimeouts>
   /** Pino destination stream (tests capture log lines through it). */
   logStream?: LogStream
   /** Full Fastify logger options override (wins over logStream). */
@@ -52,6 +54,9 @@ export interface BuildAppOptions {
 }
 
 declare module 'fastify' {
+  interface FastifyRequest {
+    workSignal: AbortSignal
+  }
   interface FastifyInstance {
     sessions: SessionStore
     dsm: DsmClient
@@ -76,6 +81,25 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
       ...(options.logStream !== undefined ? { stream: options.logStream } : {}),
     } satisfies FastifyServerOptions['logger'])
   const app = Fastify({ logger })
+  app.decorateRequest('workSignal')
+  app.addHook('onRequest', async (request, reply) => {
+    const controller = new AbortController()
+    request.workSignal = controller.signal
+    const abort = (): void => { controller.abort() }
+    const close = (): void => {
+      if (!reply.raw.writableFinished) abort()
+      cleanup()
+    }
+    const cleanup = (): void => {
+      request.raw.removeListener('aborted', abort)
+      reply.raw.removeListener('close', close)
+      reply.raw.removeListener('finish', cleanup)
+    }
+    request.raw.once('aborted', abort)
+    reply.raw.once('close', close)
+    reply.raw.once('finish', cleanup)
+    if (request.raw.aborted || reply.raw.destroyed) abort()
+  })
 
   if (config.sessionSecret === undefined) {
     app.log.warn(
@@ -85,20 +109,23 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   const sessions = new SessionStore(config.sessionSecret ?? randomUUID(), {
     maxAgeMs: config.sessionTtl * 1000,
     maxSize: config.sessionMax,
+    file: config.sessionFile,
   })
+  app.addHook('onClose', async () => { sessions.flush() })
   const dsm =
     options.dsm ??
     new DsmClient({
       config,
       logger: app.log,
       ...(options.dsmTransport !== undefined ? { transport: options.dsmTransport } : {}),
+      ...(options.dsmTimeouts !== undefined ? { timeouts: options.dsmTimeouts } : {}),
     })
   app.decorate('sessions', sessions)
   app.decorate('dsm', dsm)
-  app.decorate('facets', new FacetCache(config.facetTtl * 1000))
-  app.decorate('buckets', new BucketCache(50, config.bucketTtl * 1000))
+  app.decorate('facets', new FacetCache(config.facetTtl * 1000, app.log))
+  app.decorate('buckets', new BucketCache(50, config.bucketTtl * 1000, app.log))
   app.decorate('recentAssets', new AssetSideCache())
-  app.decorate('thumbCache', new ThumbCache(config.thumbCacheMb * 1024 * 1024))
+  app.decorate('thumbCache', new ThumbCache(config.thumbCacheMb * 1024 * 1024, app.log))
 
   // Production single-port serving (M4 docker-deploy, architecture §8):
   // explicit opt-in via options.webDistDir or WEB_DIST_DIR. Dev/test leave it
@@ -107,8 +134,35 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   const webRoot =
     candidate !== undefined && existsSync(join(candidate, 'index.html')) ? candidate : undefined
   if (webRoot !== undefined) {
-    void app.register(fastifyStatic, { root: webRoot, wildcard: false })
+    void app.register(fastifyStatic, {
+      root: webRoot,
+      wildcard: false,
+      preCompressed: true,
+      cacheControl: false,
+      setHeaders(response, path) {
+        const hashed = /[/\\]assets[/\\].+-[A-Za-z0-9_-]{8,}\.[^/\\]+$/.test(path)
+        response.setHeader('cache-control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache')
+      },
+    })
   }
+
+  // Renew persistent cookies on successful authenticated metadata requests.
+  // This also upgrades existing browser-session cookies without another login.
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (request.url.startsWith('/api/') &&
+        !/^\/api\/(?:login|logout|thumb|original|video)(?:[/?]|$)/.test(request.url) &&
+        reply.statusCode >= 200 && reply.statusCode < 300) {
+      const cookie = parseCookies(request.headers.cookie)[SESSION_COOKIE]
+      const session = sessions.resolveSession(cookie)
+      if (session !== null && cookie !== undefined) {
+        reply.header('set-cookie', [
+          serializeCookie(SESSION_COOKIE, cookie, { maxAge: config.sessionTtl }),
+          serializeCookie(CNS_COOKIE, session.cacheNs, { maxAge: config.sessionTtl, httpOnly: false }),
+        ])
+      }
+    }
+    return payload
+  })
 
   // PRD §6.4: JSON endpoints are never cached (thumbnails opt out later —
   // their route serves `immutable` and must not be touched by this hook).
@@ -122,6 +176,10 @@ export function buildApp(config: GatewayConfig, options: BuildAppOptions = {}): 
   // Uniform error envelope: { code, message[, nasCode] } — no stack traces,
   // no raw NAS payloads, no 未知错误 (VAL-AUTH-019 / VAL-GW-023/024).
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (request.workSignal.aborted) {
+      request.log.info({ event: 'gateway.cancelled' }, 'gateway.cancelled')
+      return
+    }
     if (error instanceof GatewayError) {
       const body: Record<string, unknown> = { code: error.status, message: error.message }
       if (error.nasCode !== undefined && error.nasCode !== error.status) body.nasCode = error.nasCode

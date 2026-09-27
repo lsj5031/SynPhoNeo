@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadConfig } from '../../src/config.js'
 import { buildApp } from '../../src/server.js'
-import { DID_COOKIE, SESSION_COOKIE } from '../../src/sessions.js'
+import { CNS_COOKIE, DID_COOKIE, SESSION_COOKIE } from '../../src/sessions.js'
 import { captureLogs } from '../unit/helpers/fakeDsm.js'
 
 /**
@@ -97,13 +97,18 @@ d('gateway auth routes against the REAL NAS', () => {
     await app.dsm.close()
   })
 
-  it('device-token login → 204 + empty body + single HttpOnly session cookie (VAL-AUTH-003)', { timeout: 60_000 }, async () => {
+  it('device-token login → 204 + session and cache-namespace cookies (VAL-AUTH-003)', { timeout: 60_000 }, async () => {
     const res = await login()
     expect(res.statusCode).toBe(204)
     expect(res.body).toBe('')
     const cookies = setCookies(res)
-    expect(cookies).toHaveLength(1)
-    expect(cookies[0]).toContain('HttpOnly')
+    expect(cookies).toHaveLength(2)
+    const session = cookies.find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`))
+    const cacheNamespace = cookies.find((cookie) => cookie.startsWith(`${CNS_COOKIE}=`))
+    expect(session).toBeDefined()
+    expect(session).toContain('HttpOnly')
+    expect(cacheNamespace).toBeDefined()
+    expect(cacheNamespace).not.toContain('HttpOnly')
     // The gateway cookie is its own signed value — never a NAS sid/did:
     const value = sessionCookieOf(res) ?? ''
     expect(value).not.toBe(deviceDid)

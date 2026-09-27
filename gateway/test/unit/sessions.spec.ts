@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import {
   DID_COOKIE,
   SESSION_COOKIE,
@@ -8,6 +11,24 @@ import {
 } from '../../src/sessions.js'
 
 describe('SessionStore', () => {
+  it('restores encrypted sessions across restarts and persists logout and expiry', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spn-session-'))
+    const file = join(dir, 'sessions.enc')
+    try {
+      const first = new SessionStore('stable-secret', { file })
+      const cookie = first.createSession({ sid: 'NAS-PRIVATE-SID', did: 'DEVICE' })
+      expect(readFileSync(file).includes(Buffer.from('NAS-PRIVATE-SID'))).toBe(false)
+      const second = new SessionStore('stable-secret', { file })
+      expect(second.resolveSession(cookie)).toEqual(first.resolveSession(cookie))
+      expect(() => new SessionStore('wrong-secret', { file })).toThrow()
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 25 * 60 * 60 * 1000)
+      expect(new SessionStore('stable-secret', { file }).resolveSession(cookie)).toBeNull()
+      vi.restoreAllMocks()
+      second.destroySession(cookie)
+      expect(new SessionStore('stable-secret', { file }).resolveSession(cookie)).toBeNull()
+    } finally { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('creates and resolves a signed session cookie', () => {
     const store = new SessionStore('test-secret-placeholder')
     const cookie = store.createSession({ sid: 'SIDVAL', did: 'DIDVAL' })
@@ -80,17 +101,25 @@ describe('SessionStore', () => {
     expect(store.resolveSession(b)).toBeNull()
   })
 
-  it('sweeps sessions idle past the TTL and slides the deadline on activity (misc-gateway-nits #2)', async () => {
-    const store = new SessionStore('s', { maxAgeMs: 100 })
-    const cookie = store.createSession({ sid: 'S1' }) // t=0
-    await new Promise((r) => setTimeout(r, 60))
-    expect(store.resolveSession(cookie)?.sid).toBe('S1') // touch → deadline slides to ~160
-    await new Promise((r) => setTimeout(r, 60))
-    expect(store.resolveSession(cookie)?.sid).toBe('S1') // t=120 > 100 original → sliding kept it
-    await new Promise((r) => setTimeout(r, 80))
-    expect(store.resolveSession(cookie)?.sid).toBe('S1') // t=200 < 220 (after second touch)
-    await new Promise((r) => setTimeout(r, 120))
-    expect(store.resolveSession(cookie)).toBeNull() // t=320 > 300 — finally expired
+  it('sweeps sessions idle past the TTL and slides the deadline on activity (misc-gateway-nits #2)', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    try {
+      const store = new SessionStore('s', { maxAgeMs: 100 })
+      const cookie = store.createSession({ sid: 'S1' })
+      vi.advanceTimersByTime(60)
+      expect(store.resolveSession(cookie)?.sid).toBe('S1')
+      vi.advanceTimersByTime(60)
+      // Beyond the original TTL; the first touch kept this session alive.
+      expect(store.resolveSession(cookie)?.sid).toBe('S1')
+      vi.advanceTimersByTime(80)
+      expect(store.resolveSession(cookie)?.sid).toBe('S1')
+      vi.advanceTimersByTime(120)
+      // Idle beyond the sliding deadline: expire without another touch.
+      expect(store.resolveSession(cookie)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

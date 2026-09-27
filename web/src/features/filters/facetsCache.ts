@@ -17,6 +17,8 @@ type Listener = () => void
 const cached = new Map<Space, Facets>()
 const inflight = new Map<Space, Promise<Facets>>()
 const listeners = new Set<Listener>()
+const controllers = new Map<Space, AbortController>()
+let generation = 0
 
 function notify(): void {
   for (const listener of listeners) listener()
@@ -41,14 +43,18 @@ export function loadFacets(space: Space): Promise<Facets> {
   if (hit !== undefined) return Promise.resolve(hit)
   const pending = inflight.get(space)
   if (pending !== undefined) return pending
-  const request = getFacets(space)
+  const requestGeneration = generation
+  const controller = new AbortController()
+  controllers.set(space, controller)
+  const request = getFacets(space, controller.signal)
     .then((facets) => {
+      if (requestGeneration !== generation || controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
       cached.set(space, facets)
       notify()
       return facets
     })
     .finally(() => {
-      if (inflight.get(space) === request) inflight.delete(space)
+      if (inflight.get(space) === request) { inflight.delete(space); controllers.delete(space) }
     })
   inflight.set(space, request)
   return request
@@ -67,6 +73,9 @@ export function seedFacetsCache(facets: Facets, space: Space = 'personal'): void
 
 /** Drop the session cache for every space (sign-out — fresh sessions refetch). */
 export function clearFacetsCache(): void {
+  generation++
+  for (const controller of controllers.values()) controller.abort()
+  controllers.clear()
   cached.clear()
   inflight.clear()
   notify()

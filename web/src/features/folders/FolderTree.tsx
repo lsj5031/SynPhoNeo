@@ -3,7 +3,7 @@ import { getFolders } from '../../api/client'
 import type { FolderNode, Space } from '../../api/types'
 import { appActions, useAppStore } from '../../app/store'
 import { loadRemembered, saveRemembered } from '../../app/remember'
-import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
+import { clearFailureRecovery, isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 
 /** Virtual root parent id for GET /api/folders?parent=0 (PRD §5.4 — the /Photo root). */
 const ROOT_PARENT = 0
@@ -25,6 +25,18 @@ export function FolderTree() {
   // personal folder ever renders in 共享 and vice versa. The isolated test
   // account's shared root is honestly empty (the root row stays a leaf).
   const space = useAppStore((state) => state.space)
+  const view = useAppStore((state) => state.view)
+  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
+  const active = view === 'folder' && visible
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const generation = useRef(0)
+  const controllers = useRef(new Map<number, AbortController>())
+  useEffect(() => {
+    const update = () => setVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
   /** parentId → children; 0 = the /Photo root listing. Session-scoped cache. */
   const [children, setChildren] = useState<Map<number, FolderNode[]>>(new Map())
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
@@ -50,16 +62,22 @@ export function FolderTree() {
   /** childId → parentId (selection-chain persistence for EX-002 restore). */
   const parentOf = useRef(new Map<number, number>())
   const load = useCallback((parent: number, activeSpace: Space): Promise<void> => {
+    if (!activeRef.current || childrenRef.current.has(parent)) return Promise.resolve()
+    const requestGeneration = generation.current
+    const recoveryKey = `folder-tree:${activeSpace}:${parent}`
     const inFlight = pendingLoads.current.get(parent)
     if (inFlight !== undefined) return inFlight
     if (inflightParent.current === parent) return Promise.resolve()
     inflightParent.current = parent
     setInflight(parent)
-    const done = getFolders(activeSpace, parent === ROOT_PARENT ? undefined : parent)
+    const controller = new AbortController()
+    controllers.current.set(parent, controller)
+    const done = getFolders(activeSpace, parent === ROOT_PARENT ? undefined : parent, controller.signal)
       .then((nodes) => {
         // A space switch while this fetch was in flight: the stale space's
         // nodes must never land in the new tree (VAL-EX-008 no-leak).
-        if (treeSpace.current !== activeSpace) return
+        if (treeSpace.current !== activeSpace || generation.current !== requestGeneration || controller.signal.aborted) return
+        clearFailureRecovery(recoveryKey)
         setChildren((prev) => {
           const next = new Map(prev).set(parent, nodes)
           childrenRef.current = next
@@ -75,13 +93,16 @@ export function FolderTree() {
         }
       })
       .catch((err: unknown) => {
+        if (controller.signal.aborted || generation.current !== requestGeneration) return
         // 503 (NAS busy) and 401 (re-login dialog owns it) stay silent —
         // same failure lanes as the timeline grid (§7.7).
         if (isBusyError(err) || isSessionError(err)) return
-        showFailureToast(() => load(parent, activeSpace))
+        showFailureToast(() => load(parent, activeSpace), recoveryKey)
       })
       .finally(() => {
+        if (pendingLoads.current.get(parent) !== done) return
         pendingLoads.current.delete(parent)
+        controllers.current.delete(parent)
         if (inflightParent.current === parent) inflightParent.current = null
         setInflight((prev) => (prev === parent ? null : prev))
       })
@@ -94,7 +115,33 @@ export function FolderTree() {
   // and loads the new space's root — cached personal levels never render in
   // 共享 (VAL-EX-008).
   useEffect(() => {
+    if (active) {
+      if (treeSpace.current === space && !childrenRef.current.has(ROOT_PARENT)) void load(ROOT_PARENT, space)
+      return
+    }
+    generation.current++
+    for (const controller of controllers.current.values()) controller.abort()
+    controllers.current.clear()
+    pendingLoads.current.clear()
+    inflightParent.current = null
+    setInflight(null)
+    restoreDone.current = false
+  }, [active, load, space])
+
+  useEffect(() => () => {
+    generation.current++
+    for (const controller of controllers.current.values()) controller.abort()
+    controllers.current.clear()
+    pendingLoads.current.clear()
+    inflightParent.current = null
+    restoreDone.current = false
+  }, [])
+
+  useEffect(() => {
     if (treeSpace.current === space) return
+    generation.current++
+    for (const controller of controllers.current.values()) controller.abort()
+    controllers.current.clear()
     treeSpace.current = space
     inflightParent.current = null
     pendingLoads.current.clear()
@@ -114,14 +161,15 @@ export function FolderTree() {
   // Runs once per space; a space switch resets it with the tree above.
   const restoreDone = useRef(false)
   useEffect(() => {
-    if (restoreDone.current || space !== 'personal') return
+    if (!active || restoreDone.current || space !== 'personal') return
     if (!childrenRef.current.has(ROOT_PARENT)) return
     restoreDone.current = true
     const path = loadRemembered()?.folderPath ?? []
     if (path.length === 0) return
+    const restoreGeneration = generation.current
     void (async () => {
       for (const id of path) {
-        if (treeSpace.current !== 'personal') return
+        if (!activeRef.current || restoreGeneration !== generation.current || treeSpace.current !== 'personal') return
         setExpanded((prev) => new Set(prev).add(id))
         await load(id, 'personal')
         let found = false

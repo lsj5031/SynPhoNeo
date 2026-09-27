@@ -67,8 +67,27 @@ function awaitRelogin(): Promise<void> {
   return reloginGate
 }
 
+/** Aborting a parked caller releases it immediately without affecting peers. */
+function waitForRelogin(signal?: AbortSignal | null): Promise<void> {
+  const gate = awaitRelogin()
+  if (!signal) return gate
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      signal.removeEventListener('abort', abort)
+      reject(new DOMException('The request was aborted', 'AbortError'))
+    }
+    if (signal.aborted) { abort(); return }
+    signal.addEventListener('abort', abort, { once: true })
+    void gate.then(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    })
+  })
+}
+
 /** Called by the re-login dialog after a successful login. */
 export function notifyReloginSuccess(): void {
+  invalidateCacheNamespace()
   const release = releaseRelogin
   reloginGate = null
   releaseRelogin = null
@@ -76,20 +95,29 @@ export function notifyReloginSuccess(): void {
 }
 
 async function requestJson<T>(url: string, init?: RequestInit, reissued = false): Promise<T> {
+  if (init?.signal?.aborted) throw new DOMException('The request was aborted', 'AbortError')
   let response: Response
   try {
     response = await fetch(url, { credentials: 'same-origin', ...init })
-  } catch {
+  } catch (err) {
+    if (init?.signal?.aborted || (typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError')) {
+      throw new DOMException('The request was aborted', 'AbortError')
+    }
     throw new ApiError(0, NETWORK_COPY)
   }
+  if (init?.signal?.aborted) throw new DOMException('The request was aborted', 'AbortError')
   if (response.status === 204) return undefined as T
 
   let body: unknown = null
   try {
     body = await response.json()
-  } catch {
+  } catch (err) {
+    if (init?.signal?.aborted || (typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError')) {
+      throw new DOMException('The request was aborted', 'AbortError')
+    }
     body = null
   }
+  if (init?.signal?.aborted) throw new DOMException('The request was aborted', 'AbortError')
   if (!response.ok) {
     // A 401 mid-session means the gateway session died. Login responses are
     // exempt: a login 401 (账号被停用) renders its copy on the login page and
@@ -101,7 +129,7 @@ async function requestJson<T>(url: string, init?: RequestInit, reissued = false)
       // EXACT request once (PRD §5.1: 重登成功后重发失败的那个请求). Without a
       // registered handler there is no dialog to wait for — reject as before.
       if (handler !== null && !reissued) {
-        await awaitRelogin()
+        await waitForRelogin(init?.signal)
         if (init?.signal?.aborted) {
           throw new DOMException('The request was aborted', 'AbortError')
         }
@@ -124,10 +152,12 @@ export async function login(body: LoginBody): Promise<void> {
     headers: JSON_HEADERS,
     body: JSON.stringify(body),
   })
+  invalidateCacheNamespace()
 }
 
 export async function logout(): Promise<void> {
-  await requestJson<void>('/api/logout', { method: 'POST' })
+  try { await requestJson<void>('/api/logout', { method: 'POST' }) }
+  finally { invalidateCacheNamespace() }
 }
 
 /**
@@ -139,8 +169,8 @@ export function getHealth(): Promise<{ ok: boolean; nasUrl: string }> {
   return requestJson<{ ok: boolean; nasUrl: string }>('/health')
 }
 
-export function getFacets(space: Space): Promise<Facets> {
-  return requestJson<Facets>(`/api/facets?space=${encodeURIComponent(space)}`)
+export function getFacets(space: Space, signal?: AbortSignal): Promise<Facets> {
+  return requestJson<Facets>(`/api/facets?space=${encodeURIComponent(space)}`, { signal })
 }
 
 /**
@@ -165,18 +195,19 @@ export function getItems(filter: Filter, offset: number, limit: number, signal?:
   })
 }
 
-export function getCount(filter: Filter): Promise<{ total: number }> {
+export function getCount(filter: Filter, signal?: AbortSignal): Promise<{ total: number }> {
   return requestJson<{ total: number }>('/api/count', {
+    signal,
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify(filter),
   })
 }
 
-export function getFolders(space: Space, parent?: number): Promise<FolderNode[]> {
+export function getFolders(space: Space, parent?: number, signal?: AbortSignal): Promise<FolderNode[]> {
   const params = new URLSearchParams({ space })
   if (parent !== undefined) params.set('parent', String(parent))
-  return requestJson<FolderNode[]>(`/api/folders?${params.toString()}`)
+  return requestJson<FolderNode[]>(`/api/folders?${params.toString()}`, { signal })
 }
 
 export function getExif(id: number, space: Space = 'personal'): Promise<ExifMap> {
@@ -189,11 +220,20 @@ export function getExif(id: number, space: Space = 'personal'): Promise<ExifMap>
  * thumbnail URLs: a shared browser then cannot reuse one account's cached
  * image after an account switch. Grants no access on its own.
  */
+let cacheNamespace: string | null | undefined
+
+export function invalidateCacheNamespace(): void {
+  cacheNamespace = undefined
+}
+
 function readCacheNs(): string | null {
+  if (cacheNamespace !== undefined) return cacheNamespace
   if (typeof document === 'undefined') return null
   const match = /(?:^|;\s*)spn_cns=([^;]*)/.exec(document.cookie)
   const value = match?.[1]
-  return value === undefined || value === '' ? null : decodeURIComponent(value)
+  try { cacheNamespace = value === undefined || value === '' ? null : decodeURIComponent(value) }
+  catch { cacheNamespace = null }
+  return cacheNamespace
 }
 
 /**
@@ -218,7 +258,8 @@ export function thumbUrl(
   size: 'sm' | 'm' | 'xl',
   space: Space = 'personal',
 ): string {
-  const params = new URLSearchParams()
+  // Invalidate images cached before the unit-ID addressing fix.
+  const params = new URLSearchParams({ v: '2' })
   const ns = readCacheNs()
   if (ns !== null) params.set('ns', ns)
   if (space === 'shared') params.set('space', 'shared')

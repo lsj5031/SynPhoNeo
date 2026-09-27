@@ -84,6 +84,9 @@
    (PRD §5.1 #1: 显示当前 NAS 地址供确认，不可编辑). */
 .nas-address {
   margin: 0;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
   color: var(--muted);
   font-size: var(--font-size-aux);
   text-align: center;
@@ -91,5 +94,6 @@
 
 .nas-address-value {
   color: var(--text);
+  overflow-wrap: anywhere;
   user-select: text;
 }

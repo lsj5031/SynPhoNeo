@@ -13,13 +13,15 @@ import { API, apiFor, requireSession, spaceOf, withSharedGrace } from './shared.
  */
 
 export default async function facetRoutes(app: FastifyInstance): Promise<void> {
-  async function loadFacets(session: ResolvedSession, space: 'personal' | 'shared') {
+  async function loadFacets(session: ResolvedSession, space: 'personal' | 'shared', signal: AbortSignal) {
     return withSharedGrace(space, () => emptyFacets(), async () => {
       // Sequential: the list-class semaphore caps NAS concurrency at 2, and
       // the facet payload needs both calls before the DTO is complete. The
       // album facet is NOT fetched (D31 hides the album dimension).
       const filterData = await app.dsm.call(apiFor(API.filter, space), 'list', {}, {
-        sid: session.sid,
+        sid: session.sid, signal,
+        // Facet enumeration scans the whole library; keep ordinary lists at 10s.
+        timeoutMs: 30_000,
       })
       // Folder facet (VAL-FLT-016): root year folders. `offset` is REQUIRED
       // on this build (omitting it → error 120, API_MAP §4.6).
@@ -27,7 +29,7 @@ export default async function facetRoutes(app: FastifyInstance): Promise<void> {
         apiFor(API.folder, space),
         'list',
         { id: 0, offset: 0, limit: 100 },
-        { sid: session.sid },
+        { sid: session.sid, signal },
       )
       return mapFacets(filterData, folderData)
     })
@@ -43,6 +45,6 @@ export default async function facetRoutes(app: FastifyInstance): Promise<void> {
     // Cache hit OR join an in-flight load OR run `loadFacets` exactly once
     // per space (single-flight, misc-gateway-nits #4). The graceful
     // shared-empty shape caches too — the TTL bounds staleness.
-    return app.facets.getOrLoad(FacetCache.key(session.cacheNs, space), () => loadFacets(session, space))
+    return app.facets.getOrLoad(FacetCache.key(session.cacheNs, space), (signal) => loadFacets(session, space, signal), request.workSignal)
   })
 }

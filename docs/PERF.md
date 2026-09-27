@@ -1,5 +1,14 @@
 # SynPhoNeo — Performance Measurements (PRD §1.1 / §6.7)
 
+> **2026-09-27 implementation update:** the historical results below predate
+> the performance pass in [PERFORMANCE-PLAN.md](PERFORMANCE-PLAN.md). The runner
+> now measures the active inner scroll pane, successful image decode plus a
+> paint opportunity, and actual interaction timestamps. It rejects no-op
+> scrolling and separates failed media from successful readiness. These changes
+> invalidate using the old numbers as proof for the current build. See
+> [runner inputs and commands](../tools/src/perf/README.md) for explicit campaign
+> configuration. A new production/NAS campaign has not yet been recorded.
+
 Executable procedures + recorded results for every §1.1 budget. The measurement
 runner is the CDP CLI in `tools/src/perf/` (`pnpm --filter synphoneo-tools perf
 <subcommand>`); every number below is a **run executed at validation time
@@ -274,7 +283,10 @@ same asset set.
 | `/assets/index-BsbTiYOF.css` | 7,275 B | 1,950 B |
 | **Total** | — | **70,824 B (69.2 KB) < 307,200 B** |
 
-**Result: PASS.**
+**Historical result: PASS.** This `gzip -9` cold-load measurement is from the
+2026-09-10 mission build. The 2026-09-25 working-tree `pnpm build` reports
+79.94 kB JS + 3.23 kB CSS = 83.17 kB gzip through Vite; this is a build-size
+cross-check, not a repeat of the browser cold-load measurement above.
 
 ## VAL-PERF-012 — Re-viewed region served from HTTP cache, zero new NAS thumb calls
 
@@ -299,8 +311,9 @@ This document. Every §1.1 budget has an executable procedure, the recording
 method, artifact locations, and recorded validation-time runs with inline
 conditions. Time budgets carry all three runs (VAL-PERF-013); deterministic
 budgets carry their single runs. Assertions VAL-PERF-001..004/006/008/009/012
-all contribute their numbers here. NAS model/version: **user-supplied — see
-Deferred manual notes.**
+all contribute their numbers here. NAS model and DSM version are user-supplied
+in [`ACCEPTANCE.md`](ACCEPTANCE.md) §a. The installed Photos package version
+was not separately recorded.
 
 ## VAL-PERF-011 — Filter-change request frugality — exactly bucket + count + one page + viewport thumbs
 
@@ -403,9 +416,6 @@ own window stayed `queued: 0`. **Result: PASS.**
 
 ## Deferred manual notes
 
-- ~~**NAS model + DSM/Photos version**~~ — **supplied 2026-09-10** (Synology
-  DS420j, DSM 7.4.1-90080; DSM auto-updates so later patches may follow).
-  Recorded in docs/ACCEPTANCE.md §1.1 conditions.
 - Screenshots for VAL-PERF-001/006 were replaced by DOM-state sample evidence
   (see environment notes) because `Page.captureScreenshot` hangs on the loaded
   grid in this environment; agent-browser interactive screenshots remain

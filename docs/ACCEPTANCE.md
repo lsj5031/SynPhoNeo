@@ -1,9 +1,16 @@
 # SynPhoNeo — 验收报告 / Acceptance Report (PRD §11, §14)
 
-Final acceptance roll-up for the SynPhoNeo mission (read-only fast
+Historical acceptance snapshot for the SynPhoNeo mission (read-only fast
 photo-browsing frontend for Synology Photos). Generated 2026-09-10
 (final-delivery, droid-free semantic resume); §c/§d recomputed 2026-09-11
-(finish pass) after the final raw-CDP browser sweep against the real NAS.
+(finish pass) after the final raw-CDP browser sweep against the real NAS. It
+does not represent fresh NAS acceptance of the current working tree; see
+the follow-up status in [`DELIVERY-AUDIT-2026-09-10.md`](DELIVERY-AUDIT-2026-09-10.md).
+The 2026-09-27 performance pass also replaces the old one-page axis landing
+rule with complete visible-page loading and repairs the measurement runner.
+Historical PASS rows below retain their original conditions and are not
+acceptance evidence for that new implementation. See
+[`PERFORMANCE-PLAN.md`](PERFORMANCE-PLAN.md) for its scope.
 
 Companion artifacts: [`docs/PERF.md`](PERF.md) (budget procedures + recorded
 runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
@@ -35,7 +42,7 @@ runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
 | 时间轴跳转 2018 ≤ 1.5s + 无空白闪屏 (VAL-PERF-006) | post-D33: fetch-regime landing 1579/1902 ms; all-LRU landing instant (−1 sentinel, 0 post-release fetches); blank flash: none in every sample of every run | **timing 偏差已接受 (D34)** — same NAS floor as VAL-PERF-001; no-flash **PASS** throughout |
 | NAS 压力 thumb ≤8 / list ≤2 (VAL-PERF-007) | whole-run log peaks: thumb **6**, list **2**; queued 0 everywhere | **PASS** |
 | 拖轴 5s 列表请求 ≤1 (VAL-PERF-008) | 1 list request (post-settle page), 0 during drag | **PASS** |
-| 首包 gzip < 300KB (VAL-PERF-009) | 70,824 B (69.2 KB) at the recorded m4 run; a fresh build of the current tree reports ~81.1 kB gzip (78.04 kB JS + 3.02 kB CSS, delivery audit 2026-09-10) | **PASS** (both well under budget) |
+| 首包 gzip < 300KB (VAL-PERF-009) | Historical `gzip -9` m4 run: 70,824 B; 2026-09-25 working-tree build: Vite reports 79.94 kB JS + 3.23 kB CSS = 83.17 kB gzip (build-size cross-check, not a fresh cold-load run) | **PASS** (both reported totals are below budget) |
 | 深分页降级 (D26) | offset=20000 p50 1572 ms → §5.3 按月定位 ENABLED | **PASS** (degradation works as designed) |
 | 请求节俭 (VAL-PERF-011) | exactly 1 bucket + 1 list page + viewport thumbs per clean change window | **PASS** |
 | 缩略图 immutable 缓存 (VAL-PERF-012) | re-entry: 0 network fetches, 0 NAS calls, `Cache-Control: public, max-age=31536000, immutable` | **PASS** |
@@ -138,5 +145,5 @@ limits) and were NOT validated by the mission; verify manually:
 | 9 | 相机/镜头列表 + ILCE-7M4 筛选 | PASS (facet shapes + filter integration, real ids) |
 | 10 | 多条件交集 + 清空复原 | PASS (FLT + final sweep clear journey) |
 | 11 | 快拖 5 秒列表请求 ≤1，缩略图并发 ≤8 | PASS (PERF-008 + PERF-007) |
-| 12 | 首包 <300KB | PASS (PERF-009: 69.2 KB) |
+| 12 | 首包 <300KB | PASS (historical PERF-009: 69.2 KB; 2026-09-25 Vite build reports 83.17 kB gzip) |
 | 13 | 断 NAS：toast + 重试，已载格子不消失 | PASS (web-states NAS-down flows; TCP-forwarder recipes) |

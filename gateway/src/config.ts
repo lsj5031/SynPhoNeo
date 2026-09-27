@@ -15,6 +15,7 @@ export interface GatewayConfig {
   port: number
   /** Required when NODE_ENV=production; dev may omit it (auto-generated later, with a logged warning). */
   sessionSecret?: string
+  sessionFile?: string
   thumbConcurrency: number
   listConcurrency: number
   /** D33: thumb-byte LRU budget in MB (0 disables the cache). */
@@ -89,12 +90,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error('SESSION_SECRET is required when NODE_ENV=production (PRD §8.5)')
   }
 
+  if (env.SESSION_STORE_FILE && !sessionSecret) throw new Error('Session persistence requires SESSION_SECRET or SESSION_SECRET_FILE')
+
   return {
     nasUrl,
     nasTlsInsecure: parseBool(env.NAS_TLS_INSECURE, false),
     nasCaFile: env.NAS_CA_FILE || undefined,
     port: parsePort(env.PORT),
     sessionSecret,
+    sessionFile: env.SESSION_STORE_FILE || undefined,
     // Session-store bounds (misc-gateway-nits #2): abandoned sessions must
     // not grow memory unbounded. Sliding TTL in seconds (default 24 h — the
     // NAS sid itself expires well before this) + hard size cap (LRU eviction).

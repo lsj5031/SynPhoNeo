@@ -1,4 +1,5 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { gzipSync, gunzipSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -34,4 +35,23 @@ describe('web static serving (docker-deploy, architecture §8)', () => {
     const res = await app.inject({ method: 'GET', url: '/nope' })
     expect(res.statusCode).toBe(404)
   })
+})
+
+
+it('serves available gzip hashed assets immutably while HTML must revalidate', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spn-web-compressed-'))
+  mkdirSync(join(dir, 'assets'))
+  writeFileSync(join(dir, 'index.html'), '<main>app</main>')
+  const script = 'console.log("production")'
+  writeFileSync(join(dir, 'assets/app-1234abcd.js'), script)
+  writeFileSync(join(dir, 'assets/app-1234abcd.js.gz'), gzipSync(script))
+  const app = buildApp(config(), { webDistDir: dir })
+  try {
+    const asset = await app.inject({ url: '/assets/app-1234abcd.js', headers: { 'accept-encoding': 'gzip' } })
+    expect(asset.headers['content-encoding']).toBe('gzip')
+    expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+    expect(gunzipSync(asset.rawPayload).toString()).toBe(script)
+    expect((await app.inject('/')).headers['cache-control']).toBe('no-cache')
+    expect((await app.inject('/folders')).headers['cache-control']).toBe('no-cache')
+  } finally { await app.close() }
 })

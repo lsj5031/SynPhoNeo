@@ -57,11 +57,11 @@ afterEach(() => {
 })
 
 describe('initial load ordering (VAL-TL-001/002 engine side)', () => {
-  it('pulls buckets first and fetches no pages before the settle', async () => {
+  it('overlaps buckets and the target page before layout arrives', async () => {
     const { engine, fetchBuckets, itemCalls } = makeEngine(seededLibraryBuckets())
     engine.open(fullFilter)
     expect(fetchBuckets).toHaveBeenCalledTimes(1)
-    expect(itemCalls).toHaveLength(0)
+    expect(itemCalls).toHaveLength(1)
     expect(engine.getTotalHeight()).toBe(0) // layout not applied yet
     engine.onScroll(0, 800)
     await vi.advanceTimersByTimeAsync(100)
@@ -83,17 +83,18 @@ describe('initial load ordering (VAL-TL-001/002 engine side)', () => {
 })
 
 describe('100ms settle scheduler (PRD §6.3)', () => {
-  it('issues no page requests during continuous scrolling; fetches after settle', async () => {
+  it('loads new visible pages during sustained scrolling without waiting for a pause', async () => {
     const { engine, itemCalls } = makeEngine(seededLibraryBuckets())
     engine.open(fullFilter)
-    await vi.advanceTimersByTimeAsync(0) // initial bucket pull resolves; viewport unknown → no fetch
+    await vi.advanceTimersByTimeAsync(0)
+    itemCalls.length = 0
     for (let i = 0; i < 50; i++) {
       engine.onScroll(i * 300, 800)
-      await vi.advanceTimersByTimeAsync(50) // never a full 100ms settle window
-      expect(itemCalls).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(50)
     }
-    await vi.advanceTimersByTimeAsync(100)
     expect(itemCalls.length).toBeGreaterThan(0)
+    expect(itemCalls.some((call) => call.offset > 0)).toBe(true)
+    expect(itemCalls.length).toBeLessThan(10)
     engine.close()
   })
 
@@ -109,13 +110,13 @@ describe('100ms settle scheduler (PRD §6.3)', () => {
     engine.close()
   })
 
-  it('requests exactly the page range the ±1-screen band covers at a deep position', async () => {
+  it('loads visible pages at a deep position with bounded directional overscan', async () => {
     const { engine, itemCalls } = makeEngine(seededLibraryBuckets())
     engine.open(fullFilter)
     const layout = computeLayout(seededLibraryBuckets(), 5, 160, 2, 28) // engine defaults
     const expected = pageRangeForViewport(layout, 50_000, 1000, 1, 200)
     await loadAt(engine, 50_000, 1000)
-    const offsets = itemCalls.map((c) => c.offset)
+    const offsets = itemCalls.filter((c) => c.offset !== 0).map((c) => c.offset)
     expect(offsets.length).toBe(expected.lastPage - expected.firstPage + 1)
     for (let p = expected.firstPage; p <= expected.lastPage; p++) {
       expect(offsets).toContain(p * 200)
@@ -205,6 +206,34 @@ describe('page-cache cap through the engine (PRD §6.5)', () => {
 })
 
 describe('filter change (PRD §5.5: abort → clear cache → re-pull buckets → scroll top)', () => {
+  it('clears the old layout and leaves the result total unknown when new buckets fail', async () => {
+    const onError = vi.fn()
+    const fetchBuckets = vi
+      .fn<EngineHooks['fetchBuckets']>()
+      .mockResolvedValueOnce(seededLibraryBuckets())
+      .mockRejectedValueOnce(new Error('gateway unavailable'))
+    const engine = new SparseListEngine(
+      {
+        fetchBuckets,
+        fetchItems: async () => [],
+        shouldAutoRetry: () => false,
+        onError,
+      },
+    )
+
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(engine.getLayout()?.totalItems).toBe(20000)
+
+    engine.setFilter({ ...fullFilter, ratings: [5] })
+    expect(engine.getLayout()).toBeNull()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(engine.getLayout()).toBeNull()
+    expect(onError).toHaveBeenCalledOnce()
+    engine.close()
+  })
+
   it('aborts in-flight page requests, clears the cache and re-pulls buckets', async () => {
     const signals: AbortSignal[] = []
     const { engine, itemCalls, fetchBuckets } = makeEngine(
@@ -311,12 +340,18 @@ describe('bucket refresh hooks (architecture §5.1)', () => {
     engine.close()
   })
 
-  it('re-pulls buckets when the window regains focus, and only while open', async () => {
+  it('keeps fresh buckets on focus and refreshes a stale active view', async () => {
     const { engine, fetchBuckets } = makeEngine(seededLibraryBuckets())
     engine.open(fullFilter)
     await vi.advanceTimersByTimeAsync(0)
     expect(fetchBuckets).toHaveBeenCalledTimes(1)
     window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchBuckets).toHaveBeenCalledTimes(1)
+    engine.setActive(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fetchBuckets).toHaveBeenCalledTimes(1)
+    engine.setActive(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(fetchBuckets).toHaveBeenCalledTimes(2)
     engine.close()
@@ -458,12 +493,11 @@ describe('setFilter during an in-flight pull (StrictMode re-mount path)', () => 
     engine.open(fullFilter) // pull#2 pending (single-flight promise = pull#2)
     engine.setFilter(fullFilter) // re-entrant path (passive-effect re-run): abort + re-pull
 
-    expect(calls.length).toBe(3) // the re-pull actually started
+    expect(calls.length).toBe(2) // identical filter keeps the reopened pull
     expect(calls[0].signal.aborted).toBe(true)
-    expect(calls[1].signal.aborted).toBe(true)
-    expect(calls[2].signal.aborted).toBe(false)
+    expect(calls[1].signal.aborted).toBe(false)
 
-    calls[2].resolve(seededLibraryBuckets())
+    calls[1].resolve(seededLibraryBuckets())
     await vi.advanceTimersByTimeAsync(0)
     expect(engine.getTotalItems()).toBe(seededLibraryBuckets().reduce((sum, b) => sum + b.count, 0))
 
@@ -482,6 +516,7 @@ describe('axis drag fetch discipline (PRD §5.3, VAL-AXIS-006/008/011 engine sid
     engine.open(fullFilter)
     await vi.advanceTimersByTimeAsync(0) // bucket pull resolves; no scroll yet
 
+    itemCalls.length = 0
     engine.beginDrag()
     engine.onScroll(150_000, 800)
     await vi.advanceTimersByTimeAsync(5_000) // pointer holding still mid-drag
@@ -500,6 +535,7 @@ describe('axis drag fetch discipline (PRD §5.3, VAL-AXIS-006/008/011 engine sid
     engine.open(fullFilter)
     await vi.advanceTimersByTimeAsync(0) // initial pull done; refresh interval ticking
 
+    itemCalls.length = 0
     engine.beginDrag()
     engine.onScroll(100_000, 800)
     await vi.advanceTimersByTimeAsync(60_000) // the refresh tick lands mid-drag
@@ -513,11 +549,12 @@ describe('axis drag fetch discipline (PRD §5.3, VAL-AXIS-006/008/011 engine sid
     engine.close()
   })
 
-  it('after endDrag exactly ONE page request fires after the settle window', async () => {
+  it('after endDrag every visible landing page fires after the settle window', async () => {
     const { engine, itemCalls } = makeEngine(seededLibraryBuckets())
     engine.open(fullFilter)
     await vi.advanceTimersByTimeAsync(0)
 
+    itemCalls.length = 0
     engine.beginDrag()
     for (let i = 0; i < 100; i++) {
       engine.onScroll(20_000 + i * 2_500, 800) // 5s of fast scrubbing
@@ -530,8 +567,11 @@ describe('axis drag fetch discipline (PRD §5.3, VAL-AXIS-006/008/011 engine sid
     expect(itemCalls).toHaveLength(0) // nothing inside the settle window
     await vi.advanceTimersByTimeAsync(1)
     await vi.advanceTimersByTimeAsync(0)
-    expect(itemCalls).toHaveLength(1)
-    // The one request is the page at the landing viewport's top.
+    const visible = pageRangeForViewport(engine.getLayout()!, engine.getScrollTop(), 800, 0, 200)
+    expect(visible.lastPage).toBeGreaterThan(visible.firstPage) // exercise the page boundary
+    expect(itemCalls.map((call) => call.offset / 200)).toEqual(
+      Array.from({ length: visible.lastPage - visible.firstPage + 1 }, (_, i) => visible.firstPage + i),
+    )
     const topPage = offsetAtScrollTop(engine.getLayout()!, engine.getScrollTop(), 200).page
     expect(itemCalls[0]).toMatchObject({ offset: topPage * 200, limit: 200 })
     engine.close()
@@ -541,6 +581,7 @@ describe('axis drag fetch discipline (PRD §5.3, VAL-AXIS-006/008/011 engine sid
     const { engine, itemCalls } = makeEngine(seededLibraryBuckets())
     engine.open(fullFilter)
     await vi.advanceTimersByTimeAsync(0)
+    itemCalls.length = 0
     engine.beginDrag()
     engine.onScroll(120_000, 800)
     engine.endDrag()
@@ -623,4 +664,184 @@ describe('ensurePage — lightbox page loads (PRD §5.6 page-edge)', () => {
     expect(fetchItems.mock.calls[0]?.[2].aborted).toBe(true)
     engine.close()
   })
+})
+
+describe('browsing performance regressions', () => {
+  it('preserves the overlapped restored page through initial layout and clamps stale restores', async () => {
+    let resolveBuckets!: (buckets: Bucket[]) => void
+    const fetchItems = vi.fn(async (offset: number) => makeAssets(offset, 200))
+    const engine = new SparseListEngine({
+      fetchBuckets: () => new Promise((resolve) => { resolveBuckets = resolve }), fetchItems,
+    })
+    engine.open(fullFilter, 600)
+    await vi.advanceTimersByTimeAsync(0)
+    const page = engine.getPage(3)
+    expect(page).toHaveLength(200)
+    resolveBuckets(seededLibraryBuckets())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(engine.getPage(3)).toBe(page)
+    expect(fetchItems).toHaveBeenCalledTimes(1)
+    expect(engine.getScrollTop()).toBeGreaterThan(0)
+    engine.close()
+  })
+
+  it('skips equivalent set orders and ignored keyword conditions without clearing pages', async () => {
+    const { engine, fetchBuckets } = makeEngine(seededLibraryBuckets())
+    engine.open({ ...fullFilter, cameraIds: [2, 1] })
+    await loadAt(engine, 0)
+    const page = engine.getPage(0)
+    expect(engine.setFilter({ ...fullFilter, cameraIds: [1, 2, 1] })).toBe(false)
+    expect(engine.getPage(0)).toBe(page)
+    expect(fetchBuckets).toHaveBeenCalledTimes(1)
+    engine.setFilter({ ...fullFilter, q: 'cat', cameraIds: [2] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(engine.setFilter({ ...fullFilter, q: ' cat ', ratings: [5] })).toBe(false)
+    expect(fetchBuckets).toHaveBeenCalledTimes(2)
+    engine.close()
+  })
+
+  it('refreshes redistributed months even with an unchanged total', async () => {
+    const { engine, setBuckets, itemCalls } = makeEngine([{ year: 2026, month: 9, count: 400 }, { year: 2026, month: 8, count: 400 }])
+    engine.open(fullFilter)
+    await loadAt(engine, 0)
+    const page = engine.getPage(0)
+    setBuckets([{ year: 2026, month: 9, count: 200 }, { year: 2026, month: 8, count: 600 }])
+    await engine.refreshBuckets()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(engine.getTotalItems()).toBe(800)
+    expect(engine.getPage(0)).not.toBe(page)
+    expect(itemCalls.filter((call) => call.offset === 0)).toHaveLength(2)
+    engine.close()
+  })
+
+  it('suspends hidden-document polling and refreshes once when stale on return', async () => {
+    const { engine, fetchBuckets } = makeEngine(seededLibraryBuckets())
+    engine.open(fullFilter)
+    await loadAt(engine, 0)
+    const page = engine.getPage(0)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(fetchBuckets).toHaveBeenCalledTimes(1)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchBuckets).toHaveBeenCalledTimes(2)
+    expect(engine.getPage(0)).toBe(page)
+    engine.close()
+    vi.restoreAllMocks()
+  })
+
+  it('drops old page and bucket retry timers after rapid filter changes', async () => {
+    let fail = true
+    const fetchBuckets = vi.fn(async () => { if (fail) throw new Error('offline'); return seededLibraryBuckets() })
+    const fetchItems = vi.fn(async (offset: number) => { if (fail) throw new Error('offline'); return makeAssets(offset, 200) })
+    const engine = new SparseListEngine({ fetchBuckets, fetchItems }, { retryDelayMs: 500 })
+    engine.open(fullFilter)
+    await vi.advanceTimersByTimeAsync(0)
+    engine.setFilter({ ...fullFilter, q: 'B' })
+    await vi.advanceTimersByTimeAsync(0)
+    fail = false
+    engine.setFilter({ ...fullFilter, q: 'C' })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetchBuckets).toHaveBeenCalledTimes(3)
+    expect(fetchItems).toHaveBeenCalledTimes(3)
+    engine.close()
+  })
+
+  it('bounds metadata to two calls and cancels obsolete queued pages before starting them', async () => {
+    const calls: { offset: number; signal: AbortSignal; resolve: (assets: Asset[]) => void }[] = []
+    let resolveBuckets!: (buckets: Bucket[]) => void
+    const engine = new SparseListEngine({
+      fetchBuckets: () => new Promise((resolve) => { resolveBuckets = resolve }),
+      fetchItems: (offset, _limit, signal) => new Promise((resolve) => { calls.push({ offset, signal, resolve }) }),
+    }, { pageSize: 10 })
+    engine.open(fullFilter)
+    const retained = engine.ensurePage(100)
+    expect(calls.map((call) => call.offset)).toEqual([0]) // bucket owns the other slot
+    resolveBuckets(seededLibraryBuckets())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.map((call) => call.offset)).toEqual([0, 1000])
+    engine.onScroll(0, 800)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(calls).toHaveLength(2)
+    engine.onScroll(100_000, 800)
+    expect(calls[0].signal.aborted).toBe(true)
+    expect(calls[1].signal.aborted).toBe(false) // explicit lightbox consumer survives
+    expect(calls).toHaveLength(2) // obsolete queued viewport pages did not start
+    await vi.advanceTimersByTimeAsync(100)
+    expect(calls).toHaveLength(3)
+    expect(calls[2].offset).toBeGreaterThan(1000)
+    engine.close()
+    await expect(retained).resolves.toEqual([])
+  })
+
+  it('requests a visible page before an earlier overscan page', async () => {
+    const { engine, itemCalls } = makeEngine(seededLibraryBuckets())
+    engine.open(fullFilter)
+    await loadAt(engine, 0)
+    const layout = engine.getLayout()!
+    const y = yAtOffset(layout, 405).y
+    engine.onScroll(y + 2000, 800) // establish upward direction without a scheduling turn
+    itemCalls.length = 0
+    engine.onScroll(y, 800)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(itemCalls[0].offset).toBe(400)
+    expect(itemCalls.map((call) => call.offset)).toContain(200)
+    engine.close()
+  })
+})
+
+it('cancels an overlapped target page for an empty result without attaching it', async () => {
+  const { engine, itemCalls } = makeEngine([], () => new Promise(() => {}))
+  engine.open(fullFilter, 800)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(itemCalls).toHaveLength(1)
+  expect(itemCalls[0].signal.aborted).toBe(true)
+  expect(engine.cachedPages()).toEqual([])
+  expect(engine.getTotalItems()).toBe(0)
+  engine.close()
+})
+
+it('clamps an out-of-range remembered page and fills the valid landing viewport', async () => {
+  const { engine, itemCalls } = makeEngine([{ year: 2026, month: 9, count: 250 }])
+  engine.onScroll(0, 800)
+  engine.open(fullFilter, 2000)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(engine.cachedPages()).not.toContain(10)
+  expect(itemCalls.map((call) => call.offset)).toContain(200)
+  expect(engine.getPage(1)).toBeDefined()
+  engine.close()
+})
+
+it('discards a short-page recovery continuation when the query changes', async () => {
+  let resolveRefresh!: (buckets: Bucket[]) => void
+  let bucketCalls = 0
+  const fetchItems = vi.fn(async (offset: number) => makeAssets(offset, bucketCalls === 1 ? 100 : 200))
+  const engine = new SparseListEngine({
+    fetchBuckets: async () => {
+      bucketCalls++
+      if (bucketCalls === 2) return new Promise((resolve) => { resolveRefresh = resolve })
+      return seededLibraryBuckets()
+    }, fetchItems,
+  })
+  engine.open(fullFilter)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(bucketCalls).toBe(2)
+  engine.setFilter({ ...fullFilter, q: 'new' })
+  resolveRefresh(seededLibraryBuckets())
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(bucketCalls).toBe(3)
+  expect(fetchItems).toHaveBeenCalledTimes(2)
+  expect(engine.getPage(0)).toHaveLength(200)
+  engine.close()
+})
+
+it('defers periodic metadata refresh while foreground pages are in flight', async () => {
+  const { engine, fetchBuckets } = makeEngine(seededLibraryBuckets(), () => new Promise(() => {}))
+  engine.open(fullFilter)
+  await loadAt(engine, 0)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(fetchBuckets).toHaveBeenCalledTimes(1)
+  engine.close()
 })

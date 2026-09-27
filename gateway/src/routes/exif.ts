@@ -24,7 +24,7 @@ export default async function exifRoutes(app: FastifyInstance): Promise<void> {
       apiFor(API.item, space),
       'get_exif',
       { id: [itemId] },
-      { sid: session.sid },
+      { sid: session.sid, signal: request.workSignal },
     )
     const exif = mapExif(data)
     if (exif === null) throw new GatewayError(404, '照片不存在或没有 EXIF')

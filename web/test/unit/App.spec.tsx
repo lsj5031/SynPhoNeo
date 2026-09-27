@@ -77,7 +77,7 @@ describe('App shell', () => {
     expect(appStore.getState().view).toBe('folder')
   })
 
-  it('both views stay MOUNTED in their own panes; the inactive pane is CSS-hidden (VAL-FOLDER-001/014)', () => {
+  it('views mount on first activation and remain mounted on return', () => {
     renderShell()
     // Timeline is the default view: its pane visible, the folder pane hidden
     // but still in the DOM (the folder tree keeps its cache + selection).
@@ -87,7 +87,7 @@ describe('App shell', () => {
     expect(folderPane).toBeTruthy()
     expect(timelinePane.classList.contains('is-hidden')).toBe(false)
     expect(folderPane.classList.contains('is-hidden')).toBe(true)
-    expect(folderPane.textContent).toContain('照片') // tree rendered, not removed
+    expect(folderPane.textContent).toBe('') // unvisited view does no browsing work
 
     // Switch to folder: panes flip — the timeline stays mounted (its scroll
     // and filter state survive the round-trip) and hidden with zero width.
@@ -95,6 +95,8 @@ describe('App shell', () => {
     fireEvent.click(viewSwitch.getByRole('button', { name: '文件夹' }))
     expect(timelinePane.classList.contains('is-hidden')).toBe(true)
     expect(folderPane.classList.contains('is-hidden')).toBe(false)
+    expect(folderPane.textContent).toContain('照片')
+    const tree = folderPane.querySelector('.folder-tree')
     // The timeline grid stays mounted inside its hidden pane (no re-mount on
     // switch-back → no redundant bucket re-pull, VAL-CROSS-005).
     expect(timelinePane.querySelector('.timeline-content')).toBeTruthy()
@@ -102,11 +104,12 @@ describe('App shell', () => {
     fireEvent.click(viewSwitch.getByRole('button', { name: '时间线' }))
     expect(timelinePane.classList.contains('is-hidden')).toBe(false)
     expect(folderPane.classList.contains('is-hidden')).toBe(true)
+    expect(folderPane.querySelector('.folder-tree')).toBe(tree)
   })
 
   it('orders the top bar children per §7.1', () => {
-    appActions.setTotalCount(20000)
     renderShell()
+    act(() => appActions.setTotalCount(20000))
     const topbar = document.querySelector('.topbar')
     if (!topbar) throw new Error('topbar missing')
     const names = Array.from(topbar.querySelectorAll('*'))
@@ -136,16 +139,18 @@ describe('App shell', () => {
     expect(screen.getByText('约 20063 项')).toBeTruthy()
   })
 
-  it('density switch cycles 160 → 240 → 120 → 160 in the label', () => {
+  it('density switch uses clear labels and cycles through all three sizes', () => {
     renderShell()
-    const button = screen.getByRole('button', { name: '密度切换' })
-    expect(button.textContent).toBe('160')
+    let button = screen.getByRole('button', { name: '网格密度：标准（160px）' })
+    expect(button.textContent).toBe('标准')
     fireEvent.click(button)
-    expect(button.textContent).toBe('240')
+    button = screen.getByRole('button', { name: '网格密度：宽松（240px）' })
+    expect(button.textContent).toBe('宽松')
     fireEvent.click(button)
-    expect(button.textContent).toBe('120')
+    button = screen.getByRole('button', { name: '网格密度：紧凑（120px）' })
+    expect(button.textContent).toBe('紧凑')
     fireEvent.click(button)
-    expect(button.textContent).toBe('160')
+    expect(screen.getByRole('button', { name: '网格密度：标准（160px）' }).textContent).toBe('标准')
   })
 
   describe('auth gating (web-login)', () => {

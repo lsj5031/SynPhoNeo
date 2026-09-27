@@ -41,6 +41,7 @@ export default async function authRoutes(app: FastifyInstance): Promise<void> {
     const { sid, did } = await app.dsm.login({
       account,
       password,
+      signal: request.workSignal,
       otp,
       deviceId: rememberedDid ?? undefined,
     })
@@ -52,8 +53,8 @@ export default async function authRoutes(app: FastifyInstance): Promise<void> {
     // account's browser-cached image. Readable by JS (not a credential).
     const cacheNs = randomBytes(12).toString('base64url')
     const cookies_out = [
-      serializeCookie(SESSION_COOKIE, app.sessions.createSession({ sid, did, cacheNs })),
-      serializeCookie(CNS_COOKIE, cacheNs, { httpOnly: false }),
+      serializeCookie(SESSION_COOKIE, app.sessions.createSession({ sid, did, cacheNs }), { maxAge: app.sessions.cookieMaxAge }),
+      serializeCookie(CNS_COOKIE, cacheNs, { httpOnly: false, maxAge: app.sessions.cookieMaxAge }),
     ]
     if (remember && did !== undefined) {
       cookies_out.push(
@@ -70,7 +71,7 @@ export default async function authRoutes(app: FastifyInstance): Promise<void> {
     const session = app.sessions.resolveSession(cookies[SESSION_COOKIE])
     if (session !== null) {
       try {
-        await app.dsm.logout(session.sid)
+        await app.dsm.logout(session.sid, request.workSignal)
       } catch {
         // Logout never fails for the user: the gateway session is torn down
         // regardless; a NAS-side 119/unreachable only means the sid dies by

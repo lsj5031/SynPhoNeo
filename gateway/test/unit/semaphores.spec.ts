@@ -63,3 +63,22 @@ describe('Semaphore (PRD §6.6: thumb 8 / list-class 2, queue > 200 → 503)', (
     expect(pool.list.maxQueue).toBe(200)
   })
 })
+
+it('removes aborted FIFO waiters without releasing occupied slots or displacing survivors', async () => {
+  const sem = new Semaphore(1, 2)
+  await sem.acquire()
+  const controller = new AbortController()
+  const obsolete = sem.acquire(controller.signal)
+  const survivor = sem.acquire()
+  controller.abort()
+  await expect(obsolete).rejects.toMatchObject({ name: 'AbortError' })
+  expect(sem.queued).toBe(1)
+  expect(sem.inFlight).toBe(1)
+  await expect(sem.acquire(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  sem.release()
+  await survivor
+  expect(sem.queued).toBe(0)
+  expect(sem.inFlight).toBe(1)
+  sem.release()
+  expect(sem.inFlight).toBe(0)
+})

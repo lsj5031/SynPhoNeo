@@ -24,7 +24,12 @@ const password = process.env.NAS_PASSWORD ?? ''
 const runnable = deviceDid !== null && account !== '' && password !== ''
 
 const capture = captureLogs()
-const app = buildApp(loadConfig(), { logStream: capture.stream })
+const app = buildApp(loadConfig(), {
+  logStream: capture.stream,
+  // Functional real-NAS checks should not inherit the production 10s UX
+  // deadline; slower test appliances occasionally cross it under load.
+  dsmTimeouts: { list: 30_000 },
+})
 
 type InjectResponse = Awaited<ReturnType<typeof app.inject>>
 

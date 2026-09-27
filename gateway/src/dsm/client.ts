@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
+import type { Readable } from 'node:stream'
 import { Pool } from 'undici'
 import type { GatewayConfig } from '../config.js'
 import type { LoggerLike } from '../log.js'
@@ -29,14 +30,26 @@ export interface DsmTransportRequest {
   signal: AbortSignal
   /** JSON calls POST form-encoded; binary endpoints GET with params in the URL (API_MAP §4.5 kit-verified pattern). */
   method?: 'POST' | 'GET'
+  /** Stream the upstream response instead of buffering it. */
+  streamResponse?: boolean
+  /** Browser media range headers, forwarded individually (never arbitrary headers). */
+  range?: string
+  ifRange?: string
 }
 
 export interface DsmTransportResponse {
   statusCode: number
   /** Raw response bytes — JSON envelopes are the UTF-8 text of this buffer. */
   body: Buffer
+  /** Present for streamed binary responses; `body` is then empty. */
+  bodyStream?: Readable
   contentType?: string
   contentDisposition?: string
+  contentLength?: string
+  contentRange?: string
+  acceptRanges?: string
+  etag?: string
+  lastModified?: string
 }
 
 export type DsmTransport = (request: DsmTransportRequest) => Promise<DsmTransportResponse>
@@ -60,11 +73,18 @@ export interface DsmClientOptions {
 }
 
 export interface CallOptions {
+  signal?: AbortSignal
   klass?: DsmCallClass
   timeoutMs?: number
   /** NAS sid — rides in the query string (proven pattern), never the body. */
   sid?: string
   version?: number
+}
+
+export interface BinaryStreamOptions extends CallOptions {
+  signal?: AbortSignal
+  range?: string
+  ifRange?: string
 }
 
 interface NasEnvelope {
@@ -115,6 +135,7 @@ function timeoutClassFor(klass: DsmCallClass): keyof DsmTimeouts {
 }
 
 function resultFor(err: unknown): string | number {
+  if (err instanceof Error && err.name === 'AbortError') return 'cancelled'
   if (err instanceof WhitelistError) return 'whitelist'
   if (err instanceof QueueOverflowError) return 'queue_overflow'
   if (err instanceof SessionExpiredError) return 119
@@ -183,6 +204,7 @@ export class DsmClient {
     params: Record<string, unknown> = {},
     options: CallOptions = {},
   ): Promise<unknown> {
+    options = { ...options }
     const klass = options.klass ?? 'list'
     return this.execute(api, method, params, options, klass, () =>
       this.send(api, method, params, options, klass),
@@ -203,10 +225,35 @@ export class DsmClient {
     params: Record<string, unknown> = {},
     options: CallOptions = {},
   ): Promise<DsmTransportResponse> {
+    options = { ...options }
     const klass = options.klass ?? 'thumb'
     return this.execute(api, method, params, options, klass, () =>
-      this.sendBinary(api, method, params, options, klass),
+      this.sendBinary(api, method, params, options, klass, false),
     )
+  }
+
+  /**
+   * Streams a binary response while retaining its semaphore until `consume`
+   * finishes. The upstream timeout covers response headers only; the caller's
+   * signal can still cancel the body stream if the downstream client leaves.
+   */
+  async callBinaryStream<T>(
+    api: string,
+    method: string,
+    params: Record<string, unknown> = {},
+    options: BinaryStreamOptions = {},
+    consume: (response: DsmTransportResponse) => Promise<T>,
+  ): Promise<T> {
+    options = { ...options }
+    const klass = options.klass ?? 'thumb'
+    return this.execute(api, method, params, options, klass, async () => {
+      const response = await this.sendBinary(api, method, params, options, klass, true)
+      try {
+        return await consume(response)
+      } finally {
+        response.bodyStream?.destroy()
+      }
+    }, true)
   }
 
   /** Shared call boundary: whitelist → semaphore → send → structured log (PRD §6.6). */
@@ -217,10 +264,18 @@ export class DsmClient {
     options: CallOptions,
     klass: DsmCallClass,
     run: () => Promise<T>,
+    stream = false,
   ): Promise<T> {
     const started = performance.now()
     let semaphore: Semaphore | null = null
     let result: string | number = 'ok'
+    let admitted: number | undefined
+    let streamHeld = false
+    const budget = options.timeoutMs ?? this.timeouts[timeoutClassFor(klass)]
+    const queueController = new AbortController()
+    const queueDeadline = queueController.signal
+    const queueTimer = setTimeout(() => queueController.abort(new DOMException('queue deadline exceeded', 'TimeoutError')), budget)
+    const admission = options.signal === undefined ? queueDeadline : AbortSignal.any([options.signal, queueDeadline])
     try {
       // Security boundary: reject before any transport activity (VAL-GW-007).
       // Rejections are logged too — the whitelist is security-relevant.
@@ -228,7 +283,14 @@ export class DsmClient {
 
       semaphore =
         klass === 'list' ? this.semaphores.list : klass === 'thumb' ? this.semaphores.thumb : null
-      if (semaphore !== null) await semaphore.acquire()
+      if (stream && klass === 'thumb') {
+        await this.semaphores.stream.acquire(admission)
+        streamHeld = true
+      }
+      if (semaphore !== null) await semaphore.acquire(admission)
+      admitted = performance.now()
+      clearTimeout(queueTimer)
+      options.timeoutMs = Math.max(1, budget - (admitted - started))
       const held = semaphore
       try {
         return await run()
@@ -236,15 +298,22 @@ export class DsmClient {
         held?.release()
       }
     } catch (err) {
-      result = resultFor(err)
-      throw err
+      const failure = options.signal?.aborted ? options.signal.reason
+        : queueDeadline.aborted && admitted === undefined ? classifyTransportError(err, this.config.nasUrl) : err
+      result = options.signal?.aborted ? 'cancelled' : resultFor(failure)
+      throw failure
     } finally {
+      clearTimeout(queueTimer)
+      if (streamHeld) this.semaphores.stream.release()
+      const ended = performance.now()
       this.logger.info(
         {
           api,
           method,
           klass,
-          durationMs: Math.round(performance.now() - started),
+          durationMs: Math.round(ended - started),
+          queueMs: Math.round((admitted ?? ended) - started),
+          upstreamMs: admitted === undefined ? 0 : Math.round(ended - admitted),
           result,
           inFlight: semaphore?.inFlight ?? 0,
           queued: semaphore?.queued ?? 0,
@@ -269,13 +338,14 @@ export class DsmClient {
     password: string
     otp?: string
     deviceId?: string
+    signal?: AbortSignal
   }): Promise<{ sid: string; did?: string }> {
     if (args.deviceId !== undefined) {
       try {
         return await this.authLogin(args.account, args.password, {
           device_id: args.deviceId,
           device_name: DEVICE_NAME,
-        })
+        }, args.signal)
       } catch (err) {
         if (
           args.otp !== undefined &&
@@ -286,7 +356,7 @@ export class DsmClient {
             enable_device_token: 'yes',
             device_name: DEVICE_NAME,
             otp_code: args.otp,
-          })
+          }, args.signal)
         }
         throw err
       }
@@ -295,16 +365,17 @@ export class DsmClient {
       enable_device_token: 'yes',
       device_name: DEVICE_NAME,
       ...(args.otp !== undefined ? { otp_code: args.otp } : {}),
-    })
+    }, args.signal)
     return data
   }
 
-  async logout(sid: string): Promise<void> {
+  async logout(sid: string, signal?: AbortSignal): Promise<void> {
     await this.call(AUTH_API, 'logout', {}, {
       klass: 'unmetered',
       timeoutMs: this.timeouts.auth,
       version: AUTH_VERSION,
       sid,
+      signal,
     })
   }
 
@@ -317,13 +388,14 @@ export class DsmClient {
     account: string,
     password: string,
     extra: Record<string, string>,
+    signal?: AbortSignal,
   ): Promise<{ sid: string; did?: string }> {
     const data = (await this.call(AUTH_API, 'login', {
       account,
       passwd: password,
       format: 'sid',
       ...extra,
-    }, { klass: 'unmetered', timeoutMs: this.timeouts.auth, version: AUTH_VERSION })) as {
+    }, { klass: 'unmetered', timeoutMs: this.timeouts.auth, version: AUTH_VERSION, signal })) as {
       sid?: string
       did?: string
     } | null
@@ -350,7 +422,7 @@ export class DsmClient {
     const path = `/webapi/entry.cgi${sid !== undefined ? `?_sid=${encodeURIComponent(sid)}` : ''}`
     const timeoutMs = options.timeoutMs ?? this.timeouts[timeoutClassFor(klass)]
     const response = await this.transportCall(
-      { path, body: body.toString(), signal: AbortSignal.timeout(timeoutMs), method: 'POST' },
+      { path, body: body.toString(), signal: options.signal ?? new AbortController().signal, method: 'POST' },
       timeoutMs,
     )
 
@@ -373,8 +445,9 @@ export class DsmClient {
     api: string,
     method: string,
     params: Record<string, unknown>,
-    options: CallOptions,
+    options: BinaryStreamOptions,
     klass: DsmCallClass,
+    streamResponse: boolean,
   ): Promise<DsmTransportResponse> {
     const version = options.version ?? this.versionFor(api)
     const search = new URLSearchParams({ api, version: String(version), method })
@@ -386,37 +459,74 @@ export class DsmClient {
     if (sid !== undefined) search.set('_sid', sid)
     const timeoutMs = options.timeoutMs ?? this.timeouts[timeoutClassFor(klass)]
     return this.transportCall(
-      { path: `/webapi/entry.cgi?${search.toString()}`, body: '', signal: AbortSignal.timeout(timeoutMs), method: 'GET' },
+      {
+        path: `/webapi/entry.cgi?${search.toString()}`,
+        body: '',
+        signal: options.signal ?? new AbortController().signal,
+        method: 'GET',
+        streamResponse,
+        ...(options.range !== undefined ? { range: options.range } : {}),
+        ...(options.ifRange !== undefined ? { ifRange: options.ifRange } : {}),
+      },
       timeoutMs,
+      streamResponse,
     )
   }
 
   /** Client-side deadline race on top of the abort signal + transport-error mapping. */
-  private async transportCall(request: DsmTransportRequest, timeoutMs: number): Promise<DsmTransportResponse> {
+  private async transportCall(
+    request: DsmTransportRequest,
+    timeoutMs: number,
+    headersOnly = false,
+  ): Promise<DsmTransportResponse> {
+    request.signal.throwIfAborted()
+    const deadline = new AbortController()
+    const signal = AbortSignal.any([request.signal, deadline.signal])
+    let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      deadline.abort(Object.assign(new Error('gateway deadline exceeded'), { name: 'AbortError' }))
+    }, timeoutMs)
     try {
       // The deadline is the gateway's contract (10s list / 15s thumb)
       // regardless of what the transport does with the signal (VAL-GW-014).
-      return await withDeadline(this.transport(request), timeoutMs)
+      const response = await withDeadline(this.transport({ ...request, signal }), timeoutMs, request.signal)
+      if (headersOnly) {
+        clearTimeout(timeout)
+        timeout = null
+      }
+      return response
     } catch (err) {
+      if (request.signal.aborted) throw request.signal.reason
       if (isConnectError(err)) throw new NasUnreachableError(this.config.nasUrl, err)
       throw classifyTransportError(err, this.config.nasUrl)
+    } finally {
+      if (timeout !== null) clearTimeout(timeout)
     }
   }
 }
 
 /** Rejects with an AbortError-shaped error when the deadline passes first. */
-function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withDeadline<T>(promise: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
       reject(Object.assign(new Error('gateway deadline exceeded'), { name: 'AbortError' }))
     }, ms)
+    const abort = (): void => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
     promise.then(
       (value) => {
         clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
         resolve(value)
       },
       (err: unknown) => {
         clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
         reject(err)
       },
     )
@@ -445,15 +555,29 @@ function makePoolTransport(pool: Pool): DsmTransport {
       path: request.path,
       ...(method === 'POST'
         ? { body: request.body, headers: { 'content-type': 'application/x-www-form-urlencoded' } }
-        : {}),
+        : request.range !== undefined || request.ifRange !== undefined
+          ? {
+              headers: {
+                ...(request.range !== undefined ? { range: request.range } : {}),
+                ...(request.ifRange !== undefined ? { 'if-range': request.ifRange } : {}),
+              },
+            }
+          : {}),
       signal: request.signal,
     })
-    const body = Buffer.from(await response.body.arrayBuffer())
-    return {
+    const metadata = {
       statusCode: response.statusCode,
-      body,
       contentType: response.headers['content-type']?.toString(),
       contentDisposition: response.headers['content-disposition']?.toString(),
+      contentLength: response.headers['content-length']?.toString(),
+      contentRange: response.headers['content-range']?.toString(),
+      acceptRanges: response.headers['accept-ranges']?.toString(),
+      etag: response.headers.etag?.toString(),
+      lastModified: response.headers['last-modified']?.toString(),
     }
+    if (request.streamResponse) {
+      return { ...metadata, body: Buffer.alloc(0), bodyStream: response.body }
+    }
+    return { ...metadata, body: Buffer.from(await response.body.arrayBuffer()) }
   }
 }

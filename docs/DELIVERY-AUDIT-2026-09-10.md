@@ -2,9 +2,34 @@
 
 Audit date: 2026-09-10. Baseline: commit `6dd79c4` plus the working tree present during review. Existing edits to `remember.ts`, `store.ts`, and `ChipBar.tsx` were included in the review and left untouched.
 
-The project is **not fully delivered against the original feature list**. Much of the personal-library browser is implemented and covered by unit tests. Album filtering was explicitly withdrawn, several P1 features are absent, shared-space media routing is incomplete, and several acceptance journeys remain unverified. The current local instance cannot fetch fresh data because its gateway is unavailable.
+At the 2026-09-10 audit snapshot, the project was **not fully delivered against the original feature list**. Much of the personal-library browser was implemented and covered by unit tests. Album filtering was explicitly withdrawn, several P1 features were absent, shared-space media routing was incomplete, and several acceptance journeys remained unverified. The local instance could not fetch fresh data because its gateway was unavailable. See the follow-up status below for changes since that snapshot.
 
 This document contains draft issues, proposed fixes, and acceptance checks. It does not implement fixes or publish issues.
+
+## Follow-up status (2026-09-25)
+
+The issue descriptions below preserve the 2026-09-10 review snapshot. Current
+source status supersedes those proposals where noted here:
+
+| Issue | Current status |
+|---|---|
+| 1. Running development gateway | Still unavailable: a fresh check found ports 3100 and 3101 closed. `.env.nas` exists, but the real gateway was not started because startup probes the configured NAS. |
+| 2. Session/space cache isolation | Resolved in source and covered by synthetic-session tests. |
+| 3. Shared media and EXIF routing | Resolved in source; real populated shared-space acceptance remains pending. |
+| 4. Debounced filter dismissal | Resolved in source: ordinary dismissal flushes the pending selection. |
+| 5. Stale/unknown timeline totals | Resolved: filter changes clear the prior layout and hide the total until new buckets arrive. |
+| 6. Facet failures shown as empty results | Resolved: failures have a retry state; capability-dependent controls stay hidden until facets load. |
+| 7. Persistent retry UI | Resolved in source and unit-tested: a scoped retry remains after the four-second toast expires and clears after matching data succeeds or the session/space changes. |
+| 8. Filter-list and axis accessibility | Resolved in source and unit-tested: virtualized listbox keyboard navigation, named dialogs with Escape focus return, and a labeled keyboard-operable axis slider. Screen-reader acceptance remains pending. |
+| 9. Acceptance-report reconciliation | Tracked docs now label the 2026-09-10/11 acceptance results as historical, distinguish the fresh build-size cross-check from the old cold-load measurement, and remove the supplied NAS/DSM details from deferred checklists. The `validation-state.json` referenced in the original issue is not present in this checkout, so its reported 104-pending count was not independently recomputed. |
+| 10. Incomplete P1 scope | Resolved as a documentation mismatch: `IMPLEMENTATION-STATUS.md` labels implemented, deferred, withdrawn, and API-only features. Deferred features were not guessed into code. |
+| 11. Density labels | Resolved in source and unit-tested: visible choices are 紧凑, 标准, and 宽松, with pixel sizes in their accessible names. |
+| 12. Buffered media and missing byte ranges | Resolved in source with streamed media responses, range forwarding, and partial-response headers. Local HTTP/transport tests pass; NAS-specific range support and large-file playback still need acceptance. |
+| 13. Subpath proxy example | Resolved in documentation by replacing it with a supported root-path HTTP example. Subpath hosting remains unsupported. |
+
+Plain HTTP remains supported. Session cookies intentionally omit `Secure` for
+that deployment mode; the README describes the plaintext credential/session
+risk and limits the recommendation to a trusted LAN.
 
 ## Evidence and limits
 
@@ -14,13 +39,15 @@ This document contains draft issues, proposed fixes, and acceptance checks. It d
 | Reload of that tab | Blank content, approximately 0 items, failure toast, and an album button that had previously been hidden. Subsequent camera popover showed `暂无相机`. |
 | Read-only local service checks | `GET http://localhost:3101/health` returned HTTP 502. `GET http://localhost:3100/health` failed to connect. Listener inspection found Node on 3101 and no listener on 3100. |
 | Development proxy configuration | [web/vite.config.ts](../web/vite.config.ts) defaults `/api` and `/health` to `http://localhost:3100`; `VITE_PROXY_TARGET` can override it. The running process's override was not inspected. |
-| Fresh frontend unit run | `pnpm --filter synphoneo-web exec vitest run --project unit`: 26 files, 325 tests passed. |
-| Fresh gateway unit run | `pnpm --filter synphoneo-gateway exec vitest run --project unit`: 20 files, 255 tests passed. |
-| Fresh typecheck | `pnpm typecheck`: web, gateway, and tools passed. |
-| Side-note cross-check: lint/build/tools units | `pnpm lint` and `pnpm build` passed; tools unit project passed 49 tests in 8 files. Together with the earlier web/gateway runs, all 629 workspace unit tests passed. Live NAS integration was not rerun. |
-| Side-note cross-check: current bundle | Fresh Vite build reports JS 78.04 kB gzip and CSS 3.02 kB gzip, approximately 81.06 kB total. This supersedes the older 70,824-byte measurement for the current working tree. |
+| Earlier web run (2026-09-10) | `pnpm --filter synphoneo-web exec vitest run --project unit`: 26 files, 325 tests passed. Superseded by the current run below. |
+| Earlier gateway run (2026-09-10) | `pnpm --filter synphoneo-gateway exec vitest run --project unit`: 20 files, 255 tests passed. Superseded by the current run below. |
+| Earlier typecheck (2026-09-10) | `pnpm typecheck`: web, gateway, and tools passed. |
+| Earlier lint/build/tools run (2026-09-10) | `pnpm lint` and `pnpm build` passed; tools unit project passed 49 tests in 8 files. Together with the earlier web/gateway runs, all 629 workspace unit tests passed. Live NAS integration was not rerun. |
+| Earlier bundle cross-check (2026-09-10) | That Vite build reported JS 78.04 kB gzip and CSS 3.02 kB gzip, approximately 81.06 kB total. This is a historical build-size cross-check, not the current bundle or a repeat of the cold-load measurement. |
+| Current source verification (2026-09-25) | `pnpm typecheck`, `pnpm lint`, `pnpm build`, and `pnpm test` succeeded. Unit totals: gateway 301, web 346, tools 52. NAS integration and real-library acceptance were not run. |
+| Current bundle cross-check (2026-09-25) | `pnpm build` reports JS 79.94 kB gzip and CSS 3.23 kB gzip (83.17 kB combined by Vite). This is not a fresh cold-load performance run. |
 | Side-note cross-check: independent cache reproduction | Fastify injection with two synthetic gateway sessions and a transport double: A → 200, B → 200, identical synthetic JPEG bytes, exactly one upstream thumbnail call. The double would deny B if called. No real NAS used. |
-| Browser automation limit | Dedicated browser discovery failed with `Codex auth token is unavailable`; native Chrome accessibility and screenshots remained usable. No DOM/network browser instrumentation or fresh performance benchmark was performed. |
+| Browser automation limit (2026-09-10) | Dedicated browser discovery failed with `Codex auth token is unavailable`; native Chrome accessibility and screenshots remained usable. No DOM/network browser instrumentation or fresh performance benchmark was performed in that audit. |
 | Historical evidence | [ACCEPTANCE.md](ACCEPTANCE.md), [PERF.md](PERF.md), [API_MAP.md](../API_MAP.md), and [PRD.md](../PRD.md) contain earlier fixture-library results. These are historical claims, not fresh passes on the opened 82,396-item library. |
 
 Screenshots were inspected in the conversation; this report does not claim a saved screenshot archive. No credentials, cookies, or photo files were extracted. No NAS integration suite, account change, upload, or destructive test was run. The gateway was not restarted during this audit, so fresh end-to-end acceptance remains blocked.

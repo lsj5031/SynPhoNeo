@@ -14,6 +14,14 @@ test.describe('authenticated boot', () => {
     await authedPage.goto('/')
     await expect(authedPage.locator('.topbar')).toBeVisible()
     await waitForTimeline(authedPage)
+    const images = authedPage.locator('.grid-cell img')
+    await expect(images.first()).toBeVisible()
+    await expect.poll(async () => images.evaluateAll(nodes =>
+      nodes.filter(node => node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0).length,
+    ), { timeout: 30_000, message: 'no timeline thumbnails decoded' }).toBeGreaterThan(0)
+    await expect.poll(async () => images.evaluateAll(nodes =>
+      nodes.every(node => node instanceof HTMLImageElement && node.complete),
+    ), { timeout: 30_000 }).toBe(true)
     expect(failures, failures.join('\n')).toEqual([])
   })
 })

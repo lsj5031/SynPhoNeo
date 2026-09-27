@@ -1,0 +1,217 @@
+{
+  "startedAt": "2026-09-27T00:55:57.186Z",
+  "checks": [
+    {
+      "name": "single remembered-device login",
+      "status": 204,
+      "ms": 4886.7155410000005
+    },
+    {
+      "name": "photo metadata",
+      "status": 200,
+      "returned": 5,
+      "ms": 6575.848542
+    },
+    {
+      "name": "evicted metadata recovery plus thumbnail",
+      "status": 200,
+      "bytes": 33458,
+      "cacheControl": "private, max-age=31536000, immutable",
+      "ms": 925.1283329999987,
+      "calls": 2
+    },
+    {
+      "name": "thumbnail cache hit",
+      "status": 200,
+      "additionalNasCalls": 0,
+      "cacheBytes": 33458,
+      "ms": 1.4585000000006403
+    },
+    {
+      "name": "oversized thumbnail not retained",
+      "status": 200,
+      "budgetBytes": 1,
+      "cacheBytes": 0,
+      "ms": 135.48195799999849
+    },
+    {
+      "name": "video metadata",
+      "status": 200,
+      "returned": 1,
+      "ms": 744.6057500000006
+    },
+    {
+      "name": "Streaming high and bounded media range",
+      "status": 206,
+      "bytes": 1024,
+      "contentRange": "bytes 0-1023/52887",
+      "contentType": "video/mp4",
+      "cacheControl": "no-store",
+      "mp4": true,
+      "ms": 487.28008299999965,
+      "upstreams": [
+        {
+          "api": "SYNO.Foto.Streaming",
+          "method": "streaming",
+          "quality": "high",
+          "status": 404
+        },
+        {
+          "api": "SYNO.Foto.Download",
+          "method": "download",
+          "status": 206,
+          "contentRange": "bytes 0-1023/52887"
+        }
+      ]
+    },
+    {
+      "name": "repeat range fallback knowledge",
+      "status": 206,
+      "bytes": 1024,
+      "contentRange": "bytes 0-1023/52887",
+      "contentType": "video/mp4",
+      "cacheControl": "no-store",
+      "mp4": true,
+      "ms": 71.69820900000013,
+      "upstreams": [
+        {
+          "api": "SYNO.Foto.Download",
+          "method": "download",
+          "status": 206,
+          "contentRange": "bytes 0-1023/52887"
+        }
+      ]
+    },
+    {
+      "name": "JSON cancellation",
+      "result": "AbortError",
+      "listInFlight": 0,
+      "ms": 26.339082999998936
+    },
+    {
+      "name": "explicit logout",
+      "status": 204,
+      "ms": 627.1735420000005
+    }
+  ],
+  "calls": [
+    {
+      "api": "SYNO.API.Auth",
+      "method": "login",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 4875,
+      "durationMs": 4875
+    },
+    {
+      "api": "SYNO.API.Info",
+      "method": "query",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 891,
+      "durationMs": 891
+    },
+    {
+      "api": "SYNO.Foto.Browse.Item",
+      "method": "list_with_filter",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 6573,
+      "durationMs": 6573
+    },
+    {
+      "api": "SYNO.Foto.Browse.Item",
+      "method": "get",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 193,
+      "durationMs": 193
+    },
+    {
+      "api": "SYNO.Foto.Thumbnail",
+      "method": "get",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 728,
+      "durationMs": 728
+    },
+    {
+      "api": "SYNO.Foto.Thumbnail",
+      "method": "get",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 132,
+      "durationMs": 132
+    },
+    {
+      "api": "SYNO.Foto.Browse.Item",
+      "method": "list_with_filter",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 743,
+      "durationMs": 743
+    },
+    {
+      "api": "SYNO.Foto.Streaming",
+      "method": "streaming",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 170,
+      "durationMs": 170
+    },
+    {
+      "api": "SYNO.Foto.Download",
+      "method": "download",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 303,
+      "durationMs": 303
+    },
+    {
+      "api": "SYNO.Foto.Download",
+      "method": "download",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 68,
+      "durationMs": 68
+    },
+    {
+      "api": "SYNO.Foto.Browse.Item",
+      "method": "list",
+      "result": "cancelled",
+      "queueMs": 0,
+      "upstreamMs": 26,
+      "durationMs": 26
+    },
+    {
+      "api": "SYNO.API.Auth",
+      "method": "logout",
+      "result": "ok",
+      "queueMs": 0,
+      "upstreamMs": 626,
+      "durationMs": 626
+    }
+  ],
+  "binary": [
+    {
+      "api": "SYNO.Foto.Streaming",
+      "method": "streaming",
+      "quality": "high",
+      "status": 404
+    },
+    {
+      "api": "SYNO.Foto.Download",
+      "method": "download",
+      "status": 206,
+      "contentRange": "bytes 0-1023/52887"
+    },
+    {
+      "api": "SYNO.Foto.Download",
+      "method": "download",
+      "status": 206,
+      "contentRange": "bytes 0-1023/52887"
+    }
+  ],
+  "result": "passed",
+  "finishedAt": "2026-09-27T00:56:12.641Z"
+}

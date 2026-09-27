@@ -53,24 +53,25 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
 
     // Cache key = session namespace + the normalized Filter (includes q in
     // keyword mode) — two accounts never share bucket counts (audit issue 2).
-    return app.buckets.run(BucketCache.key(session.cacheNs, filter), () =>
+    return app.buckets.run(BucketCache.key(session.cacheNs, filter), (signal) =>
       withSharedGrace(filter.space, () => [], async () => {
         if (isKeywordMode(filter)) {
           const count = await app.dsm.call(
             apiFor(API.search, filter.space),
             'count_item',
             keywordSearchParams(filter),
-            { sid: session.sid },
+            { sid: session.sid, signal },
           )
           return pseudoBucket(countOf(count))
         }
         const params = officialFilterParams(filter)
         const method = Object.keys(params).length > 0 ? 'get_with_filter' : 'get'
         const data = await app.dsm.call(apiFor(API.timeline, filter.space), method, params, {
-          sid: session.sid,
+          sid: session.sid, signal,
         })
         return mapTimelineSections(data)
       }),
+      request.workSignal,
     )
   })
 
@@ -97,7 +98,7 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
               limit,
               additional: PAGE_ADDITIONAL,
             },
-            { sid: session.sid },
+            { sid: session.sid, signal: request.workSignal },
           )
         : directFolder
           ? app.dsm.call(
@@ -111,7 +112,7 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
                 sort_direction: 'desc',
                 additional: PAGE_ADDITIONAL,
               },
-              { sid: session.sid },
+              { sid: session.sid, signal: request.workSignal },
             )
           : app.dsm.call(
               apiFor(API.item, filter.space),
@@ -124,7 +125,7 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
                 additional: PAGE_ADDITIONAL,
                 ...officialFilterParams(filter),
               },
-              { sid: session.sid },
+              { sid: session.sid, signal: request.workSignal },
             )
       const rows = listOf(await call)
       return rows.map((row) => {
@@ -151,7 +152,7 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
           apiFor(API.search, filter.space),
           'count_item',
           keywordSearchParams(filter),
-          { sid: session.sid },
+          { sid: session.sid, signal: request.workSignal },
         )
         return totalOf(count)
       }
@@ -162,7 +163,7 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
           apiFor(API.item, filter.space),
           'count',
           { folder_id: filter.folderId },
-          { sid: session.sid },
+          { sid: session.sid, signal: request.workSignal },
         )
         return totalOf(count)
       }
@@ -170,7 +171,7 @@ export default async function dataRoutes(app: FastifyInstance): Promise<void> {
         apiFor(API.item, filter.space),
         'count_with_filter',
         officialFilterParams(filter),
-        { sid: session.sid },
+        { sid: session.sid, signal: request.workSignal },
       )
       return totalOf(count)
     })

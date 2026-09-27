@@ -322,3 +322,18 @@ describe('facet reconciliation after boot restore (web-session-restore)', () => 
     expect(state.folderId).toBe(10331)
   })
 })
+
+it('keeps unchanged reconciled selections and equivalent set updates referentially stable', async () => {
+  const { appActions, appStore } = await importStore()
+  appActions.signOut()
+  appActions.setCondition('cameraIds', [182, 180])
+  const before = appStore.getState()
+  appActions.setCondition('cameraIds', [180, 182, 180])
+  expect(appStore.getState().cameraIds).toBe(before.cameraIds)
+  appActions.reconcileFacetConditions({ person: [], camera: [{ id: 182, name: 'a' }, { id: 180, name: 'b' }], lens: [], tag: [], hasRating: true })
+  expect(appStore.getState()).toBe(before)
+  appActions.clearConditions()
+  const cleared = appStore.getState()
+  appActions.clearConditions()
+  expect(appStore.getState()).toBe(cleared)
+})

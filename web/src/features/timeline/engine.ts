@@ -5,6 +5,7 @@ import {
   computeLayout,
   offsetAtScrollTop,
   pageRangeForViewport,
+  yAtOffset,
   type Layout,
 } from './layout'
 import { PageCache } from './pageCache'
@@ -24,6 +25,8 @@ export interface EngineHooks {
   fetchBuckets: (signal: AbortSignal) => Promise<Bucket[]>
   /** Pull one page of items (gateway POST /api/items); must honor the signal. */
   fetchItems: (offset: number, limit: number, signal: AbortSignal) => Promise<Asset[]>
+  /** A bucket or item request succeeded. */
+  onSuccess?: () => void
   /**
    * Final failure of a bucket/page pull — after the ONE automatic retry has
    * also failed (PRD §7.7). The UI layer toasts (features/states); aborts
@@ -50,7 +53,7 @@ export interface EngineOptions {
   pageSize?: number
   /** Page-cache cap — 40 (PRD §6.5). */
   maxPages?: number
-  /** Scroll settle before fetching — 100ms (PRD §6.3). */
+  /** Ordinary scroll scheduling interval and axis release delay — 100ms. */
   settleMs?: number
   /** Delay before the ONE automatic retry of a failed request (PRD §7.7). */
   retryDelayMs?: number
@@ -73,9 +76,30 @@ const DEFAULTS: Required<EngineOptions> = {
   prefetchScreens: 1,
 }
 
+/** Effective query identity: selections are sets; keyword ignores conditions. */
+export function filterKey(filter: Filter): string {
+  const q = filter.q?.trim()
+  if (q) return JSON.stringify({ space: filter.space, q })
+  return JSON.stringify({
+    space: filter.space, from: filter.from, to: filter.to,
+    folderId: filter.folderId, includeSub: filter.includeSub ?? true, itemType: filter.itemType,
+    ...Object.fromEntries(['albumIds', 'personIds', 'cameraIds', 'lensIds', 'tagIds', 'ratings'].map(
+      (key) => [key, [...new Set(filter[key as 'albumIds'])].sort((a, b) => a - b)],
+    )),
+  })
+}
+
 interface InflightPage {
   controller: AbortController
   promise: Promise<Asset[]>
+  /** An explicit lightbox consumer keeps the load alive across viewport changes. */
+  retained: boolean
+}
+
+interface MetadataTask {
+  signal: AbortSignal
+  priority: number
+  start: () => void
 }
 
 export class SparseListEngine {
@@ -83,35 +107,35 @@ export class SparseListEngine {
   private readonly opts: Required<EngineOptions>
   private readonly cache: PageCache
   private readonly listeners = new Set<() => void>()
-
   private filter: Filter | null = null
+  private key: string | null = null
   private buckets: Bucket[] = []
   private layout: Layout | null = null
   private scrollTop = 0
   private viewportHeight = 0
-  /** Set by close(): pending automatic-retry timers resolve empty instead of fetching. */
   private closed = false
-
+  private active = true
+  private generation = 0
+  private lastFresh = -Infinity
+  private initialOffset = 0
+  private direction = 1
   private readonly inflight = new Map<number, InflightPage>()
-  private itemAbort: AbortController | null = null
   private bucketAbort: AbortController | null = null
   private bucketPromise: Promise<void> | null = null
-  /** One short-page retry per page per bucket state — prevents drift loops. */
   private readonly shortPageRetried = new Set<number>()
-
+  private readonly retryCancels = new Set<() => void>()
+  private readonly queue: MetadataTask[] = []
+  private running = 0
+  private cancelling = false
+  private readonly failedPages = new Set<number>()
   private settleHandle: ReturnType<typeof setTimeout> | null = null
   private refreshHandle: ReturnType<typeof setInterval> | null = null
-  /**
-   * Axis-drag state (PRD §5.3): while `dragging`, every settle decision is
-   * deferred (ZERO list requests mid-drag); `dragSettlePending` makes the
-   * post-drag settle fetch exactly ONE page — the one at the landing
-   * viewport's top (case 11: a 5s fast drag → at most 1 list request). The
-   * ±1-screen prefetch resumes with the next scroll settle.
-   */
   private dragging = false
   private dragSettlePending = false
-  private readonly focusListener = (): void => {
-    this.pullBuckets()
+  private readonly focusListener = (): void => { this.resumeIfDue() }
+  private readonly visibilityListener = (): void => {
+    if (this.canFetch()) this.resumeIfDue()
+    else this.cancelWork()
   }
 
   constructor(hooks: EngineHooks, options: EngineOptions = {}) {
@@ -120,152 +144,98 @@ export class SparseListEngine {
     this.cache = new PageCache(this.opts.maxPages)
   }
 
-  // --- store surface (React: useSyncExternalStore) ---
-
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
+    return () => { this.listeners.delete(listener) }
   }
+  getLayout(): Layout | null { return this.layout }
+  getTotalHeight(): number { return this.layout?.totalHeight ?? 0 }
+  getTotalItems(): number { return this.layout?.totalItems ?? 0 }
+  getPage(page: number): Asset[] | undefined { return this.cache.get(page) }
+  getScrollTop(): number { return this.scrollTop }
+  getViewportHeight(): number { return this.viewportHeight }
+  cachedPages(): number[] { return [...this.cache.keys()] }
 
-  getLayout(): Layout | null {
-    return this.layout
-  }
+  /** Shared with lightbox. Abort resolves []; final load failure rejects. */
+  ensurePage(page: number): Promise<Asset[]> { return this.requestPage(page, true) }
 
-  getTotalHeight(): number {
-    return this.layout?.totalHeight ?? 0
-  }
-
-  getTotalItems(): number {
-    return this.layout?.totalItems ?? 0
-  }
-
-  getPage(page: number): Asset[] | undefined {
-    return this.cache.get(page)
-  }
-
-  /**
-   * Loads one page for the lightbox (PRD §5.6: 翻到已加载页边缘时按 §5.2 继续
-   * 拉下一页). Goes through the SHARED page cache and the one-in-flight-per-
-   * page rule (§6.3) — the grid and the lightbox see the same pages, and a
-   * filter change aborts the load like any other page request (VAL-CROSS-014).
-   * Resolves [] when aborted; rejects on load failure so the caller stays put.
-   */
-  ensurePage(page: number): Promise<Asset[]> {
-    return this.requestPage(page)
-  }
-
-  getScrollTop(): number {
-    return this.scrollTop
-  }
-
-  getViewportHeight(): number {
-    return this.viewportHeight
-  }
-
-  cachedPages(): number[] {
-    return [...this.cache.keys()]
-  }
-
-  // --- lifecycle ---
-
-  /** Opens the view: filter change path + 60s refresh interval + focus hook. */
-  open(filter: Filter): void {
+  open(filter: Filter, initialOffset = 0): void {
+    const reopening = this.closed
     this.closed = false
-    this.setFilter(filter)
+    this.initialOffset = Math.max(0, initialOffset)
+    if (reopening && this.key === filterKey(filter)) this.resumeIfDue()
+    else this.setFilter(filter)
     if (this.refreshHandle === null) {
-      this.refreshHandle = setInterval(() => {
-        // A drag window stays request-free (VAL-AXIS-006): the periodic
-        // refresh waits for the next tick — a 5s drag merely defers it.
-        if (!this.dragging) this.pullBuckets()
-      }, this.opts.refreshMs)
+      this.refreshHandle = setInterval(() => this.resumeIfDue(), this.opts.refreshMs)
     }
     if (typeof window !== 'undefined') window.addEventListener('focus', this.focusListener)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.visibilityListener)
   }
 
   close(): void {
     this.closed = true
-    if (this.refreshHandle !== null) {
-      clearInterval(this.refreshHandle)
-      this.refreshHandle = null
-    }
+    if (this.refreshHandle !== null) clearInterval(this.refreshHandle)
+    this.refreshHandle = null
     if (typeof window !== 'undefined') window.removeEventListener('focus', this.focusListener)
-    this.clearSettle()
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibilityListener)
+    this.cancelWork()
     this.dragging = false
     this.dragSettlePending = false
-    this.itemAbort?.abort()
-    this.itemAbort = null
-    this.bucketAbort?.abort()
-    this.bucketAbort = null
-    this.inflight.clear()
   }
 
-  // --- inputs ---
+  /** Retain layout, pages, anchor and freshness while pausing all network work. */
+  setActive(active: boolean): void {
+    if (active === this.active) return
+    this.active = active
+    if (active) this.resumeIfDue()
+    else this.cancelWork()
+  }
 
-  /**
-   * Filter change (PRD §5.5): abort all in-flight requests, clear the page
-   * cache, re-pull buckets, scroll to top.
-   */
-  setFilter(filter: Filter): void {
+  setFilter(filter: Filter): boolean {
+    const key = filterKey(filter)
+    if (this.key === key) return false
+    const first = this.key === null
+    this.cancelWork()
     this.filter = filter
+    this.key = key
+    if (!first) this.initialOffset = 0
     this.scrollTop = 0
+    this.buckets = []
+    this.layout = null
+    this.lastFresh = -Infinity
     this.cache.clear()
-    this.itemAbort?.abort()
-    this.itemAbort = null
-    this.bucketAbort?.abort()
-    this.bucketAbort = null
-    // The aborted pull's single-flight promise is dead (its result is
-    // discarded on abort) — drop it so this re-pull actually starts a fresh
-    // request instead of awaiting a promise that will never apply.
-    this.bucketPromise = null
-    this.inflight.clear()
     this.shortPageRetried.clear()
-    this.clearSettle()
     this.notify()
-    this.pullBuckets()
+    this.startInitial()
+    return true
   }
 
-  /**
-   * Scroll/viewport update. Never fetches directly — schedules the 100ms
-   * settle (§6.3), so continuous scrolling keeps postponing the decision.
-   * During an axis drag the settle is held until endDrag.
-   */
   onScroll(scrollTop: number, viewportHeight: number): void {
+    if (scrollTop !== this.scrollTop) this.direction = scrollTop > this.scrollTop ? 1 : -1
+    this.failedPages.clear()
     this.scrollTop = scrollTop
     this.viewportHeight = viewportHeight
     if (this.layout) {
-      const { offset } = offsetAtScrollTop(this.layout, scrollTop, this.opts.pageSize)
-      this.cache.setViewportPage(Math.floor(offset / this.opts.pageSize))
+      const { page } = offsetAtScrollTop(this.layout, scrollTop, this.opts.pageSize)
+      this.cache.setViewportPage(page)
+      this.cancelObsolete(this.desiredPages())
     }
-    if (!this.dragging) this.scheduleSettle(this.opts.settleMs)
+    // A throttle, not a trailing debounce: continuous scrolling gets a turn.
+    this.scheduleSettle(this.opts.settleMs)
   }
 
-  /**
-   * Axis drag started (PRD §5.3): the grid scrolls by direct scrollTop writes
-   * only — no page fetch may start until the release.
-   */
   beginDrag(): void {
     this.dragging = true
-    this.clearSettle()
+    this.cancelWork()
   }
-
-  /**
-   * Axis drag released: schedule the settle so the landing viewport fetches
-   * ~100ms later (VAL-AXIS-011: no request inside the settle window).
-   */
   endDrag(): void {
     this.dragging = false
     this.dragSettlePending = true
     this.scheduleSettle(this.opts.settleMs)
   }
 
-  /**
-   * Density or width change (PRD §6.2 last line): recompute the layout
-   * keeping the current top item's global offset, then refill the viewport.
-   * Page indexes are global, so the cache stays valid.
-   */
   setMetrics(cols: number, cell: number = this.opts.cell): void {
+    if (cols === this.opts.cols && cell === this.opts.cell) return
     this.opts.cols = cols
     this.opts.cell = cell
     const prev = this.layout
@@ -276,27 +246,20 @@ export class SparseListEngine {
     this.scheduleSettle(0)
   }
 
-  /**
-   * Bucket refresh — 60s interval, window focus, and the short-page path all
-   * funnel here (single-flight per filter). Unchanged totals keep the page
-   * cache; a total change clears it and refetches the current viewport.
-   */
   refreshBuckets(): Promise<void> {
-    if (!this.filter) return Promise.resolve()
+    if (!this.filter || !this.canFetch()) return Promise.resolve()
     if (this.bucketPromise) return this.bucketPromise
     const controller = new AbortController()
+    const generation = this.generation
     this.bucketAbort = controller
-    const filterAtStart = this.filter
-    const promise = this.hooks
-      .fetchBuckets(controller.signal)
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) throw err
-      })
+    const promise = this.metadata(() => this.hooks.fetchBuckets(controller.signal), controller.signal, 0)
       .then((buckets) => {
-        if (buckets && filterAtStart === this.filter && !controller.signal.aborted) {
-          this.applyBuckets(buckets)
-        }
+        if (generation !== this.generation || controller.signal.aborted) return
+        this.lastFresh = Date.now()
+        this.applyBuckets(buckets)
+        this.hooks.onSuccess?.()
       })
+      .catch((err: unknown) => { if (!controller.signal.aborted) throw err })
       .finally(() => {
         if (this.bucketPromise === promise) this.bucketPromise = null
         if (this.bucketAbort === controller) this.bucketAbort = null
@@ -305,164 +268,274 @@ export class SparseListEngine {
     return promise
   }
 
-  // --- internals ---
-
-  private pullBuckets(isAutoRetry = false): void {
-    this.refreshBuckets().catch((err: unknown) => {
-      // ONE automatic retry per failed pull (PRD §7.7) — aborts never land
-      // here (refreshBuckets swallows them).
-      if (!isAutoRetry && this.hooks.shouldAutoRetry?.(err) !== false) {
-        setTimeout(() => {
-          if (!this.closed) this.pullBuckets(true)
-        }, this.opts.retryDelayMs)
-        return
-      }
-      this.hooks.onError?.(err)
-    })
-  }
-
-  /**
-   * Manual retry surface (the toast's 重试 link, PRD §7.7): re-pull buckets
-   * AND refetch every missing page in the current viewport band. Loaded
-   * content and the scroll position are untouched.
-   */
   refillViewport(): void {
-    if (this.closed) return
+    if (!this.canFetch()) return
+    this.failedPages.clear()
     this.pullBuckets()
     this.scheduleSettle(0)
   }
 
+  private canFetch(): boolean {
+    return !this.closed && this.active && !this.dragging &&
+      (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+  }
+
+  private startInitial(): void {
+    if (!this.canFetch() || !this.filter) return
+    // Independent requests overlap, sharing the two-slot metadata budget.
+    this.pullBuckets()
+    const page = Math.floor(this.initialOffset / this.opts.pageSize)
+    if (!this.failedPages.has(page)) void this.requestPage(page).catch(() => {})
+  }
+
+  private resumeIfDue(): void {
+    if (!this.canFetch() || !this.filter) return
+    if (this.layout === null) this.startInitial()
+    else {
+      if (Date.now() - this.lastFresh >= this.opts.refreshMs && this.inflight.size === 0 && this.settleHandle === null) this.pullBuckets()
+      this.scheduleSettle(0)
+    }
+  }
+
+  private cancelWork(): void {
+    this.cancelling = true
+    this.generation++
+    this.failedPages.clear()
+    this.clearSettle()
+    this.bucketAbort?.abort()
+    this.bucketAbort = null
+    this.bucketPromise = null
+    for (const page of this.inflight.values()) page.controller.abort()
+    this.inflight.clear()
+    for (const cancel of this.retryCancels) cancel()
+    this.retryCancels.clear()
+    this.cancelling = false
+    this.drain()
+  }
+
+  private pullBuckets(isAutoRetry = false): void {
+    const generation = this.generation
+    this.refreshBuckets().catch((err: unknown) => {
+      if (generation !== this.generation || !this.canFetch()) return
+      if (!isAutoRetry && this.hooks.shouldAutoRetry?.(err) !== false) {
+        void this.retryDelay().then((ready) => {
+          if (ready && generation === this.generation && this.canFetch()) this.pullBuckets(true)
+        })
+      } else this.hooks.onError?.(err)
+    })
+  }
+
   private applyBuckets(buckets: Bucket[]): void {
     const prev = this.layout
+    const changed = prev !== null && JSON.stringify(this.buckets) !== JSON.stringify(buckets)
     this.buckets = buckets
     this.layout = computeLayout(buckets, this.opts.cols, this.opts.cell, this.opts.gap, this.opts.header)
-    if (prev) {
-      // Keep the user anchored even when a refresh shifts earlier months.
-      this.scrollTop = anchoredScrollTop(prev, this.layout, this.scrollTop)
+    if (prev) this.scrollTop = anchoredScrollTop(prev, this.layout, this.scrollTop)
+    else if (this.initialOffset > 0 && this.layout.totalItems > 0) {
+      this.initialOffset = Math.min(this.initialOffset, this.layout.totalItems - 1)
+      this.scrollTop = yAtOffset(this.layout, this.initialOffset).y
     }
-    if (!prev || prev.totalItems !== this.layout.totalItems) {
-      // Total change → stale page data (§5.1): drop everything in flight.
-      this.cache.clear()
-      this.itemAbort?.abort()
-      this.itemAbort = null
+    if (changed) {
+      // Equal totals can still move offsets between months.
+      this.cancelling = true
+      this.generation++
+      this.failedPages.clear()
+      for (const page of this.inflight.values()) page.controller.abort()
       this.inflight.clear()
+      for (const cancel of this.retryCancels) cancel()
+      this.retryCancels.clear()
+      this.cache.clear()
       this.shortPageRetried.clear()
+      this.cancelling = false
+      this.drain()
+    }
+    this.cancelling = true
+    const pages = Math.ceil(this.layout.totalItems / this.opts.pageSize)
+    for (const [page, pending] of this.inflight) {
+      if (page >= pages) { pending.controller.abort(); this.inflight.delete(page) }
+    }
+    this.cancelling = false
+    this.drain()
+    for (const page of this.cache.keys()) {
+      if (page >= pages) this.cache.delete(page)
+      else this.checkShortPage(page, this.cache.get(page)!)
     }
     this.notify()
     this.scheduleSettle(0)
   }
 
   private scheduleSettle(delay: number): void {
-    if (this.dragging) return // axis drag in progress: fetches wait for endDrag
-    this.clearSettle()
+    if (!this.canFetch() || this.settleHandle !== null) return
     this.settleHandle = setTimeout(() => {
       this.settleHandle = null
       this.fetchViewport()
     }, delay)
   }
-
   private clearSettle(): void {
-    if (this.settleHandle !== null) {
-      clearTimeout(this.settleHandle)
-      this.settleHandle = null
-    }
+    if (this.settleHandle !== null) clearTimeout(this.settleHandle)
+    this.settleHandle = null
   }
 
-  /** 100ms after the last scroll: request every missing page in the ±1-screen band. */
+  /** Visible pages first, followed by at most one directional overscan page. */
+  private desiredPages(visibleOnly = false): number[] {
+    if (!this.layout || this.layout.totalItems === 0 || this.viewportHeight <= 0) return []
+    const visible = pageRangeForViewport(this.layout, this.scrollTop, this.viewportHeight, 0, this.opts.pageSize)
+    const pages: number[] = []
+    for (let p = visible.firstPage; p <= visible.lastPage; p++) pages.push(p)
+    if (!visibleOnly && this.opts.prefetchScreens > 0) {
+      const band = pageRangeForViewport(this.layout, this.scrollTop, this.viewportHeight, this.opts.prefetchScreens, this.opts.pageSize)
+      const next = this.direction > 0 ? visible.lastPage + 1 : visible.firstPage - 1
+      if (next >= band.firstPage && next <= band.lastPage) pages.push(next)
+    }
+    return pages
+  }
+
+  private cancelObsolete(wanted: number[]): void {
+    if (!this.layout || this.viewportHeight <= 0) return
+    this.cancelling = true
+    for (const [page, pending] of this.inflight) {
+      if (!pending.retained && !wanted.includes(page)) {
+        pending.controller.abort()
+        this.inflight.delete(page)
+      }
+    }
+    const visible = this.desiredPages(true)
+    for (const task of this.queue) {
+      for (const [page, pending] of this.inflight) {
+        if (pending.controller.signal === task.signal) task.priority = pending.retained || visible.includes(page) ? 1 : 2
+      }
+    }
+    this.cancelling = false
+    this.drain()
+  }
+
   private fetchViewport(): void {
-    const layout = this.layout
-    if (!layout || !this.filter || layout.totalItems === 0) return
-    if (this.dragSettlePending) {
-      // Case 11: a fast 5s axis drag produces at most ONE list request — the
-      // page at the landing viewport's top. The ±1-screen prefetch resumes on
-      // the next scroll settle.
-      this.dragSettlePending = false
-      const { page } = offsetAtScrollTop(layout, this.scrollTop, this.opts.pageSize)
-      if (!this.cache.has(page)) this.requestPage(page).catch(() => {}) // surfaced via onError
-      return
+    if (!this.canFetch()) return
+    const landing = this.dragSettlePending
+    this.dragSettlePending = false
+    const wanted = this.desiredPages(landing)
+    this.cancelObsolete(wanted)
+    for (const page of wanted) {
+      if (!this.failedPages.has(page)) void this.requestPage(page).catch(() => {})
     }
-    const { firstPage, lastPage } = pageRangeForViewport(
-      layout,
-      this.scrollTop,
-      this.viewportHeight,
-      this.opts.prefetchScreens,
-      this.opts.pageSize,
-    )
-    for (let page = firstPage; page <= lastPage; page++) {
-      if (this.cache.has(page)) continue
-      this.requestPage(page).catch(() => {}) // already surfaced via onError
-    }
+    // Fill every visible page at release; speculative work gets a later turn.
+    if (landing) this.scheduleSettle(this.opts.settleMs)
   }
 
-  /** One in-flight request per page (§6.3): concurrent callers share the promise. */
-  private requestPage(page: number, isAutoRetry = false): Promise<Asset[]> {
+  private requestPage(page: number, retained = false): Promise<Asset[]> {
+    if (!this.canFetch() || !this.filter || !Number.isInteger(page) || page < 0) return Promise.resolve([])
     const cached = this.cache.get(page)
     if (cached) return Promise.resolve(cached)
     const pending = this.inflight.get(page)
-    if (pending) return pending.promise
-
-    const controller = this.itemAbort ?? (this.itemAbort = new AbortController())
-    const promise = this.hooks
-      .fetchItems(page * this.opts.pageSize, this.opts.pageSize, controller.signal)
-      .then((assets) => {
-        if (this.inflight.get(page)?.promise === promise) this.inflight.delete(page)
-        if (controller.signal.aborted) return []
+    if (pending) {
+      pending.retained ||= retained
+      if (retained) {
+        const task = this.queue.find((entry) => entry.signal === pending.controller.signal)
+        if (task) task.priority = 1
+      }
+      return pending.promise
+    }
+    const controller = new AbortController()
+    const generation = this.generation
+    const current = () => generation === this.generation && !controller.signal.aborted && this.canFetch()
+    const pull = async (retry = false): Promise<Asset[]> => {
+      try {
+        const assets = await this.metadata(
+          () => this.hooks.fetchItems(page * this.opts.pageSize, this.opts.pageSize, controller.signal),
+          controller.signal, retained || this.desiredPages(true).includes(page) ? 1 : 2,
+        )
+        if (!current()) return []
         this.cache.set(page, assets)
-        this.checkShortPage(page, assets)
         this.notify()
+        this.hooks.onSuccess?.()
         return assets
-      })
-      .catch((err: unknown) => {
-        if (this.inflight.get(page)?.promise === promise) this.inflight.delete(page)
-        if (controller.signal.aborted) return []
-        // ONE automatic retry per failed request (PRD §7.7); the retry's own
-        // failure falls through to onError → the failure toast.
-        if (!isAutoRetry && this.hooks.shouldAutoRetry?.(err) !== false) {
-          return this.scheduleAutoRetry(page)
+      } catch (err) {
+        if (!current()) return []
+        if (!retry && this.hooks.shouldAutoRetry?.(err) !== false) {
+          const ready = await this.retryDelay(controller.signal)
+          return ready && current() ? pull(true) : []
         }
+        this.failedPages.add(page)
         this.hooks.onError?.(err)
         throw err
-      })
-    this.inflight.set(page, { controller, promise })
+      }
+    }
+    const promise = pull().finally(() => {
+      if (this.inflight.get(page)?.promise === promise) this.inflight.delete(page)
+    }).then((assets) => {
+      if (current()) this.checkShortPage(page, assets)
+      return assets
+    })
+    this.inflight.set(page, { controller, promise, retained })
     return promise
   }
 
-  /** The ONE automatic retry (PRD §7.7), after a short beat. */
-  private scheduleAutoRetry(page: number): Promise<Asset[]> {
-    return new Promise<Asset[]>((resolve, reject) => {
-      setTimeout(() => {
-        if (this.closed) {
-          resolve([]) // teardown (logout/unmount) — no request after close
-          return
-        }
-        this.requestPage(page, true).then(resolve, reject)
-      }, this.opts.retryDelayMs)
+  private retryDelay(signal?: AbortSignal): Promise<boolean> {
+    return new Promise((resolve) => {
+      const finish = (ready: boolean) => {
+        clearTimeout(timer)
+        this.retryCancels.delete(cancel)
+        signal?.removeEventListener('abort', cancel)
+        resolve(ready)
+      }
+      const cancel = () => finish(false)
+      const timer = setTimeout(() => finish(true), this.opts.retryDelayMs)
+      this.retryCancels.add(cancel)
+      signal?.addEventListener('abort', cancel, { once: true })
+      if (signal?.aborted) cancel()
     })
   }
 
-  /**
-   * Short page (architecture §5.1): fewer items than the layout promises on a
-   * non-final page means bucket drift — re-pull the bucket, then re-pull that
-   * page. A short final page is the normal end of the list.
-   */
   private checkShortPage(page: number, assets: Asset[]): void {
-    const layout = this.layout
-    if (!layout) return
-    const start = page * this.opts.pageSize
-    const expected = Math.min(this.opts.pageSize, layout.totalItems - start)
-    if (expected <= 0 || assets.length >= expected) return
-    if (this.shortPageRetried.has(page)) return
+    if (!this.layout || !this.canFetch()) return
+    const expected = Math.min(this.opts.pageSize, this.layout.totalItems - page * this.opts.pageSize)
+    if (expected <= 0 || assets.length >= expected || this.shortPageRetried.has(page)) return
     this.shortPageRetried.add(page)
-    this.refreshBuckets()
-      .catch(() => {}) // surfaced via onError; the page re-pull still runs
-      .then(() => {
-        if (!this.filter) return
-        this.cache.delete(page)
-        return this.requestPage(page).catch(() => {})
-      })
+    const generation = this.generation
+    // Wait for the initial bucket promise to release its single-flight slot.
+    void (this.bucketPromise ?? Promise.resolve()).then(() => {
+      if (generation === this.generation && this.canFetch()) return this.refreshBuckets()
+    }).catch(() => {}).then(() => {
+      if (generation !== this.generation || !this.canFetch()) return
+      this.cache.delete(page)
+      void this.requestPage(page).catch(() => {})
+    })
   }
 
-  private notify(): void {
-    for (const listener of this.listeners) listener()
+  /** Buckets/count plus pages share two slots. Aborted queued work never starts. */
+  private metadata<T>(run: () => Promise<T>, signal: AbortSignal, priority: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let started = false
+      let finished = false
+      const finish = (error: unknown, value?: T) => {
+        if (finished) return
+        finished = true
+        signal.removeEventListener('abort', abort)
+        const index = this.queue.indexOf(task)
+        if (index >= 0) this.queue.splice(index, 1)
+        if (started) this.running--
+        if (error) reject(error)
+        else resolve(value as T)
+        this.drain()
+      }
+      const abort = () => finish(new DOMException('Aborted', 'AbortError'))
+      const task: MetadataTask = { signal, priority, start: () => {
+        if (signal.aborted) { abort(); return }
+        started = true
+        this.running++
+        try { run().then((value) => finish(null, value), (err: unknown) => finish(err)) }
+        catch (err) { finish(err) }
+      } }
+      if (signal.aborted) { abort(); return }
+      signal.addEventListener('abort', abort, { once: true })
+      this.queue.push(task)
+      this.drain()
+    })
   }
+  private drain(): void {
+    if (this.cancelling || !this.canFetch()) return
+    this.queue.sort((a, b) => a.priority - b.priority)
+    while (this.running < 2 && this.queue.length > 0) this.queue.shift()!.start()
+  }
+  private notify(): void { for (const listener of this.listeners) listener() }
 }

@@ -7,7 +7,7 @@
  *                  dropped frames, forced-GC heap growth
  *   lightbox-heap  VAL-PERF-004 — open + 30 switches + close → heap ±10MB
  *   axis-jump      VAL-PERF-006 — drag-release at 2018 → thumbs ≤1.5s, no blank flash (3 runs)
- *   drag-frugal    VAL-PERF-008 — 5s fast drag ≤1 /api/items request
+ *   drag-frugal    VAL-PERF-008 — zero list starts during 5s drag; complete visible landing pages, concurrency ≤2
  *   thumb-reentry  VAL-PERF-012 — re-viewed region served from HTTP cache
  *   interleave     VAL-CROSS-011 — 2-min scroll × drags × density switch invariants
  *   filter         VAL-PERF-005/011 — single-condition change (date 2023, camera
@@ -20,14 +20,18 @@
  */
 
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { summarizeScroll, type ScrollSample } from './scroll.js'
+import { loadPerfConfig, type PerfConfig } from './config.js'
+import { ARM_DRAG_PROBE, INSTALL_LIST_PROBE, assessDrag, type ListRequest } from './drag.js'
 import { gzipSync } from 'node:zlib'
 import { Cdp, launchChrome, sleep, type ChromeProcess } from './cdp.js'
 import { loginGateway, logoutGateway, gatewayHealthy } from './session.js'
-import { INSTALL_OBSERVERS, STOP_FRAMES, AUDIT, VIEWPORT_LOADED, scrollScript } from './pagejs.js'
+import { INSTALL_OBSERVERS, STOP_FRAMES, AUDIT, VIEWPORT_LOADED, scrollScript, scrollToScript, beginMeasurement, MEASUREMENT } from './pagejs.js'
 
-const WEB_URL = 'http://localhost:3101'
-const GRID_X = 1890 // inside both collapsed (1880–1920) and expanded (1848–1920) axis rail
+let config: PerfConfig
+let WEB_URL: string
+let browserCache = 'not started'
 
 interface Browser {
   cdp: Cdp
@@ -53,22 +57,28 @@ function argvFlags(): Record<string, string | number | boolean> {
 }
 
 async function withBrowser(fn: (b: Browser) => Promise<void>): Promise<void> {
-  if (!(await gatewayHealthy())) throw new Error('gateway /health not OK on :3100 — start services first')
+  if (!(await gatewayHealthy(config.gatewayUrl))) throw new Error('configured gateway /health not OK')
   const chrome = await launchChrome(true)
   try {
     const cdp = await Cdp.connect(chrome.port)
     await cdp.send('Page.enable')
     await cdp.send('Runtime.enable')
     await cdp.send('Network.enable')
+    const remembered = JSON.stringify({ view: config.activeView, folderViewId: config.fixtures.folderId ?? null, offsets: { timeline: 0, folder: 0 } })
+    const source = INSTALL_OBSERVERS + ';' + INSTALL_LIST_PROBE + ';' +
+      `localStorage.setItem('synphoneo.session', '1'); localStorage.setItem('synphoneo.remember.v1', ${JSON.stringify(remembered)});` +
+      beginMeasurement(initialExpectation(), 'grid', 0)
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source })
     await fn({ cdp, chrome })
     await cdp.close()
   } finally {
-    await logoutGateway() // NAS discipline: never leave a session occupying a slot
+    await logoutGateway(config.gatewayUrl) // NAS discipline: never leave a session occupying a slot
     await chrome.close()
   }
 }
 
-async function openApp(cdp: Cdp, cookieValue: string, coldCache: boolean): Promise<{ ids: number[]; cellPx: number | null }> {
+async function openApp(cdp: Cdp, cookieValue: string, coldCache: boolean): Promise<Viewport> {
+  browserCache = coldCache ? 'cold, cache disabled' : 'enabled'
   if (coldCache) {
     await cdp.send('Network.clearBrowserCache')
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
@@ -76,18 +86,12 @@ async function openApp(cdp: Cdp, cookieValue: string, coldCache: boolean): Promi
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: false })
   }
   await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: 1920,
-    height: 1080,
+    width: config.width,
+    height: config.height,
     deviceScaleFactor: 1,
     mobile: false,
   })
   await cdp.send('Network.setCookie', { name: 'spn_session', value: cookieValue, url: WEB_URL })
-  // Seed the client-side session hint (the app's boot gate, web-login):
-  // one warmup navigation, set localStorage, then the measured navigation is
-  // "app load with an existing session" (VAL-PERF-001 trigger).
-  await cdp.send('Page.navigate', { url: WEB_URL })
-  await sleep(1200)
-  await cdp.evaluate(`try { localStorage.setItem('synphoneo.session', '1') } catch (e) {}`)
   let loaded = false
   cdp.on('Page.loadEventFired', () => {
     loaded = true
@@ -96,17 +100,47 @@ async function openApp(cdp: Cdp, cookieValue: string, coldCache: boolean): Promi
   for (let waited = 0; waited < 10_000 && !loaded; waited += 100) await sleep(100)
   const ready = await waitForViewportLoaded(cdp, 90_000)
   if (!ready.ready) throw new Error('first viewport never fully loaded: ' + JSON.stringify(ready))
-  return { ids: ready.ids, cellPx: ready.cellPx }
+  await measurement(cdp)
+  return ready
 }
 
-async function waitForViewportLoaded(cdp: Cdp, timeoutMs: number): Promise<{ ready: boolean; inViewport: number; loaded: number; cellPx: number | null; ids: number[] }> {
+interface Viewport {
+  ready: boolean; inViewport: number; loaded: number; failed: number; pending: number
+  cellPx: number | null; ids: string[]; activeView: string | null; scrollTop: number | null
+}
+interface ScrollEvidence {
+  before: Viewport
+  after: Viewport
+  moved: number
+  sampleIntervalMs: number
+  samples: ScrollSample[]
+}
+interface Measurement {
+  origin: number; feedbackMs: number | null; firstPreviewMs: number | null
+  visible90Ms: number | null; fullVisibleMs: number | null; fullQualityMs: number | null
+  latest: Viewport
+}
+function initialExpectation(): string {
+  const f = config.fixtures
+  const ids = f.initialIds ? ` && ${JSON.stringify(f.initialIds)}.every(id => info.ids.includes(id))` : ''
+  return `info.activeView === ${JSON.stringify(config.activeView)} && document.querySelector(${JSON.stringify(config.activeView === 'timeline' ? '.count-slot' : '.folder-toolbar-count')})?.textContent?.trim() === ${JSON.stringify(f.totalCount)}${ids}`
+}
+async function measurement(cdp: Cdp, timeoutMs = 90_000, quality = false): Promise<Measurement> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const raw = await cdp.evaluate<string>(VIEWPORT_LOADED)
-    const info = JSON.parse(raw) as { ready: boolean; inViewport: number; loaded: number; cellPx: number | null; ids: number[] }
+    const info = JSON.parse(await cdp.evaluate<string>(MEASUREMENT)) as Measurement
+    if ((quality ? info.fullQualityMs : info.fullVisibleMs) !== null) return info
+    if (Date.now() >= deadline) throw new Error('visible readiness timed out: ' + JSON.stringify(info))
+    await sleep(25)
+  }
+}
+async function waitForViewportLoaded(cdp: Cdp, timeoutMs: number): Promise<Viewport> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const info = JSON.parse(await cdp.evaluate<string>(VIEWPORT_LOADED)) as Viewport
     if (info.ready) return info
-    if (Date.now() > deadline) return info
-    await sleep(100)
+    if (Date.now() > deadline) throw new Error('viewport did not decode/paint: ' + JSON.stringify(info))
+    await sleep(50)
   }
 }
 
@@ -131,7 +165,7 @@ async function resourceEntries(cdp: Cdp): Promise<ResEntry[]> {
   return await cdp.evaluate<ResEntry[]>(`window.__res ?? performance.getEntriesByType('resource').map(e => ({name: e.name, startTime: e.startTime, responseEnd: e.responseEnd, transferSize: e.transferSize}))`)
 }
 
-function thumbEntriesFor(entries: ResEntry[], ids: number[]): ResEntry[] {
+function thumbEntriesFor(entries: ResEntry[], ids: string[]): ResEntry[] {
   const idSet = new Set(ids.map(String))
   return entries.filter((e) => {
     const m = /\/api\/thumb\/(\d+)\//.exec(e.name)
@@ -178,7 +212,7 @@ async function bestEffortShot(_cdp: Cdp, _path: string): Promise<void> {
 function save(name: string, data: unknown): string {
   mkdirSync(outDir, { recursive: true })
   const path = join(outDir, `${name}.json`)
-  writeFileSync(path, JSON.stringify(data, null, 2))
+  writeFileSync(path, JSON.stringify({ campaign: config, browserCache, at: new Date().toISOString(), data }, null, 2))
   console.log(`saved ${path}`)
   return path
 }
@@ -188,19 +222,19 @@ async function axisDrag(
   cdp: Cdp,
   opts: { startYFrac: number; endYFrac: number; moveMs?: number; steps?: number },
 ): Promise<{ releaseAt: number }> {
-  const track = await cdp.evaluate<{ top: number; height: number }>(
-    `(() => { const r = document.querySelector('.axis-track').getBoundingClientRect(); return { top: r.top, height: r.height } })()`,
+  const track = await cdp.evaluate<{ top: number; height: number; x: number }>(
+    `(() => { const r = document.querySelector('.axis-track').getBoundingClientRect(); return { top: r.top, height: r.height, x: r.left + r.width / 2 } })()`,
   )
   const yFor = (frac: number) => track.top + frac * track.height
   const startY = yFor(opts.startYFrac)
   const endY = yFor(opts.endYFrac)
   const moveMs = opts.moveMs ?? 350
   const steps = opts.steps ?? 18
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: GRID_X, y: startY })
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: track.x, y: startY })
   await sleep(120) // hover expansion settles
   await cdp.send('Input.dispatchMouseEvent', {
     type: 'mousePressed',
-    x: GRID_X,
+    x: track.x,
     y: startY,
     button: 'left',
     buttons: 1,
@@ -210,19 +244,19 @@ async function axisDrag(
   const dt = moveMs / steps
   for (let i = 1; i <= steps; i++) {
     const y = startY + ((endY - startY) * i) / steps
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: GRID_X, y, buttons: 1 })
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: track.x, y, buttons: 1 })
     await sleep(dt)
   }
+  const releaseAt = await cdp.evaluate<number>(`performance.now()`)
   await cdp.send('Input.dispatchMouseEvent', {
     type: 'mouseReleased',
-    x: GRID_X,
+    x: track.x,
     y: endY,
     button: 'left',
     buttons: 1,
     clickCount: 1,
   })
   // Mark the release time on the page clock (VAL-PERF-006 timing origin).
-  const releaseAt = await cdp.evaluate<number>(`performance.now()`)
   return { releaseAt }
 }
 
@@ -240,42 +274,36 @@ async function yearFraction(cdp: Cdp, year: number): Promise<number> {
 async function cmdFirstScreen(): Promise<void> {
   const runs = Number(argvFlags().runs ?? 3)
   await withBrowser(async ({ cdp }) => {
-    const session = await loginGateway()
+    const session = await loginGateway(config.gatewayUrl)
     const results = []
     for (let run = 1; run <= runs; run++) {
       const { ids, cellPx } = await openApp(cdp, session.cookieValue, true)
       const entries = await resourceEntries(cdp)
       const visible = thumbEntriesFor(entries, ids)
-      const lastEnd = visible.length === 0 ? -1 : Math.max(...visible.map((e) => e.responseEnd))
+      const timing = await measurement(cdp)
+      const lastEnd = visible.length === 0 ? null : Math.max(...visible.map((e) => e.responseEnd))
       await bestEffortShot(cdp, join(outDir, `first-screen-run${run}.png`))
       const record = {
         budget: 'first-screen ≤1.5s (VAL-PERF-001)',
         run,
-        lastVisibleThumbMs: Math.round(lastEnd),
+        networkLastVisibleThumbMs: lastEnd,
+        timing,
         visibleThumbCount: visible.length,
         viewportCells: ids.length,
         cellPx,
         conditions: {
-          library: '20,066 items, sm thumbs ready (gateway-served 200s verified pre-run)',
-          gateway: 'warm (health OK, session established, prior requests served)',
+          library: config.library,
+          gateway: config.gatewayCache,
           browserCache: 'cold — Network.clearBrowserCache + setCacheDisabled(true) before load',
-          viewport: 'CDP Emulation.setDeviceMetricsOverride 1920×1080, default density 160px cells',
-          surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
-          metric: 'max responseEnd of in-viewport /api/thumb/* resource entries since timeOrigin',
+          viewport: `${config.width}×${config.height}`,
+          surface: `${WEB_URL} (configured deployment), headless Chrome for Testing via raw CDP`,
+          metric: 'successful decode + paint opportunity; network responseEnd recorded separately',
         },
         at: new Date().toISOString(),
       }
       results.push(record)
+      save(`first-screen-run${run}`, record)
       console.log(JSON.stringify(record))
-      // fresh navigation for the next run (same session = warm gateway).
-      // Page.navigate (CDP command), NOT a page-level location.href evaluate:
-      // an evaluate that triggers navigation destroys its own responding
-      // context and its response never arrives (measured 2026-09-09).
-      if (run < runs) {
-        await cdp.send('Page.navigate', { url: WEB_URL })
-        await sleep(1500)
-        await waitForViewportLoaded(cdp, 90_000)
-      }
     }
     save('first-screen', results)
   })
@@ -283,7 +311,7 @@ async function cmdFirstScreen(): Promise<void> {
 
 async function cmdScroll(): Promise<void> {
   await withBrowser(async ({ cdp }) => {
-    const session = await loginGateway()
+    const session = await loginGateway(config.gatewayUrl)
     const { ids } = await openApp(cdp, session.cookieValue, true)
     await cdp.evaluate(INSTALL_OBSERVERS)
     const heapStart = await forcedGc(cdp)
@@ -293,29 +321,19 @@ async function cmdScroll(): Promise<void> {
     // Phase 1: 120 s steady programmatic scroll (~1200 px/s covers ~144k px ≈ years 2026→2021).
     // The rAF scroll loop runs INSIDE the page and resolves after 120s —
     // give it a command timeout that fits (default 30s would abort it).
-    const scrollPromise = cdp.evaluate<string>(`(() => new Promise((resolve) => {
-      const el = document.querySelector('.grid-area')
-      let last = performance.now()
-      const t0 = last
-      const step = (t) => {
-        const dt = (t - last) / 1000
-        last = t
-        el.scrollTop += 1200 * dt
-        if ((t - t0) / 1000 >= 120) { resolve('done'); return }
-        requestAnimationFrame(step)
-      }
-      requestAnimationFrame(step)
-    }))()`, 150_000)
+    const scrollPromise = cdp.evaluate(scrollScript(1200, 120), 150_000)
     // Phase 2 (interleaved): 10 fast axis drags while the scroll loop runs.
-    const y2018 = await yearFraction(cdp, 2018)
-    const y2023 = await yearFraction(cdp, 2023)
-    const y2021 = await yearFraction(cdp, 2021)
+    const y2018 = await yearFraction(cdp, config.fixtures.axisYear)
+    const y2023 = await yearFraction(cdp, config.fixtures.recentYear)
+    const y2021 = await yearFraction(cdp, config.fixtures.middleYear)
     const dragPlan = [0.02, y2023, 0.1, y2021, 0.05, y2018, 0.15, 0.3, 0.22, 0.4]
     for (const target of dragPlan) {
       await sleep(2500)
       await axisDrag(cdp, { startYFrac: 0.5, endYFrac: target, moveMs: 300, steps: 15 })
     }
-    await scrollPromise
+    const scrollEvidence = await scrollPromise as ScrollEvidence
+    const finalViewport = await waitForViewportLoaded(cdp, 60_000)
+    if (JSON.stringify(scrollEvidence.before.ids) === JSON.stringify(finalViewport.ids)) throw new Error('scroll ended with unchanged visible item IDs')
     const wallEnd = Date.now()
     const scrollSeconds = (wallEnd - wallStart) / 1000
 
@@ -327,6 +345,9 @@ async function cmdScroll(): Promise<void> {
     const record = {
       budget: '2-min scroll + 10 drags: no longtask ≥100ms, dropped frames <5%, heap ≤+50MB (VAL-PERF-002/003)',
       scrollSeconds: Math.round(scrollSeconds),
+      scrollEvidence,
+      visibleContent: summarizeScroll(scrollEvidence.samples),
+      finalViewport,
       drags: dragPlan.length,
       longtaskCount: longtasks.length,
       longtaskMaxMs: longtasks.length === 0 ? 0 : Math.max(...longtasks.map((t) => t.duration)),
@@ -344,10 +365,10 @@ async function cmdScroll(): Promise<void> {
       },
       viewportCellsAtStart: ids.length,
       conditions: {
-        library: '20,066 items, sm thumbs ready; gateway warm; browser cache cold+disabled for the session',
-        viewport: '1920×1080, default density 160px cells',
-        scroll: 'rAF-driven ~1200 px/s on .grid-area; 10 fast axis drags (raw CDP mouse) interleaved',
-        surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
+        library: config.library,
+        viewport: `${config.width}×${config.height}`,
+        scroll: 'rAF-driven ~1200 px/s on the active scroll pane; 10 fast axis drags (raw CDP mouse) interleaved',
+        surface: `${WEB_URL} (configured deployment), headless Chrome for Testing via raw CDP`,
       },
       at: new Date().toISOString(),
     }
@@ -358,18 +379,25 @@ async function cmdScroll(): Promise<void> {
 
 async function cmdLightboxHeap(): Promise<void> {
   await withBrowser(async ({ cdp }) => {
-    const session = await loginGateway()
+    const session = await loginGateway(config.gatewayUrl)
     await openApp(cdp, session.cookieValue, true)
     const pre = await forcedGc(cdp)
-    await cdp.evaluate(`document.querySelector('.grid-cell').click()`)
+    await cdp.evaluate(beginMeasurement("!!document.querySelector('.lightbox')", 'lightbox'))
+    await cdp.evaluate(`window.__spnProbe.cells()[0].click()`)
+    const openTiming = await measurement(cdp, 60_000, true)
     let open = false
     for (let i = 0; i < 50 && !open; i++) {
       open = await cdp.evaluate<boolean>(`document.querySelector('.lightbox') !== null`)
       if (!open) await sleep(100)
     }
     if (!open) throw new Error('lightbox did not open')
-    const keyPresses = []
-    for (let i = 0; i < 30; i++) {
+    const initialSource = await cdp.evaluate<string>(`document.querySelector('.lightbox-img-xl')?.currentSrc ?? ''`)
+    await cdp.evaluate(beginMeasurement(`!!document.querySelector('.lightbox-img-xl') && document.querySelector('.lightbox-img-xl').currentSrc !== ${JSON.stringify(initialSource)}`, 'lightbox'))
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+    const nextTiming = await measurement(cdp, 60_000, true)
+    const keyPresses = [1]
+    for (let i = 1; i < 30; i++) {
       await cdp.send('Input.dispatchKeyEvent', {
         type: 'rawKeyDown',
         key: 'ArrowRight',
@@ -413,6 +441,8 @@ async function cmdLightboxHeap(): Promise<void> {
     await bestEffortShot(cdp, join(outDir, 'lightbox-closed.png'))
     const record = {
       budget: 'lightbox open + 30 switches + close → heap back to pre-open ±10MB (VAL-PERF-004)',
+      openTiming,
+      nextTiming,
       switches: keyPresses.length,
       lightboxOpened: open,
       lightboxClosed: closed,
@@ -426,10 +456,10 @@ async function cmdLightboxHeap(): Promise<void> {
         forcedGc: 'HeapProfiler.collectGarbage before pre-open AND post-close measurements',
       },
       conditions: {
-        library: '20,066 items, sm thumbs ready; gateway warm; browser cache cold (session start)',
-        viewport: '1920×1080, default density',
+        library: config.library,
+        viewport: `${config.width}×${config.height}`,
         keys: '30 × ArrowRight @40ms + Escape via CDP Input.dispatchKeyEvent',
-        surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
+        surface: `${WEB_URL} (configured deployment), headless Chrome for Testing via raw CDP`,
       },
       at: new Date().toISOString(),
     }
@@ -441,7 +471,7 @@ async function cmdLightboxHeap(): Promise<void> {
 async function cmdAxisJump(): Promise<void> {
   const runs = Number(argvFlags().runs ?? 3)
   await withBrowser(async ({ cdp }) => {
-    const session = await loginGateway()
+    const session = await loginGateway(config.gatewayUrl)
     await openApp(cdp, session.cookieValue, true)
     await cdp.evaluate(INSTALL_OBSERVERS)
     const results = []
@@ -455,9 +485,9 @@ async function cmdAxisJump(): Promise<void> {
         await waitForViewportLoaded(cdp, 90_000)
       }
       // Drag from a neutral spot and release exactly on the 2018 label (snap zone).
-      const y2018 = await yearFraction(cdp, 2018)
-      await axisDrag(cdp, { startYFrac: 0.5, endYFrac: y2018, moveMs: 320, steps: 16 })
-      const releaseAt = await cdp.evaluate<number>(`performance.now()`)
+      const y2018 = await yearFraction(cdp, config.fixtures.axisYear)
+      const { releaseAt } = await axisDrag(cdp, { startYFrac: 0.5, endYFrac: y2018, moveMs: 320, steps: 16 })
+      await cdp.evaluate(beginMeasurement(`${JSON.stringify(config.fixtures.axisIds)}.every(id => info.ids.includes(id)) && window.__spnProbe.cells().some(c => Number(c.closest('.month-section')?.dataset.year) === ${config.fixtures.axisYear})`, 'grid', releaseAt))
       // Blank-flash sampling: rapid DOM-state frames through the 1.5s window
       // (captureScreenshot hangs on the loaded grid — DOM counts ARE the
       // frame evidence; each sample proves placeholder-or-image cells persist).
@@ -465,10 +495,10 @@ async function cmdAxisJump(): Promise<void> {
       const t0Wall = Date.now()
       while (Date.now() - t0Wall < 1600) {
         const s = await cdp.evaluate<{ cells: number; placeholders: number; sections: number }>(`(() => {
-          const cells = document.querySelectorAll('.grid-cell').length
-          const placeholders = document.querySelectorAll('.grid-cell.is-placeholder').length
-          const sections = document.querySelectorAll('.month-section').length
-          return JSON.stringify({ cells, placeholders, sections })
+          const cells = window.__spnProbe.cells().length
+          const placeholders = window.__spnProbe.pane().querySelectorAll('.grid-cell.is-placeholder').length
+          const sections = window.__spnProbe.pane().querySelectorAll('.month-section').length
+          return { cells, placeholders, sections }
         })()`)
         samples.push({ tMs: Date.now() - t0Wall, ...s })
         await sleep(80)
@@ -477,24 +507,27 @@ async function cmdAxisJump(): Promise<void> {
       const entries = await resourceEntries(cdp)
       const visible = thumbEntriesFor(entries, ready.ids)
       const postRelease = visible.filter((e) => e.startTime >= releaseAt)
-      const lastEnd = postRelease.length === 0 ? -1 : Math.max(...postRelease.map((e) => e.responseEnd))
-      const landingMs = lastEnd < 0 ? -1 : Math.round(lastEnd - releaseAt)
+      const timing = await measurement(cdp, 20_000)
+      const lastEnd = postRelease.length === 0 ? null : Math.max(...postRelease.map((e) => e.responseEnd))
+      const landingMs = timing.fullVisibleMs
       const auditRaw = await cdp.evaluate<string>(AUDIT)
       const record = {
-        budget: 'axis jump to 2018 ≤1.5s, no blank flash (VAL-PERF-006)',
+        budget: `axis jump to ${config.fixtures.axisYear} ≤1.5s, no blank flash (VAL-PERF-006)`,
         run,
         landingMs,
+        timing,
+        networkLastVisibleThumbMs: lastEnd,
         postReleaseThumbCount: postRelease.length,
         blankFlashSamples: samples,
-        blankFlash: samples.every((s) => s.cells > 0),
+        blankFlash: samples.some((s) => s.cells === 0),
         sampleCount: samples.length,
         landingAudit: JSON.parse(auditRaw),
         conditions: {
-          library: '20,066 items; 2018 ≈ 3000 solid items; gateway warm; browser cache cold+disabled',
-          viewport: '1920×1080, default density 160px cells',
-          drag: 'raw CDP mouse drag on the axis rail, released on the 2018 label (snap zone)',
-          metric: 'performance.now() at release → max responseEnd of post-release in-viewport /api/thumb/* entries',
-          surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
+          library: config.library,
+          viewport: `${config.width}×${config.height}`,
+          drag: `raw CDP mouse drag, released on year ${config.fixtures.axisYear}`,
+          metric: 'successful decode + paint opportunity; network responseEnd recorded separately',
+          surface: `${WEB_URL} (configured deployment), headless Chrome for Testing via raw CDP`,
         },
         at: new Date().toISOString(),
       }
@@ -509,25 +542,22 @@ async function cmdAxisJump(): Promise<void> {
 
 async function cmdDragFrugal(): Promise<void> {
   await withBrowser(async ({ cdp }) => {
-    const session = await loginGateway()
+    const session = await loginGateway(config.gatewayUrl)
     await openApp(cdp, session.cookieValue, true)
-    await cdp.evaluate(INSTALL_OBSERVERS)
-    await sleep(500)
-    const t0 = await cdp.evaluate<number>(`performance.now()`)
+    // Establish an idle baseline, including boot facets/overscan. Existing work
+    // still contributes to concurrency if it overlaps the measured interval.
+    const idle = await waitFor(cdp, `window.__spnLists.every(r => r.end !== null)`, 30_000)
+    if (!idle) throw new Error('metadata did not become idle before axis drag')
+    await cdp.evaluate(ARM_DRAG_PROBE)
     const wallStart = Date.now()
-    // 5-second fast multi-year sweep: ~166 moves at ~30ms across the rail.
-    const track = await cdp.evaluate<{ top: number; height: number }>(
-      `(() => { const r = document.querySelector('.axis-track').getBoundingClientRect(); return { top: r.top, height: r.height } })()`,
+    const track = await cdp.evaluate<{ top: number; height: number; x: number }>(
+      `(() => { const r = document.querySelector('.axis-track').getBoundingClientRect(); return { top: r.top, height: r.height, x: r.left + r.width / 2 } })()`,
     )
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: GRID_X, y: track.top + track.height * 0.2 })
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: track.x, y: track.top + track.height * 0.2 })
     await sleep(120)
     await cdp.send('Input.dispatchMouseEvent', {
-      type: 'mousePressed',
-      x: GRID_X,
-      y: track.top + track.height * 0.2,
-      button: 'left',
-      buttons: 1,
-      clickCount: 1,
+      type: 'mousePressed', x: track.x, y: track.top + track.height * 0.2,
+      button: 'left', buttons: 1, clickCount: 1,
     })
     let frac = 0.2
     let dir = 1
@@ -537,106 +567,101 @@ async function cmdDragFrugal(): Promise<void> {
       if (frac > 0.97) { frac = 0.97; dir = -1 }
       if (frac < 0.03) { frac = 0.03; dir = 1 }
       await cdp.send('Input.dispatchMouseEvent', {
-        type: 'mouseMoved',
-        x: GRID_X,
-        y: track.top + frac * track.height,
-        buttons: 1,
+        type: 'mouseMoved', x: track.x, y: track.top + frac * track.height, buttons: 1,
       })
       await sleep(30)
     }
+    // End at a known fixture landing rather than a wall-clock-dependent sweep
+    // position. No input is dispatched after this release.
+    const target = await yearFraction(cdp, config.fixtures.axisYear)
     await cdp.send('Input.dispatchMouseEvent', {
-      type: 'mouseReleased',
-      x: GRID_X,
-      y: track.top + frac * track.height,
-      button: 'left',
-      buttons: 1,
-      clickCount: 1,
+      type: 'mouseMoved', x: track.x, y: track.top + target * track.height, buttons: 1,
     })
-    const releaseAt = await cdp.evaluate<number>(`performance.now()`)
-    await sleep(2500) // settle (100ms) + landing fetch + thumbs
-    const t2 = await cdp.evaluate<number>(`performance.now()`)
-    const entries = await resourceEntries(cdp)
-    const itemsInWindow = entries.filter(
-      (e) => e.name.includes('/api/items') && e.startTime >= t0 - 5 && e.startTime <= t2,
-    )
-    const bucketsInDrag = entries.filter(
-      (e) => e.name.includes('/api/buckets') && e.startTime >= t0 && e.startTime <= releaseAt,
-    )
-    const thumbsAfterRelease = entries.filter(
-      (e) => e.name.includes('/api/thumb/') && e.startTime >= releaseAt,
-    )
-    const minThumbAfterRelease = thumbsAfterRelease.length === 0 ? null : Math.min(...thumbsAfterRelease.map((e) => e.startTime))
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased', x: track.x, y: track.top + target * track.height,
+      button: 'left', buttons: 0, clickCount: 1,
+    })
+    if (!await waitFor(cdp, `window.__spnDrag.landing !== null`, 5000)) throw new Error('drag pointer boundaries were not observed')
+    const drag = await cdp.evaluate<{
+      start: number | null; release: number | null; scrollTop: number
+      landing: Array<{ id: string | null; offset: number | null; missing: boolean }>
+    }>('window.__spnDrag')
+    if (drag.start === null || drag.release === null) throw new Error('drag pointer boundaries missing')
+    if (!drag.landing.length || drag.landing.some(c => c.offset === null)) throw new Error('cannot identify all visible landing offsets')
+    const visibleOffsets = drag.landing.map(c => c.offset!)
+    const missingOffsets = drag.landing.filter(c => c.missing).map(c => c.offset!)
+    const expected = `${JSON.stringify(config.fixtures.axisIds)}.every(id => info.ids.includes(id)) &&
+      JSON.stringify(window.__spnProbe.cells().map(c => c.dataset.offset !== undefined ? Number(c.dataset.offset) : window.__spnAssetOffsets.get(c.dataset.assetId) ?? null)) === ${JSON.stringify(JSON.stringify(visibleOffsets))}`
+    await cdp.evaluate(beginMeasurement(expected, 'grid', drag.release))
+    let timing: Measurement | null = null
+    let readinessError: string | null = null
+    try { timing = await measurement(cdp, 60_000) } catch (error) {
+      readinessError = error instanceof Error ? error.message : String(error)
+    }
+    // Bounded tail makes the deferred overscan turn visible in the artifact.
+    await sleep(1000)
+    const end = await cdp.evaluate<number>('performance.now()')
+    const finalViewport = JSON.parse(await cdp.evaluate<string>(VIEWPORT_LOADED)) as Viewport
+    const requests = await cdp.evaluate<ListRequest[]>('window.__spnLists')
+    const assessment = assessDrag({
+      dragStart: drag.start, releaseAt: drag.release, end, visibleOffsets, missingOffsets,
+      ready: timing !== null && finalViewport.ready,
+      identityMatches: config.fixtures.axisIds.every(id => finalViewport.ids.includes(id)),
+      stableLanding: finalViewport.scrollTop === drag.scrollTop,
+      requests,
+    })
     const record = {
-      budget: '5s fast axis drag ≤1 list request (VAL-PERF-008)',
-      dragSeconds: 5,
-      itemsRequestsInWindow: itemsInWindow.length,
-      itemsInWindow: itemsInWindow.map((e) => ({ startTime: Math.round(e.startTime), url: e.name.slice(0, 80) })),
-      bucketsRequestsDuringDrag: bucketsInDrag.length,
-      firstThumbAfterReleaseMs: minThumbAfterRelease === null ? null : Math.round(minThumbAfterRelease - releaseAt),
-      gatewayLogWindow: {
-        // epoch-ms window for the shell-side gateway-log reduction (dsm.call lines)
-        start: wallStart,
-        end: Date.now(),
-      },
+      budget: 'zero list starts during axis drag; each missing visible page completes once after release without another gesture; aggregate browser list concurrency ≤2 (VAL-PERF-008)',
+      dragSeconds: (drag.release - drag.start) / 1000,
+      dragStartPageMs: drag.start, releaseAtPageMs: drag.release, endPageMs: end,
+      landing: drag.landing, finalViewport, timing, readinessError, assessment,
+      gatewayLogWindow: { start: wallStart, end: Date.now() },
       conditions: {
-        library: '20,066 items; gateway warm; browser cache cold+disabled',
-        drag: 'raw CDP mouse, ~30ms move interval, full-rail sweeps for 5s',
-        metric: 'browser resource entries + gateway dsm.call log for the same wall-clock window',
-        surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
+        library: config.library,
+        viewport: `${config.width}×${config.height}`,
+        drag: `5s full-rail sweep, release at configured year ${config.fixtures.axisYear}; no subsequent gesture`,
+        metric: 'fetch starts, POST page ranges, successful metadata responses, and visible decode/paint completion',
+        concurrency: 'all browser list/bucket/count/facet/folder fetches; verify aggregate NAS concurrency ≤2 independently in gateway logs',
+        overscan: 'separately reported; may overlap visible responses only after every missing visible page has been admitted',
+        surface: WEB_URL,
       },
       at: new Date().toISOString(),
     }
     save(`drag-frugal-${wallStart}`, record)
     console.log(JSON.stringify(record, null, 2))
+    if (!assessment.pass) throw new Error('axis drag acceptance failed; see drag-frugal artifact')
   })
 }
 
 async function cmdThumbReentry(): Promise<void> {
   await withBrowser(async ({ cdp }) => {
-    const session = await loginGateway()
-    // Cache ENABLED for this run (the assertion is about HTTP-cache hits).
+    const session = await loginGateway(config.gatewayUrl)
     await cdp.send('Network.clearBrowserCache')
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 1920,
-      height: 1080,
-      deviceScaleFactor: 1,
-      mobile: false,
-    })
-    await cdp.send('Network.setCookie', { name: 'spn_session', value: session.cookieValue, url: WEB_URL })
-    await cdp.send('Page.navigate', { url: WEB_URL })
-    await sleep(1200)
-    await cdp.evaluate(`try { localStorage.setItem('synphoneo.session', '1') } catch (e) {}`)
-    let loaded = false
-    cdp.on('Page.loadEventFired', () => {
-      loaded = true
-    })
-    await cdp.send('Page.navigate', { url: WEB_URL })
-    for (let waited = 0; waited < 10_000 && !loaded; waited += 100) await sleep(100)
-    const regionA = await waitForViewportLoaded(cdp, 90_000)
-    if (!regionA.ready) throw new Error('region A never loaded')
+    const regionA = await openApp(cdp, session.cookieValue, false)
     await sleep(1500) // let the ±1 prefetch band settle so entries stabilize
 
-    // Far away (several pages ≈ 300k px ≈ 2/3 of the library).
-    await cdp.evaluate(`document.querySelector('.grid-area').scrollTop = 300000`)
+    const regionAUrls = new Set(thumbEntriesFor(await resourceEntries(cdp), regionA.ids).map(e => e.name))
+    // Traverse to the configured distant region.
+    await cdp.evaluate(scrollToScript(config.fixtures.reentryScrollTop))
     await sleep(4000) // settle + region B fetch
-    const regionB = await cdp.evaluate<string>(VIEWPORT_LOADED)
+    const regionB = await waitForViewportLoaded(cdp, 60_000)
+    if (JSON.stringify(regionA.ids) === JSON.stringify(regionB.ids)) throw new Error('region B did not change visible IDs')
 
     // Back to region A. The window spans the scroll-back + full re-fill + a
     // 3s tail so the shell-side gateway-log reduction has a real window.
     const wallReentryStart = Date.now()
-    await cdp.evaluate(`document.querySelector('.grid-area').scrollTop = 0`)
+    const reentryAt = await cdp.evaluate<number>(beginMeasurement(`JSON.stringify(info.ids) === ${JSON.stringify(JSON.stringify(regionA.ids))}`))
+    await cdp.evaluate(scrollToScript(regionA.scrollTop ?? 0))
     const back = await waitForViewportLoaded(cdp, 60_000)
+    const timing = await measurement(cdp, 60_000)
     const wallReentryEnd = Date.now()
     await sleep(3000)
     const entries = await resourceEntries(cdp)
-    const regionAUrls = new Set(
-      entries.filter((e) => /\/api\/thumb\//.test(e.name) && e.startTime < 60_000).map((e) => e.name),
-    )
     // Memory-cache hits do NOT create a new resource entry (measured on this
     // box 2026-09-09), so the re-entry signal is: NO new entries for region A
     // URLs after the first load + zero matching gateway requests (counted
     // shell-side from gatewayLogWindow). transferSize stays for reference.
-    const reEntryEntries = entries.filter((e) => regionAUrls.has(e.name) && e.startTime >= 60_000)
+    const reEntryEntries = entries.filter((e) => regionAUrls.has(e.name) && e.startTime >= reentryAt)
     const misses = reEntryEntries.filter((e) => e.transferSize > 0)
     await bestEffortShot(cdp, join(outDir, 'thumb-reentry.png'))
     const record = {
@@ -646,14 +671,16 @@ async function cmdThumbReentry(): Promise<void> {
       reEntryNetworkFetches: misses.length,
       misses: misses.map((e) => ({ url: e.name.slice(0, 90), transferSize: e.transferSize })),
       reentryLoaded: back.ready,
-      reentryFillMs: wallReentryEnd - wallReentryStart,
-      regionBProbe: regionB.slice(0, 120),
+      reentryFillMs: timing.fullVisibleMs,
+      reentryAtPageMs: reentryAt,
+      timing,
+      regionBProbe: regionB,
       gatewayLogWindow: { start: wallReentryStart, end: wallReentryEnd + 3000 },
-      headerCheck: 'Cache-Control: public, max-age=31536000, immutable verified via curl pre-run (live probe 2026-09-09)',
+      headerCheck: 'not measured by this runner',
       conditions: {
-        library: '20,066 items; gateway warm; browser cache ENABLED (fresh profile, cleared once at start)',
-        sequence: 'region A → scrollTop 300000 (4s) → back to 0; re-entry passes iff ZERO new resource entries for region A URLs AND zero /api/thumb requests for those ids in the gateway-log window',
-        surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
+        library: config.library,
+        sequence: `region A → scrollTop ${config.fixtures.reentryScrollTop} → original position; browser network entries and external gateway logs must be assessed separately`,
+        surface: `${WEB_URL} (configured deployment), headless Chrome for Testing via raw CDP`,
       },
       at: new Date().toISOString(),
     }
@@ -664,11 +691,16 @@ async function cmdThumbReentry(): Promise<void> {
 
 async function cmdInterleave(): Promise<void> {
   await withBrowser(async ({ cdp }) => {
-    const session = await loginGateway()
+    const session = await loginGateway(config.gatewayUrl)
     await openApp(cdp, session.cookieValue, true)
     await cdp.evaluate(INSTALL_OBSERVERS)
     const wallStart = Date.now()
     const audits: Array<{ phase: string; audit: unknown }> = []
+    const scrollBursts: Array<ScrollEvidence & { visibleContent: ReturnType<typeof summarizeScroll> }> = []
+    async function scrollBurst(seconds: number): Promise<void> {
+      const evidence = await cdp.evaluate<ScrollEvidence>(scrollScript(1200, seconds))
+      scrollBursts.push({ ...evidence, visibleContent: summarizeScroll(evidence.samples) })
+    }
 
     async function audit(phase: string, waitForFullLoad = false): Promise<void> {
       await sleep(1500) // settle
@@ -685,16 +717,16 @@ async function cmdInterleave(): Promise<void> {
     }
 
     // Scroll burst 1 (2026 → toward 2023), drag to 2023.
-    await cdp.evaluate<string>(scrollScript(1200, 20))
-    const y2023 = await yearFraction(cdp, 2023)
+    await scrollBurst(20)
+    const y2023 = await yearFraction(cdp, config.fixtures.recentYear)
     await axisDrag(cdp, { startYFrac: 0.5, endYFrac: y2023, moveMs: 350, steps: 18 })
-    await audit('drag-2023')
+    await audit(`drag-${config.fixtures.recentYear}`)
 
     // Scroll burst 2, drag to 2021.
-    await cdp.evaluate<string>(scrollScript(1200, 15))
-    const y2021 = await yearFraction(cdp, 2021)
+    await scrollBurst(15)
+    const y2021 = await yearFraction(cdp, config.fixtures.middleYear)
     await axisDrag(cdp, { startYFrac: 0.5, endYFrac: y2021, moveMs: 350, steps: 18 })
-    await audit('drag-2021')
+    await audit(`drag-${config.fixtures.middleYear}`)
 
     // Density switch mid-journey (160 → 240): the keep-top-item invariant.
     const beforeSwitch = await cdp.evaluate<string>(AUDIT)
@@ -702,13 +734,13 @@ async function cmdInterleave(): Promise<void> {
     await audit('density-240')
 
     // Scroll burst 3 (density 240), drag to 2018.
-    await cdp.evaluate<string>(scrollScript(1200, 15))
-    const y2018 = await yearFraction(cdp, 2018)
+    await scrollBurst(15)
+    const y2018 = await yearFraction(cdp, config.fixtures.axisYear)
     await axisDrag(cdp, { startYFrac: 0.5, endYFrac: y2018, moveMs: 350, steps: 18 })
-    await audit('drag-2018')
+    await audit(`drag-${config.fixtures.axisYear}`)
 
     // Final steady scroll + at-rest invariants (audit waits for full load).
-    await cdp.evaluate<string>(scrollScript(1200, 20))
+    await scrollBurst(20)
     await audit('final-rest', true)
 
     const longtasks = await cdp.evaluate<Array<{ duration: number }>>('window.__longtasks')
@@ -718,6 +750,7 @@ async function cmdInterleave(): Promise<void> {
       budget: 'robustness interleave — scroll × axis drag × density switch over 2 minutes (VAL-CROSS-011)',
       wallSeconds: Math.round((Date.now() - wallStart) / 1000),
       audits,
+      scrollBursts,
       invariants: {
         misalignedTotal: audits.reduce((n, a) => n + ((a.audit as { misaligned: unknown[] }).misaligned?.length ?? 0), 0),
         smallSectionMismatches: audits.reduce(
@@ -736,9 +769,9 @@ async function cmdInterleave(): Promise<void> {
       frames: frameStats(frames),
       beforeSwitchAudit: JSON.parse(beforeSwitch),
       conditions: {
-        library: '20,066 items; gateway warm; browser cache cold+disabled',
-        journey: '20s+15s+15s+20s scroll bursts × 4 multi-year axis drags (2023/2021/2018) × 1 density switch (160→240) mid-journey',
-        surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
+        library: config.library,
+        journey: '20s+15s+15s+20s scroll bursts, configured year landings, and one density switch',
+        surface: `${WEB_URL} (configured deployment), headless Chrome for Testing via raw CDP`,
       },
       at: new Date().toISOString(),
     }
@@ -748,7 +781,7 @@ async function cmdInterleave(): Promise<void> {
 }
 
 async function cmdBundle(): Promise<void> {
-  const distDir = '/Users/liu/Code/SynPhoNeo/web/dist'
+  const distDir = resolve(String(argvFlags().dist ?? '../web/dist'))
   if (!existsSync(distDir)) throw new Error('web/dist missing — run: pnpm --filter synphoneo-web build')
   const index = readFileSync(join(distDir, 'index.html'), 'utf8')
   const assets: string[] = []
@@ -777,8 +810,7 @@ async function cmdBundle(): Promise<void> {
 /**
  * VAL-PERF-005/011 — single-condition filter change → first screen ≤2s.
  *
- * Measured like VAL-PERF-001 (max responseEnd of in-viewport /api/thumb/*
- * resource entries), but the origin is the apply interaction (the last input
+ * Measured like VAL-PERF-001 (successful decode plus a paint opportunity), but the origin is the apply interaction (the last input
  * change / checkbox click — the 300ms popover debounce is part of the
  * user-perceived pipeline and is included). Cold browser cache per run
  * (Network.clearBrowserCache + cacheDisabled per the §6.7 standard).
@@ -790,12 +822,13 @@ async function cmdBundle(): Promise<void> {
 async function cmdFilter(): Promise<void> {
   const runs = Number(argvFlags().runs ?? 3)
   await withBrowser(async ({ cdp }) => {
-    const session = await loginGateway()
+    const session = await loginGateway(config.gatewayUrl)
     const conditions = [
       {
-        key: 'date-2023',
-        budget: 'VAL-PERF-005 filter response ≤2s — date range 2023',
-        expectedCount: '约 4009 项',
+        key: 'date',
+        expectedIds: config.fixtures.dateIds,
+        budget: `VAL-PERF-005 filter response ≤2s — ${config.fixtures.dateFrom} to ${config.fixtures.dateTo}`,
+        expectedCount: config.fixtures.dateCount,
         // open popover, fill the manual range inputs (last input change = apply)
         prepare: `(() => { const b = [...document.querySelectorAll('.filter-chip-button')].find(b => b.textContent.trim() === '日期'); if (!b) return false; b.click(); return true })()`,
         wait: `!!document.querySelector('input[aria-label="开始日期"]')`,
@@ -803,17 +836,18 @@ async function cmdFilter(): Promise<void> {
           const set = (el, v) => { const s = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set; s.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) }
           const f = document.querySelector('input[aria-label="开始日期"]'); const t = document.querySelector('input[aria-label="结束日期"]')
           if (!f || !t) return false
-          set(f, '2023-01-01'); set(t, '2023-12-31')
+          set(f, ${JSON.stringify(config.fixtures.dateFrom)}); set(t, ${JSON.stringify(config.fixtures.dateTo)})
           return true
         })()`,
       },
       {
-        key: 'camera-ilce7m4',
-        budget: 'VAL-PERF-005 filter response ≤2s — camera ILCE-7M4',
-        expectedCount: '约 3926 项',
+        key: 'camera',
+        expectedIds: config.fixtures.cameraIds,
+        budget: `VAL-PERF-005 filter response ≤2s — camera ${config.fixtures.camera}`,
+        expectedCount: config.fixtures.cameraCount,
         prepare: `(() => { const b = [...document.querySelectorAll('.filter-chip-button')].find(b => b.textContent.trim() === '相机'); if (!b) return false; b.click(); return true })()`,
-        wait: `document.querySelectorAll('.filter-row').length >= 5`,
-        apply: `(() => { const r = [...document.querySelectorAll('.filter-row')].find(r => r.querySelector('.filter-row-name')?.textContent === 'ILCE-7M4'); if (!r) return false; r.click(); return true })()`,
+        wait: `[...document.querySelectorAll('.filter-row-name')].some(r => r.textContent === ${JSON.stringify(config.fixtures.camera)})`,
+        apply: `(() => { const r = [...document.querySelectorAll('.filter-row')].find(r => r.querySelector('.filter-row-name')?.textContent === ${JSON.stringify(config.fixtures.camera)}); if (!r) return false; r.click(); return true })()`,
       },
     ]
 
@@ -831,8 +865,8 @@ async function cmdFilter(): Promise<void> {
         await cdp.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '清空'); if (b) b.click(); return true })()`)
         await sleep(600)
         // settle on the unfiltered first screen
-        await cdp.evaluate(`(() => { const el = document.querySelector('.grid-area'); if (el) el.scrollTop = 0 })()`)
-        const countBefore = await waitForFilterCount(cdp, '约 20067 项', 40_000)
+        await cdp.evaluate(`(() => { const el = window.__spnProbe.pane(); if (el) el.scrollTop = 0 })()`)
+        const countBefore = await waitForFilterCount(cdp, config.fixtures.totalCount, 40_000)
         if (!countBefore) throw new Error('unfiltered count never settled before condition ' + cond.key)
 
         const opened = await cdp.evaluate(cond.prepare)
@@ -840,22 +874,16 @@ async function cmdFilter(): Promise<void> {
         const ready = await waitFor(cdp, cond.wait, 30_000)
         if (!ready) throw new Error(`popover never ready for ${cond.key}`)
         // apply interaction: mark time, then dispatch
-        const applyAt = await cdp.evaluate<number>(`performance.now()`)
+        const applyAt = await cdp.evaluate<number>(beginMeasurement(`document.querySelector('.count-slot')?.textContent?.trim() === ${JSON.stringify(cond.expectedCount)} && ${JSON.stringify(cond.expectedIds)}.every(id => info.ids.includes(id))`))
         const wallAt = Date.now()
         const applied = await cdp.evaluate(cond.apply)
         if (!applied) throw new Error(`apply failed for ${cond.key}`)
         // settle: expected count AND a fully loaded new viewport
         const settled = await waitForFilterCount(cdp, cond.expectedCount, 60_000)
         if (!settled) throw new Error(`count never reached ${cond.expectedCount} for ${cond.key}`)
-        let viewport = await waitForViewportLoaded(cdp, 45_000)
-        if (!viewport.ready) {
-          // the loaded grid intermittently stalls a CDP evaluate (measured
-          // 2026-09-09): retry once before tolerating a stalled cell
-          await sleep(2000)
-          viewport = await waitForViewportLoaded(cdp, 30_000)
-        }
-        const viewportLoadedNote =
-          viewport.ready ? 'all viewport cells loaded' : `viewport ${viewport.loaded}/${viewport.inViewport} loaded (stalled cell tolerated, recorded)`
+        const viewport = await waitForViewportLoaded(cdp, 45_000)
+        const timing = await measurement(cdp, 45_000)
+        const viewportLoadedNote = 'all visible photos decoded with a paint opportunity'
         // last visible thumb started AFTER the apply interaction
         const entries = await resourceEntries(cdp)
         const idSet = new Set(viewport.ids.map(String))
@@ -863,30 +891,32 @@ async function cmdFilter(): Promise<void> {
           const m = /\/api\/thumb\/(\d+)\//.exec(e.name)
           return m !== null && idSet.has(m[1]) && e.startTime >= applyAt
         })
-        const lastEnd = relevant.length === 0 ? -1 : Math.max(...relevant.map((e) => e.responseEnd))
-        const elapsedMs = Math.round(lastEnd - applyAt)
+        const lastEnd = relevant.length === 0 ? null : Math.max(...relevant.map((e) => e.responseEnd))
+        const elapsedMs = timing.fullVisibleMs
         const record = {
           budget: cond.budget,
           run,
           condition: cond.key,
           elapsedMs,
-          lastVisibleThumbMs: Math.round(lastEnd),
+          networkLastVisibleThumbMs: lastEnd,
+          timing,
           applyAtPageMs: Math.round(applyAt),
-          wallWindowMs: { from: wallAt, to: wallAt + 60_000 }, // gateway-log correlation window
+          wallWindowMs: { from: wallAt, to: Date.now() }, // gateway-log correlation window
           visibleThumbCount: relevant.length,
           viewportCells: viewport.ids.length,
           viewportLoaded: viewportLoadedNote,
           conditions: {
-            library: '20,066 items, sm thumbs ready',
-            gateway: 'warm (health OK, session established)',
+            library: config.library,
+            gateway: config.gatewayCache,
             browserCache: 'cold — Network.clearBrowserCache + setCacheDisabled(true) per run',
-            viewport: 'CDP Emulation.setDeviceMetricsOverride 1920×1080, default density 160px cells',
-            surface: `${WEB_URL} (vite dev server), headless Chrome for Testing via raw CDP`,
-            metric: 'apply interaction (last input/row click, 300ms debounce included) → max responseEnd of in-viewport /api/thumb/* entries started after apply',
+            viewport: `${config.width}×${config.height}`,
+            surface: `${WEB_URL} (configured deployment), headless Chrome for Testing via raw CDP`,
+            metric: 'successful decode + paint opportunity; network responseEnd recorded separately',
           },
           at: new Date().toISOString(),
         }
         results.push(record)
+        save(`filter-${cond.key}-run${run}`, record)
         console.log(JSON.stringify(record))
       }
     }
@@ -919,6 +949,11 @@ async function waitFor(cdp: Cdp, expr: string, timeoutMs: number): Promise<boole
 
 async function main(): Promise<void> {
   const sub = process.argv[2]
+  config = loadPerfConfig(typeof argvFlags().config === 'string' ? String(argvFlags().config) : undefined)
+  WEB_URL = config.webUrl
+  if (config.activeView !== 'timeline' && ['axis-jump', 'drag-frugal', 'scroll', 'interleave', 'filter'].includes(sub ?? '')) throw new Error('this journey requires activeView timeline')
+  const runs = Number(argvFlags().runs ?? 3)
+  if (!Number.isInteger(runs) || runs <= 0) throw new Error('--runs must be a positive integer')
   const out = argvFlags().out
   if (typeof out === 'string') outDir = out
   mkdirSync(outDir, { recursive: true })
@@ -951,12 +986,13 @@ async function main(): Promise<void> {
       await cmdFilter()
       break
     default:
-      console.error('usage: node dist/perf/measure.js <first-screen|scroll|lightbox-heap|axis-jump|drag-frugal|thumb-reentry|interleave|filter|bundle> [--runs N] [--out dir]')
+      console.error('usage: node dist/perf/measure.js <first-screen|scroll|lightbox-heap|axis-jump|drag-frugal|thumb-reentry|interleave|filter|bundle> --config campaign.json [--runs N] [--out dir] [--dist web/dist]')
       process.exit(1)
   }
 }
 
 main().catch((err: unknown) => {
+  if (config) save(`failed-${process.argv[2]}-${Date.now()}`, { error: err instanceof Error ? err.message : String(err) })
   console.error(err instanceof Error ? err.stack : err)
   process.exit(1)
 })

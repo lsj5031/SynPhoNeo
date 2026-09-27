@@ -28,9 +28,11 @@ PORT=3101 pnpm --filter synphoneo-web dev       # terminal 2
 pnpm build
 PORT=3100 WEB_DIST_DIR=../web/dist node gateway/dist/main.js
 
-# Tests — unit suites for all packages; the integration suite runs against the
-# REAL NAS and needs .env.nas + reachability (single-fork, slow):
+# Unit suites for all packages (no NAS or credentials needed):
 pnpm test
+
+# Explicit live NAS suites, serialized across packages; needs .env.nas:
+pnpm test:integration
 ```
 
 Login with the DSM account of the target Photos library; TOTP applies if the
@@ -115,32 +117,27 @@ is never copied into the image.
 `SESSION_TTL` / `SESSION_MAX` (advanced) bound the in-memory session store;
 `BUCKET_TTL` (default 30 s) bounds the timeline-bucket cache.
 
-## Security note — HTTP transmits the password in plaintext (PRD §8.4 #8)
+## HTTP deployment and security (PRD §8.4 #8)
 
-The login request POSTs your DSM account **password** to the gateway. Over a
-plain-HTTP connection that password crosses the network **unencrypted** and can
-be read by anything on the path. The DSM login itself may be HTTPS (NAS_URL
-with `https://`), but the browser→gateway leg is what the user types into —
-protect it with one of:
+Plain HTTP is supported. The session cookie is `HttpOnly` and intentionally has
+no `Secure` attribute so browsers send it over HTTP. The login request also
+posts your DSM account **password** to the gateway; over HTTP, both the password
+and session cookie cross the network unencrypted. Keep the gateway on a trusted
+LAN and do not expose its HTTP port to the internet or untrusted networks.
 
-1. **HTTPS at the gateway** — terminate TLS in a reverse proxy in front of the
-   container (example below), or
-2. **Restrict the gateway to a trusted LAN** — never expose the plain-HTTP
-   port to the internet or to untrusted networks.
+The browser→gateway connection is separate from the gateway→NAS connection;
+`NAS_URL` may still use HTTPS even when you access SynPhoNeo over HTTP.
 
-## Reverse-proxy example (subpath + HTTPS termination; configuration only, not deployed)
+## Optional HTTP reverse-proxy example (root path; configuration only)
 
 ```nginx
 server {
-  listen 443 ssl;
-  server_name photos.example.com;
+  listen 80;
+  server_name photos.example.lan;
 
-  ssl_certificate     /etc/nginx/certs/photos.example.com.crt;
-  ssl_certificate_key /etc/nginx/certs/photos.example.com.key;
-
-  # Serve the app under /synphoneo (container on 127.0.0.1:3180)
-  location /synphoneo/ {
-    proxy_pass http://127.0.0.1:3180/;
+  # Serve SynPhoNeo at the site root (container on 127.0.0.1:3180).
+  location / {
+    proxy_pass http://127.0.0.1:3180;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -149,6 +146,9 @@ server {
   }
 }
 ```
+
+Subpath hosting (for example `/synphoneo/`) is not supported: the built SPA
+uses root-relative asset, API, and health paths.
 
 ## User-manual checklist (deferred, not auto-validated)
 
@@ -174,14 +174,44 @@ verify them manually against your own library:
   serves the Streaming rendition.
 - **30 天「记住此设备」过期** — the remembered-device cookie lifetime was not
   aged through; after ~30 days the next login should ask for TOTP again.
-- **NAS 型号与 DSM/Photos 版本（验收报告输入）** — not discoverable by the
-  read-only test account; recorded as pending user input in
-  `docs/ACCEPTANCE.md`.
+
+## Performance development
+
+The current scheduling, cancellation, media and cache changes are documented in
+[`docs/PERFORMANCE-IMPLEMENTATION.md`](docs/PERFORMANCE-IMPLEMENTATION.md).
+The next experiments, measurement gates, and stable local preview setup are in
+[`docs/PERFORMANCE-NEXT.md`](docs/PERFORMANCE-NEXT.md).
+[`docs/PERF.md`](docs/PERF.md) retains historical measurements; do not treat those
+numbers as acceptance for the current build. New campaigns use explicit inputs
+from [`tools/src/perf/README.md`](tools/src/perf/README.md).
+
+`pnpm build` emits gzip and Brotli sidecars for fingerprinted JS/CSS. The gateway
+serves these when the client accepts them, with immutable asset caching; HTML
+remains revalidatable. Normal `pnpm test` needs neither Chrome nor NAS credentials.
+Local browser tests for the measurement runner are explicit:
+
+```sh
+pnpm --filter synphoneo-tools test:perf-browser
+```
 
 ## Delivery artifacts
 
+- `docs/IMPLEMENTATION-STATUS.md` — implemented, deferred, and API-only PRD
+  features for this release.
 - `API_MAP.md` — official-API ground truth probed on a real NAS (version map,
   row shapes, filter semantics, error codes, decisions D17–D32).
 - `docs/PERF.md` — perf-budget measurement procedures + recorded runs (PRD §1.1).
 - `docs/ACCEPTANCE.md` — acceptance report: test conditions, budget outcomes,
   validation-area roll-up, deferred-manual checklist.
+- NAS model and DSM version are user-supplied in the historical acceptance
+  conditions; the installed Photos package version was not separately recorded.
+
+## Session persistence
+
+The gateway entry point persists encrypted sessions in `.fixtures/sessions.enc` and a stable signing/encryption secret in `.fixtures/dev-session-secret`. Override with `SESSION_STORE_FILE` and `SESSION_SECRET_FILE` (or `SESSION_SECRET`). Keep both stable across restarts; for containers, mount persistent storage and set these paths inside it. The session store supports a single gateway process. Passwords are never stored. Logout removes the persisted session; idle expiry remains 24 hours by default (`SESSION_TTL`), and NAS-side expiry can still require login. Activity is checkpointed at most once a minute and on graceful shutdown. Changing the secret requires removing the old encrypted session file and logging in again.
+
+“Remember this device” remembers NAS two-factor approval; it does not extend a NAS session's lifetime. Login and thumbnail-namespace cookies persist across browser restarts. Their lifetime follows `SESSION_TTL` (24 hours by default), renewed on successful authenticated metadata requests. Existing cookies are upgraded on the next such request; logout clears both.
+
+## Slideshow
+
+Open a photo in the current timeline/filter or folder results and press **播放** in the lightbox (Space toggles play/pause). Choose 3, 5, or 10 seconds per loaded photo; videos play once and advance on completion. Playback follows the existing result order and stops at the end unless **循环** is enabled. Arrow navigation, switching to a hidden tab, or a media failure pauses playback. Failed media exposes **重试** / **跳过** controls. Closing the lightbox clears playback timers.

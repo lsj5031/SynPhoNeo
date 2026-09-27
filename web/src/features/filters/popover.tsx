@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { pushOverlay } from '../../app/overlays'
 import './filters.css'
 
@@ -60,10 +69,11 @@ export interface FacetRow {
 export interface FilterPopoverProps {
   anchor: HTMLElement | null
   onClose: () => void
+  ariaLabel: string
   children: ReactNode
 }
 
-export function FilterPopover({ anchor, onClose, children }: FilterPopoverProps) {
+export function FilterPopover({ anchor, onClose, ariaLabel, children }: FilterPopoverProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [style, setStyle] = useState<CSSProperties>({ position: 'fixed' })
 
@@ -81,7 +91,10 @@ export function FilterPopover({ anchor, onClose, children }: FilterPopoverProps)
   }, [anchor])
 
   useEffect(() => {
-    const unregister = pushOverlay(onClose)
+    const unregister = pushOverlay(() => {
+      onClose()
+      anchor?.focus()
+    })
     function onPointerDown(event: PointerEvent): void {
       const root = rootRef.current
       if (root !== null && event.target instanceof Node && !root.contains(event.target)) {
@@ -93,10 +106,10 @@ export function FilterPopover({ anchor, onClose, children }: FilterPopoverProps)
       unregister()
       document.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [onClose])
+  }, [anchor, onClose])
 
   return (
-    <div ref={rootRef} className="filter-popover" style={style} role="dialog">
+    <div ref={rootRef} className="filter-popover" style={style} role="dialog" aria-label={ariaLabel}>
       {children}
     </div>
   )
@@ -115,6 +128,9 @@ export interface SearchableListProps {
   onToggle: (id: number) => void
   /** Honest empty-list copy when rows is empty and not loading. */
   emptyCopy: string
+  /** Fetch failure copy; emptyCopy is reserved for successful empty results. */
+  loadError?: string
+  onRetry?: () => void
   /** Single-select dimension (folder, VAL-FLT-016): listbox is not multi-selectable. */
   singleSelect?: boolean
 }
@@ -133,12 +149,16 @@ export function SearchableList({
   checked,
   onToggle,
   emptyCopy,
+  loadError,
+  onRetry,
   singleSelect = false,
 }: SearchableListProps) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const listId = useId()
   const [scrollTop, setScrollTop] = useState(0)
   const [listHeight, setListHeight] = useState(0)
+  const [activeId, setActiveId] = useState<number | null>(null)
 
   // Auto-focus the search input on open (VAL-FLT-005).
   useEffect(() => {
@@ -174,6 +194,74 @@ export function SearchableList({
   const firstVisible = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - 4)
   const lastVisible = Math.min(rows.length, Math.ceil((scrollTop + listHeight) / ROW_HEIGHT) + 4)
   const visibleRows = loading ? [] : rows.slice(firstVisible, lastVisible)
+  const activeIndex = Math.max(0, rows.findIndex((row) => row.id === activeId))
+  const activeRow = rows[activeIndex] ?? null
+  const listEnabled = !loading && loadError === undefined && rows.length > 0
+
+  useEffect(() => {
+    setActiveId(rows[0]?.id ?? null)
+    if (listRef.current !== null) {
+      listRef.current.scrollTop = 0
+      setScrollTop(0)
+    }
+  }, [rows])
+
+  function moveActive(index: number): void {
+    const nextIndex = Math.max(0, Math.min(rows.length - 1, index))
+    const next = rows[nextIndex]
+    if (next === undefined) return
+    setActiveId(next.id)
+
+    const list = listRef.current
+    if (list === null) return
+    const top = nextIndex * ROW_HEIGHT
+    const bottom = top + ROW_HEIGHT
+    const nextScrollTop =
+      top < list.scrollTop
+        ? top
+        : bottom > list.scrollTop + list.clientHeight
+          ? bottom - list.clientHeight
+          : list.scrollTop
+    if (nextScrollTop !== list.scrollTop) {
+      list.scrollTop = nextScrollTop
+      setScrollTop(nextScrollTop)
+    }
+  }
+
+  function onListKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    if (!listEnabled) return
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        moveActive(activeIndex + 1)
+        break
+      case 'ArrowUp':
+        event.preventDefault()
+        moveActive(activeIndex - 1)
+        break
+      case 'PageDown':
+        event.preventDefault()
+        moveActive(activeIndex + Math.max(1, Math.floor(listHeight / ROW_HEIGHT) - 1))
+        break
+      case 'PageUp':
+        event.preventDefault()
+        moveActive(activeIndex - Math.max(1, Math.floor(listHeight / ROW_HEIGHT) - 1))
+        break
+      case 'Home':
+        event.preventDefault()
+        moveActive(0)
+        break
+      case 'End':
+        event.preventDefault()
+        moveActive(rows.length - 1)
+        break
+      case 'Enter':
+      case ' ':
+        event.preventDefault()
+        if (activeRow !== null) onToggle(activeRow.id)
+        break
+    }
+  }
 
   return (
     <div className="filter-popover-body">
@@ -182,17 +270,43 @@ export function SearchableList({
         className="filter-popover-search"
         type="text"
         aria-label={searchPlaceholder}
+        aria-controls={listId}
         placeholder={searchPlaceholder}
         value={search}
         onChange={(event) => onSearch(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' && listEnabled) {
+            event.preventDefault()
+            listRef.current?.focus()
+          }
+        }}
       />
-      <div ref={listRef} className="filter-popover-list" role="listbox" aria-multiselectable={!singleSelect}>
+      <div
+        id={listId}
+        ref={listRef}
+        className="filter-popover-list"
+        role={listEnabled ? 'listbox' : undefined}
+        aria-label={listEnabled ? searchPlaceholder.replace(/搜索$/, '') : undefined}
+        aria-multiselectable={listEnabled ? !singleSelect : undefined}
+        aria-activedescendant={listEnabled && activeRow !== null ? `${listId}-option-${activeRow.id}` : undefined}
+        tabIndex={listEnabled ? 0 : -1}
+        onKeyDown={onListKeyDown}
+      >
         {loading ? (
           <>
             <div className="filter-row-placeholder" />
             <div className="filter-row-placeholder" />
             <div className="filter-row-placeholder" />
           </>
+        ) : loadError !== undefined ? (
+          <div className="filter-popover-error" role="alert">
+            <span>{loadError}</span>
+            {onRetry !== undefined && (
+              <button type="button" onClick={onRetry}>
+                重试
+              </button>
+            )}
+          </div>
         ) : rows.length === 0 ? (
           <div className="filter-popover-empty">{emptyCopy}</div>
         ) : (
@@ -202,8 +316,10 @@ export function SearchableList({
                 key={row.id}
                 type="button"
                 role="option"
+                id={`${listId}-option-${row.id}`}
                 aria-selected={checked.has(row.id)}
-                className="filter-row"
+                tabIndex={-1}
+                className={`filter-row${firstVisible + index === activeIndex ? ' is-active' : ''}`}
                 style={{ top: (firstVisible + index) * ROW_HEIGHT }}
                 onClick={() => onToggle(row.id)}
               >

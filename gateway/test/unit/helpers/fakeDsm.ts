@@ -19,6 +19,11 @@ export type ScriptedStep =
       bytes: Buffer
       contentType?: string
       disposition?: string
+      contentLength?: string
+      contentRange?: string
+      acceptRanges?: string
+      etag?: string
+      lastModified?: string
       delayMs?: number
     }
   | { kind: 'throw'; error: unknown; delayMs?: number }
@@ -61,6 +66,11 @@ export function createTransportDouble(): TransportDouble {
         body: step.bytes,
         contentType: step.contentType,
         contentDisposition: step.disposition,
+        contentLength: step.contentLength,
+        contentRange: step.contentRange,
+        acceptRanges: step.acceptRanges,
+        etag: step.etag,
+        lastModified: step.lastModified,
       }
     }
     return {

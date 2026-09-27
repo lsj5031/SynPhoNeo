@@ -115,15 +115,17 @@ function CountSlot() {
 
 function DensitySwitch() {
   const density = useAppStore((state) => state.density)
+  const label = density === 120 ? '紧凑' : density === 160 ? '标准' : '宽松'
+  const accessibleLabel = `网格密度：${label}（${density}px）`
   return (
     <button
       type="button"
       className="density-switch"
-      aria-label="密度切换"
-      title="密度切换"
+      aria-label={accessibleLabel}
+      title={accessibleLabel}
       onClick={() => appActions.cycleDensity()}
     >
-      {density}
+      {label}
     </button>
   )
 }

@@ -1,3 +1,4 @@
+import { useGridViewport } from '../timeline/useGridViewport'
 import {
   useCallback,
   useEffect,
@@ -11,8 +12,8 @@ import {
 import { getCount, getItems } from '../../api/client'
 import type { Asset, Filter, Space } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
-import { consumeRestoreOffset, firstVisibleOffset, offsetToY, saveOffsetSoon } from '../../app/remember'
-import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
+import { consumeRestoreOffset, peekRestoreOffset, offsetToY } from '../../app/remember'
+import { clearFailureRecovery, isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 import { Lightbox } from '../lightbox/Lightbox'
 import type { EngineHooks } from '../timeline/engine'
 import { SparseListEngine } from '../timeline/engine'
@@ -60,14 +61,15 @@ function defaultCreateEngine(filterRef: RefObject<Filter>): SparseListEngine {
     {
       // ONE pseudo-bucket: the count call IS the bucket source (VAL-FOLDER-007
       // — the displayed count equals POST /api/count with folderId).
-      fetchBuckets: () => getCount(filterRef.current).then(({ total }) => [{ year: 0, month: 0, count: total }]),
+      fetchBuckets: (signal) => getCount(filterRef.current, signal).then(({ total }) => [{ year: 0, month: 0, count: total }]),
       fetchItems: (offset, limit, signal) =>
         getItems(filterRef.current, offset, limit, signal).then((page) => page.items),
+      onSuccess: () => clearFailureRecovery('folder-grid'),
       // Same failure lanes as the timeline grid (§7.7).
       shouldAutoRetry: (err) => !isBusyError(err) && !isSessionError(err),
       onError: (err) => {
         if (isBusyError(err) || isSessionError(err)) return
-        showFailureToast(() => holder.engine?.refillViewport())
+        showFailureToast(() => holder.engine?.refillViewport(), 'folder-grid')
       },
     } satisfies EngineHooks,
     { gap: GAP, header: HEADER },
@@ -132,7 +134,8 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
       engine.setMetrics(colsForWidth(el.clientWidth, appStore.getState().density), appStore.getState().density)
       engine.onScroll(el.scrollTop, el.clientHeight)
     }
-    if (filterRef.current !== null) engine.open(filterRef.current)
+    engine.setActive(appStore.getState().view === 'folder')
+    if (filterRef.current !== null) engine.open(filterRef.current, peekRestoreOffset('folder') ?? 0)
     const unsubscribe = engine.subscribe(() => storeTick())
     return () => {
       unsubscribe()
@@ -140,60 +143,7 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
     }
   }, [engine, scrollEl])
 
-  // THE single scroll listener (§6.1): rAF-coalesced into one update per frame.
-  useLayoutEffect(() => {
-    const el = scrollEl()
-    if (el === null) return
-    let frame: number | null = null
-    const onScroll = () => {
-      if (frame !== null) return
-      frame = requestAnimationFrame(() => {
-        frame = null
-        setScrollTop(el.scrollTop)
-        engine.onScroll(el.scrollTop, el.clientHeight)
-        // Remember-state (VAL-EX-002): persist the folder grid's
-        // first-visible offset, debounced.
-        const committed = engine.getLayout()
-        if (committed !== null) {
-          const first = firstVisibleOffset(committed, el.scrollTop, el.clientHeight)
-          if (first !== null) saveOffsetSoon('folder', first)
-        }
-      })
-    }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    const observer =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(() => {
-            setViewport({ width: el.clientWidth, height: el.clientHeight })
-          })
-    observer?.observe(el)
-    setViewport({ width: el.clientWidth, height: el.clientHeight })
-    return () => {
-      el.removeEventListener('scroll', onScroll)
-      if (frame !== null) cancelAnimationFrame(frame)
-      observer?.disconnect()
-    }
-  }, [engine, scrollEl])
-
-  // Density / width change — two-phase anchor preservation (§6.2 last line),
-  // identical to the timeline grid.
-  const [metricsTick, bumpMetrics] = useReducer((tick: number) => tick + 1, 0)
-  useLayoutEffect(() => {
-    const el = scrollEl()
-    if (el === null || viewport.width <= 0) return
-    engine.setMetrics(colsForWidth(viewport.width, density), density)
-    bumpMetrics()
-  }, [engine, density, viewport.width, scrollEl])
-
-  useLayoutEffect(() => {
-    const el = scrollEl()
-    if (el === null || viewport.width <= 0) return
-    void metricsTick // re-run after the phase-1 re-render commits the new height
-    el.scrollTop = engine.getScrollTop()
-    engine.onScroll(el.scrollTop, el.clientHeight)
-    setScrollTop(engine.getScrollTop())
-  }, [engine, metricsTick, viewport.width, scrollEl])
+  useGridViewport(engine, scrollEl, density, viewport, setViewport, setScrollTop, 'folder')
 
   // Folder switch or 含下级 toggle: abort + clear + re-pull + scroll to top.
   const firstFilterRun = useRef(true)
@@ -204,7 +154,7 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
       firstFilterRun.current = false
       return
     }
-    engine.setFilter(filter)
+    if (!engine.setFilter(filter)) return
     setOpenOffset(null)
     const el = scrollEl()
     if (el !== null) el.scrollTop = 0
@@ -215,10 +165,11 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
   // view round-trip (the ResizeObserver already covers it in modern browsers;
   // this guarantees the metrics + anchor restore run on switch-back).
   useEffect(() => {
+    engine.setActive(view === 'folder')
     if (view !== 'folder') return
     const el = scrollEl()
     if (el !== null) setViewport({ width: el.clientWidth, height: el.clientHeight })
-  }, [view, scrollEl])
+  }, [view, scrollEl, engine])
 
   const handleBroken = useCallback((asset: Asset) => {
     const mark = erroredAssets.current.get(asset.id)
@@ -303,11 +254,14 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
                   return (
                     <CellView
                       key={cell.offset}
-                      cell={cell}
-                      bucketIndex={bucketIndex}
-                      layout={layout}
-                      scrollTop={scrollTop}
-                      viewportHeight={viewport.height}
+                      offset={cell.offset}
+                      row={cell.row}
+                      col={cell.col}
+                      cellSize={layout.cell}
+                      gap={layout.gap}
+                      header={layout.header}
+                      prefetchBand={layout.top[bucketIndex] + layout.header + cell.row * (layout.cell + layout.gap) + layout.cell <= scrollTop || layout.top[bucketIndex] + layout.header + cell.row * (layout.cell + layout.gap) >= scrollTop + viewport.height}
+                      sessionEpoch={sessionEpoch}
                       asset={asset}
                       space={space}
                       broken={asset !== undefined && erroredAssets.current.get(asset.id) === asset}

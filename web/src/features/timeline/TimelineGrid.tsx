@@ -1,4 +1,6 @@
+import { colsForWidth, useGridViewport } from './useGridViewport'
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,11 +13,11 @@ import {
 import { getBuckets, getItems, thumbUrl } from '../../api/client'
 import type { Asset, Filter, Space } from '../../api/types'
 import { appActions, appStore, useAppStore } from '../../app/store'
-import { consumeRestoreOffset, firstVisibleOffset, offsetToY, saveOffsetSoon } from '../../app/remember'
+import { consumeRestoreOffset, peekRestoreOffset, offsetToY } from '../../app/remember'
 import { dismissFilterPopover } from '../filters/ChipBar'
 import { hasAnyCondition } from '../filters/conditions'
 import { BrokenIcon } from '../../ui/BrokenIcon'
-import { isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
+import { clearFailureRecovery, isBusyError, isSessionError, showFailureToast } from '../states/requestStates'
 import { AxisBar } from '../axis/AxisBar'
 import { Lightbox } from '../lightbox/Lightbox'
 import type { EngineHooks } from './engine'
@@ -74,9 +76,7 @@ function buildFilter(state: {
 }
 
 /** cols = floor(可用宽 / (格边 + gap)) (PRD §6.1); never below 1. */
-export function colsForWidth(width: number, cell: number): number {
-  return Math.max(1, Math.floor(width / (cell + GAP)))
-}
+export { colsForWidth } from './useGridViewport'
 
 /** Thumbnail tier (PRD §6.1): cell ≤ 200 → sm, else m. Never xl/original. */
 export function tierForCell(cell: number): 'sm' | 'm' {
@@ -92,6 +92,7 @@ function defaultCreateEngine(filterRef: RefObject<Filter>): SparseListEngine {
       fetchBuckets: (signal) => getBuckets(filterRef.current, signal),
       fetchItems: (offset, limit, signal) =>
         getItems(filterRef.current, offset, limit, signal).then((page) => page.items),
+      onSuccess: () => clearFailureRecovery('timeline'),
       // PRD §7.7 failure lanes (features/states): 503 (NAS busy) and 401
       // (re-login flow) never toast; everything else gets the engine's one
       // automatic retry and then the 「加载失败 · 重试」 toast. 重试 re-pulls
@@ -99,7 +100,7 @@ function defaultCreateEngine(filterRef: RefObject<Filter>): SparseListEngine {
       shouldAutoRetry: (err) => !isBusyError(err) && !isSessionError(err),
       onError: (err) => {
         if (isBusyError(err) || isSessionError(err)) return
-        showFailureToast(() => holder.engine?.refillViewport())
+        showFailureToast(() => holder.engine?.refillViewport(), 'timeline')
       },
     } satisfies EngineHooks,
     { gap: GAP, header: HEADER },
@@ -200,10 +201,11 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
       engine.setMetrics(colsForWidth(el.clientWidth, appStore.getState().density), appStore.getState().density)
       engine.onScroll(el.scrollTop, el.clientHeight)
     }
-    engine.open(filterRef.current)
+    engine.setActive(appStore.getState().view === 'timeline')
+    engine.open(filterRef.current, peekRestoreOffset('timeline') ?? 0)
     const unsubscribe = engine.subscribe(() => {
       storeTick()
-      syncTotalCount(engine)
+      if (appStore.getState().view === 'timeline') syncTotalCount(engine)
     })
     return () => {
       unsubscribe()
@@ -211,66 +213,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
     }
   }, [engine, scrollEl])
 
-  // THE single scroll listener (§6.1): rAF-coalesced into one update per frame.
-  useLayoutEffect(() => {
-    const el = scrollEl()
-    if (el === null) return
-    let frame: number | null = null
-    const onScroll = () => {
-      if (frame !== null) return
-      frame = requestAnimationFrame(() => {
-        frame = null
-        setScrollTop(el.scrollTop)
-        engine.onScroll(el.scrollTop, el.clientHeight)
-        // Remember-state (VAL-EX-001): persist the first-visible global
-        // offset, debounced — reload re-anchors here (restore below).
-        const committed = engine.getLayout()
-        if (committed !== null) {
-          const first = firstVisibleOffset(committed, el.scrollTop, el.clientHeight)
-          if (first !== null) saveOffsetSoon('timeline', first)
-        }
-      })
-    }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    // One container-level observer (not per-cell) feeds width/height changes.
-    const observer =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(() => {
-            setViewport({ width: el.clientWidth, height: el.clientHeight })
-          })
-    observer?.observe(el)
-    setViewport({ width: el.clientWidth, height: el.clientHeight })
-    return () => {
-      el.removeEventListener('scroll', onScroll)
-      if (frame !== null) cancelAnimationFrame(frame)
-      observer?.disconnect()
-    }
-  }, [engine, scrollEl])
-
-  // Density / width change (§6.2 last line) runs in two phases so the browser
-  // never clamps the anchored scroll position:
-  //   1. recompute the layout, then re-render — this commit carries the NEW
-  //      total height (the spacer below), and
-  //   2. move the container. Assigning scrollTop while the container still has
-  //      the old content height would clamp it (max = oldHeight − viewport)
-  //      and silently drop the anchor whenever the density grows the layout.
-  const [metricsTick, bumpMetrics] = useReducer((tick: number) => tick + 1, 0)
-  useLayoutEffect(() => {
-    const el = scrollEl()
-    if (el === null || viewport.width <= 0) return
-    engine.setMetrics(colsForWidth(viewport.width, density), density)
-    bumpMetrics()
-  }, [engine, density, viewport.width, scrollEl])
-
-  useLayoutEffect(() => {
-    const el = scrollEl()
-    if (el === null || viewport.width <= 0) return
-    void metricsTick // re-run after the phase-1 re-render commits the new height
-    el.scrollTop = engine.getScrollTop()
-    engine.onScroll(el.scrollTop, el.clientHeight)
-    setScrollTop(engine.getScrollTop())
-  }, [engine, metricsTick, viewport.width, scrollEl])
+  useGridViewport(engine, scrollEl, density, viewport, setViewport, setScrollTop, 'timeline')
 
   // Safety re-measure when the timeline pane becomes visible again after a
   // view round-trip (the ResizeObserver already covers it in modern browsers;
@@ -278,10 +221,12 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   // VAL-FOLDER-014 / VAL-CROSS-005).
   const view = useAppStore((state) => state.view)
   useEffect(() => {
+    engine.setActive(view === 'timeline')
     if (view !== 'timeline') return
+    syncTotalCount(engine)
     const el = scrollEl()
     if (el !== null) setViewport({ width: el.clientWidth, height: el.clientHeight })
-  }, [view, scrollEl])
+  }, [view, scrollEl, engine])
 
   // Filter change (§5.5): abort + clear cache + re-pull + scroll to top. The
   // first run is skipped — the mount effect's open(filter) already pulled.
@@ -292,7 +237,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
       firstFilterRun.current = false
       return
     }
-    engine.setFilter(filter)
+    if (!engine.setFilter(filter)) return
     setOpenOffset(null) // the lightbox never survives into a new result set (VAL-CROSS-014)
     const el = scrollEl()
     if (el !== null) el.scrollTop = 0
@@ -406,11 +351,14 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
               return (
                 <CellView
                   key={cell.offset}
-                  cell={cell}
-                  bucketIndex={bucketIndex}
-                  layout={layout}
-                  scrollTop={scrollTop}
-                  viewportHeight={viewport.height}
+                  offset={cell.offset}
+                  row={cell.row}
+                  col={cell.col}
+                  cellSize={layout.cell}
+                  gap={layout.gap}
+                  header={layout.header}
+                  prefetchBand={layout.top[bucketIndex] + layout.header + cell.row * (layout.cell + layout.gap) + layout.cell <= scrollTop || layout.top[bucketIndex] + layout.header + cell.row * (layout.cell + layout.gap) >= scrollTop + viewport.height}
+                  sessionEpoch={sessionEpoch}
                   asset={asset}
                   space={space}
                   broken={asset !== undefined && erroredAssets.current.get(asset.id) === asset}
@@ -438,16 +386,19 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
 }
 /** 「约 N 项」: the bucket sum IS the result-set total (exact, same filter). */
 function syncTotalCount(engine: SparseListEngine): void {
-  const total = engine.getTotalItems()
+  const total = engine.getLayout()?.totalItems ?? null
   if (appStore.getState().totalCount !== total) appActions.setTotalCount(total)
 }
 
 interface CellViewProps {
-  bucketIndex: number
-  layout: NonNullable<ReturnType<SparseListEngine['getLayout']>>
-  scrollTop: number
-  viewportHeight: number
-  cell: { offset: number; row: number; col: number }
+  offset: number
+  row: number
+  col: number
+  cellSize: number
+  gap: number
+  header: number
+  prefetchBand: boolean
+  sessionEpoch: number
   asset: Asset | undefined
   /** NAS space the cell's thumb URL must resolve in (audit issue 3). */
   space: Space
@@ -457,26 +408,22 @@ interface CellViewProps {
 }
 
 /** Shared grid cell (timeline sections + the folder grid) — PRD §6.1/§7.5. */
-export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell, asset, space, broken, onBroken, onOpen }: CellViewProps) {
-  const cellSize = layout.cell
-  const step = layout.cell + layout.gap
+export const CellView = memo(function CellView({ offset, row, col, cellSize, gap, header, prefetchBand, asset, space, broken, onBroken, onOpen }: CellViewProps) {
+  const step = cellSize + gap
   const style = {
-    top: layout.header + cell.row * step,
-    left: cell.col * step,
+    top: header + row * step,
+    left: col * step,
     width: cellSize,
     height: cellSize,
   }
 
   // Page not loaded yet → pure placeholder (§7.5 首屏占位, no skeleton).
   if (asset === undefined) {
-    return <div className="grid-cell is-placeholder" style={style} data-offset={cell.offset} />
+    return <div className="grid-cell is-placeholder" style={style} data-offset={offset} />
   }
 
   const tier = tierForCell(cellSize)
   const ready = asset.thumb[tier]
-  // In-viewport cells load first; the ±1-screen prefetch band is low priority.
-  const y = layout.top[bucketIndex] + layout.header + cell.row * step
-  const prefetchBand = y < scrollTop || y >= scrollTop + viewportHeight
 
   return (
     <button
@@ -485,7 +432,7 @@ export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell,
       style={style}
       data-asset-id={asset.id}
       data-asset-type={asset.type}
-      onClick={onOpen !== undefined ? () => onOpen(asset, cell.offset) : undefined}
+      onClick={onOpen !== undefined ? () => onOpen(asset, offset) : undefined}
     >
       {broken ? (
         <span className="cell-broken">
@@ -509,7 +456,7 @@ export function CellView({ bucketIndex, layout, scrollTop, viewportHeight, cell,
       )}
     </button>
   )
-}
+})
 
 /** Duration badge copy (PRD §7.5): seconds → `0:10` / `1:02:03` over an hour. */
 export function formatDuration(seconds: number): string {

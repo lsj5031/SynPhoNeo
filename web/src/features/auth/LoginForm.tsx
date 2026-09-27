@@ -104,11 +104,12 @@ export function LoginForm({ title, initialAccount = '', focusOnMount = false, on
           type="text"
           autoComplete="username"
           defaultValue={initialAccount}
+          required
         />
       </label>
       <label className="login-field">
         <span>密码</span>
-        <input ref={passwordInputRef} type="password" autoComplete="current-password" />
+        <input ref={passwordInputRef} type="password" autoComplete="current-password" required />
       </label>
       {otpRequired && (
         <label className="login-field">
@@ -117,6 +118,7 @@ export function LoginForm({ title, initialAccount = '', focusOnMount = false, on
             ref={otpInputRef}
             type="password"
             autoComplete="one-time-code"
+            required
           />
         </label>
       )}
@@ -134,12 +136,12 @@ export function LoginForm({ title, initialAccount = '', focusOnMount = false, on
         </p>
       )}
       <button type="submit" className="login-submit" disabled={submitting}>
-        登录
+        {submitting ? '登录中…' : '登录'}
       </button>
       {/* Non-editable confirmation of the gateway's NAS_URL (PRD §5.1 #1,
           decision D17). The inner span carries exactly the address. */}
       <p className="nas-address">
-        <span className="nas-address-label">NAS 地址</span>
+        <span className="nas-address-label">NAS 地址：</span>
         <span className="nas-address-value">{nasUrl ?? '…'}</span>
       </p>
     </form>

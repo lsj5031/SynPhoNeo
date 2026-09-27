@@ -6,6 +6,7 @@ import { SparseListEngine } from '../../../../src/features/timeline/engine'
 import { GAP, HEADER, PAGE_SIZE } from '../../../../src/features/timeline/layout'
 import { Lightbox } from '../../../../src/features/lightbox/Lightbox'
 import { clearExifCache } from '../../../../src/features/lightbox/exifCache'
+import { appStore } from '../../../../src/app/store'
 import { useGlobalKeys } from '../../../../src/app/useGlobalKeys'
 import type { Asset, Bucket, Filter } from '../../../../src/api/types'
 import { makeAssets } from '../timeline/fixtures'
@@ -46,15 +47,19 @@ const buckets: Bucket[] = [{ year: 2024, month: 1, count: 400 }]
 
 class FakeImage {
   src = ''
+  fetchPriority = 'auto'
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  decode = vi.fn(() => Promise.resolve())
 }
 
 /** Stubs the global Image so xl preloads are observable (jsdom never loads). */
 function stubImage(): FakeImage[] {
   const created: FakeImage[] = []
-  const Ctor = class {
-    src = ''
+  const Ctor = class extends FakeImage {
     constructor() {
-      created.push(this as unknown as FakeImage)
+      super()
+      created.push(this)
     }
   }
   vi.stubGlobal('Image', Ctor)
@@ -62,6 +67,7 @@ function stubImage(): FakeImage[] {
 }
 
 interface Harness {
+  engine: SparseListEngine
   itemCalls: { offset: number; limit: number }[]
   onClose: ReturnType<typeof vi.fn>
 }
@@ -70,6 +76,9 @@ async function mountLightbox(options: {
   initialOffset?: number
   assetsForPage?: (offset: number, limit: number) => Asset[]
   exifImpl?: (id: number) => Promise<Record<string, string>>
+  fetchBuckets?: () => Promise<Bucket[]>
+  fetchItems?: (offset: number, limit: number) => Promise<Asset[]>
+  shouldAutoRetry?: () => boolean
 } = {}): Promise<Harness> {
   const { initialOffset = 0, assetsForPage = (offset, limit) => allReady(makeAssets(offset, limit)), exifImpl } = options
   // Default: the item has no EXIF (a rejected 404 fetch) unless overridden.
@@ -77,14 +86,16 @@ async function mountLightbox(options: {
   const itemCalls: { offset: number; limit: number }[] = []
   const engine = new SparseListEngine(
     {
-      fetchBuckets: () => Promise.resolve(buckets),
+      fetchBuckets: options.fetchBuckets ?? (() => Promise.resolve(buckets)),
+      shouldAutoRetry: options.shouldAutoRetry,
       fetchItems: (offset, limit) => {
         itemCalls.push({ offset, limit })
-        return Promise.resolve(assetsForPage(offset, limit))
+        return options.fetchItems?.(offset, limit) ?? Promise.resolve(assetsForPage(offset, limit))
       },
     },
     { gap: GAP, header: HEADER },
   )
+  engines.push(engine)
   engine.open(fullFilter)
   await act(async () => {
     // Real timers (waitFor needs them): settle window + trailing microtasks.
@@ -101,7 +112,7 @@ async function mountLightbox(options: {
   }
   render(<Harness />)
   await waitFor(() => expect(document.querySelector('.lightbox')).toBeTruthy())
-  return { itemCalls, onClose }
+  return { itemCalls, onClose, engine }
 }
 
 function xlImg(): HTMLImageElement {
@@ -118,19 +129,61 @@ function exifEl(): HTMLElement | null {
   return document.querySelector('.lightbox-exif')
 }
 
+const engines: SparseListEngine[] = []
 beforeEach(() => {
+  appStore.setState(() => ({ density: 160, space: 'personal', accountName: 'test-account', authenticated: true }))
   clearExifCache()
   exifMock.mockReset()
 })
 afterEach(() => {
   cleanup()
+  for (const engine of engines.splice(0)) engine.close()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 /** jsdom resolves img.src against its base URL — assert on the pathname. */
 function srcPath(img: HTMLImageElement): string {
   return new URL(img.src).pathname
 }
+
+describe('slideshow', () => {
+  it('waits for image readiness, advances at the chosen interval, and pauses on manual navigation', async () => {
+    await mountLightbox()
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(document.querySelector('[aria-label="播放幻灯片"]')!)
+      await act(async () => { vi.advanceTimersByTime(6000) })
+      expect(srcPath(smImg()!)).toBe('/api/thumb/0/0_0/sm')
+      fireEvent.load(smImg()!)
+      await act(async () => { vi.advanceTimersByTime(4999) })
+      expect(srcPath(smImg()!)).toBe('/api/thumb/0/0_0/sm')
+      await act(async () => { vi.advanceTimersByTime(1) })
+      expect(srcPath(smImg()!)).toBe('/api/thumb/1/1_0/sm')
+      fireEvent.keyDown(window, { key: 'ArrowRight' })
+      expect(document.querySelector('[aria-label="播放幻灯片"]')).toBeTruthy()
+      expect(srcPath(smImg()!)).toBe('/api/thumb/2/2_0/sm')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('stops at the end, repeats only when selected, and pauses when hidden', async () => {
+    await mountLightbox({ initialOffset: 399 })
+    vi.useFakeTimers()
+    try {
+      fireEvent.load(smImg()!)
+      fireEvent.keyDown(window, { key: ' ' })
+      await act(async () => { vi.advanceTimersByTime(5000) })
+      expect(document.querySelector('[aria-label="播放幻灯片"]')).toBeTruthy()
+      fireEvent.click(document.querySelector('.lightbox-playback input')!)
+      fireEvent.keyDown(window, { key: ' ' })
+      await act(async () => { vi.advanceTimersByTime(5000) })
+      expect(document.querySelector('.lightbox-count')?.textContent).toBe('1 / 400')
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+      expect(document.querySelector('[aria-label="播放幻灯片"]')).toBeTruthy()
+    } finally { vi.restoreAllMocks(); vi.useRealTimers() }
+  })
+})
 
 describe('open — sm first, xl swap, no original request (VAL-LB-001)', () => {
   it('renders the black overlay with the sm underlay and the xl swap target', async () => {
@@ -139,13 +192,33 @@ describe('open — sm first, xl swap, no original request (VAL-LB-001)', () => {
     await waitFor(() => expect(smImg()).toBeTruthy())
     const sm = smImg() as HTMLImageElement
     expect(srcPath(sm)).toBe('/api/thumb/0/0_0/sm')
-    await waitFor(() => expect(xlImg()).toBeTruthy()) // xl mounts at the nav settle
+    expect(xlImg()).toBeTruthy() // initial XL starts before the settle window
+    expect(xlImg().getAttribute('fetchpriority')).toBe('high')
     const xl = xlImg()
     expect(srcPath(xl)).toBe('/api/thumb/0/0_0/xl')
     // sm visible immediately; xl hidden until its load event (the swap).
     expect(xl.hidden).toBe(true)
+    expect(sm.hidden).toBe(false)
     fireEvent.load(xl)
     expect(xl.hidden).toBe(false)
+    expect(sm.hidden).toBe(true)
+    fireEvent.error(xl)
+    expect(xl.hidden).toBe(true)
+    expect(sm.hidden).toBe(false)
+  })
+
+  it('retains the outgoing photo until the next preview loads', async () => {
+    await mountLightbox()
+    await waitFor(() => expect(smImg()).toBeTruthy())
+    fireEvent.load(smImg() as HTMLImageElement)
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await waitFor(() => expect(srcPath(smImg() as HTMLImageElement)).toBe('/api/thumb/1/1_0/sm'))
+    const outgoing = document.querySelector('.lightbox-previous') as HTMLImageElement
+    expect(srcPath(outgoing)).toBe('/api/thumb/0/0_0/sm')
+    expect(outgoing.classList.contains('is-fading')).toBe(false)
+    fireEvent.load(smImg() as HTMLImageElement)
+    expect(outgoing.classList.contains('is-fading')).toBe(true)
+    await waitFor(() => expect(document.querySelector('.lightbox-previous')).toBeNull())
   })
 
   it('never fetches the original for viewing (zero /api/original requests)', async () => {
@@ -304,7 +377,7 @@ describe('±2 neighbor preload (VAL-LB-009/010)', () => {
   it('preloads xl for exactly the ±2 neighbors, none beyond', async () => {
     const created = stubImage()
     await mountLightbox({ initialOffset: 5 })
-    const srcs = (): string[] => created.map((img) => img.src)
+    const srcs = (): string[] => created.map((img) => new URL(img.src, window.location.origin).pathname)
     await waitFor(() => expect(srcs()).toHaveLength(4))
     expect(srcs()).toContain('/api/thumb/3/3_0/xl')
     expect(srcs()).toContain('/api/thumb/4/4_0/xl')
@@ -346,10 +419,11 @@ describe('chrome (VAL-LB-011/012)', () => {
     expect(arrows.classList.contains('is-hidden')).toBe(false)
   }, 10_000)
 
-  it('the ONLY animation is the 120ms open fade, reduced-motion aware', () => {
+  it('opening and photo transitions respect reduced motion', () => {
     expect(LIGHTBOX_CSS).toMatch(/animation:\s*lightbox-fade 120ms/)
     expect(LIGHTBOX_CSS).toMatch(/@media \(prefers-reduced-motion: reduce\)/)
-    expect(LIGHTBOX_CSS).not.toMatch(/transition:/)
+    expect(LIGHTBOX_CSS).toMatch(/transition: opacity 180ms ease-out/)
+    expect(LIGHTBOX_CSS).toMatch(/\.lightbox-previous \{ transition: none; \}/)
   })
 })
 
@@ -410,6 +484,22 @@ describe('video lightbox (VAL-LB-014/015/019, video-live)', () => {
     }))
   }
 
+  it('advances only when a playing video ends and pauses on a media error', async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    try {
+      await mountLightbox({ assetsForPage: videoAssets })
+      fireEvent.click(document.querySelector('[aria-label="播放幻灯片"]')!)
+      expect(play).toHaveBeenCalled()
+      fireEvent.ended(document.querySelector('video')!)
+      expect(document.querySelector('.lightbox-count')?.textContent).toBe('2 / 400')
+      fireEvent.error(document.querySelector('video')!)
+      expect(document.querySelector('[aria-label="播放幻灯片"]')?.hasAttribute('disabled')).toBe(true)
+      expect(document.querySelector('.lightbox-playback [role="status"]')?.textContent).toContain('加载失败')
+      expect(pause).toHaveBeenCalled()
+    } finally { play.mockRestore(); pause.mockRestore() }
+  })
+
   it('renders a gateway-streamed <video> with autoplay instead of the image stack (VAL-LB-014)', async () => {
     await mountLightbox({ assetsForPage: videoAssets })
     await waitFor(() => expect(document.querySelector('.lightbox-video')).toBeTruthy())
@@ -419,7 +509,7 @@ describe('video lightbox (VAL-LB-014/015/019, video-live)', () => {
     expect(new URL(video.src).pathname).toBe('/api/video/0')
     expect(video.autoplay).toBe(true)
     expect(video.muted).toBe(true)
-    expect(video.loop).toBe(true)
+    expect(video.loop).toBe(false)
     // No sm/xl img stack for videos — the media branch replaces it.
     expect(smImg()).toBeNull()
     expect(document.querySelector('.lightbox-img-xl')).toBeNull()
@@ -478,5 +568,268 @@ describe('video lightbox (VAL-LB-014/015/019, video-live)', () => {
     fireEvent.keyDown(window, { key: 'ArrowRight' })
     await waitFor(() => expect(document.querySelector('.lightbox-img-xl')).toBeTruthy())
     expect(document.querySelector('.lightbox-video')).toBeNull()
+  })
+})
+
+
+describe('navigation scheduling budgets', () => {
+  it('returns to a displayed cached XL immediately even inside the repeat window', async () => {
+    await mountLightbox()
+    fireEvent.load(xlImg())
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    fireEvent.load(xlImg())
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(srcPath(xlImg())).toBe('/api/thumb/0/0_0/xl')
+    expect(xlImg().hidden).toBe(false)
+  })
+
+  it('pauses on a selected page failure and allows a retry', async () => {
+    const h = await mountLightbox({ initialOffset: 199 })
+    const original = h.engine.ensurePage.bind(h.engine)
+    vi.spyOn(h.engine, 'ensurePage').mockRejectedValueOnce(new Error('page failed'))
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await waitFor(() => expect(document.querySelector('.lightbox-playback [role="status"]')).toBeTruthy())
+    vi.mocked(h.engine.ensurePage).mockImplementation(original)
+    fireEvent.click([...document.querySelectorAll('button')].find(button => button.textContent === '重试')!)
+    await waitFor(() => expect(srcPath(xlImg())).toBe('/api/thumb/200/200_0/xl'))
+    expect(document.querySelector('.lightbox-playback [role="status"]')).toBeNull()
+  })
+
+  it('uses the grid m preview at large density and starts isolated XL navigation immediately', async () => {
+    appStore.setState(() => ({ density: 240 }))
+    await mountLightbox()
+    expect(srcPath(smImg()!)).toBe('/api/thumb/0/0_0/m')
+    expect(srcPath(xlImg())).toBe('/api/thumb/0/0_0/xl')
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(srcPath(xlImg())).toBe('/api/thumb/1/1_0/xl')
+  })
+
+  it('retains overlapping low-priority preloads and immediately displays decoded neighbors during repeat', async () => {
+    const created = stubImage()
+    await mountLightbox({ initialOffset: 5 })
+    await waitFor(() => expect(created).toHaveLength(4))
+    expect(created.map(image => new URL(image.src, location.origin).pathname)).toEqual([
+      '/api/thumb/6/6_0/xl', '/api/thumb/7/7_0/xl', '/api/thumb/4/4_0/xl', '/api/thumb/3/3_0/xl',
+    ])
+    expect(created.every(image => image.fetchPriority === 'low')).toBe(true)
+    await act(async () => { for (const image of created) image.onload?.() })
+    fireEvent.keyDown(window, { key: 'ArrowRight', repeat: true })
+    expect(srcPath(xlImg())).toBe('/api/thumb/6/6_0/xl')
+    expect(xlImg().hidden).toBe(false)
+    expect(created[0]!.fetchPriority).toBe('high')
+    await waitFor(() => expect(created).toHaveLength(6))
+    expect(created[1]!.src).toContain('/api/thumb/7/')
+    expect(created[2]!.src).toContain('/api/thumb/4/')
+    expect(created[3]!.src).toBe('')
+    expect(created.filter(image => image.src)).toHaveLength(5)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(created.every(image => image.src === '' && image.onload === null)).toBe(true)
+  })
+
+  it('bounds rapid-repeat XL/EXIF/preload work and cancels the pending settle on close', async () => {
+    const created = stubImage()
+    await mountLightbox()
+    vi.useFakeTimers()
+    try {
+      for (let i = 0; i < 30; i++) {
+        fireEvent.keyDown(window, { key: 'ArrowRight', repeat: true })
+        expect(document.querySelector('.lightbox-img-xl')).toBeNull()
+        await act(async () => { vi.advanceTimersByTime(20) })
+      }
+      expect(created).toHaveLength(0)
+      expect(exifMock).not.toHaveBeenCalled()
+      expect(srcPath(smImg()!)).toBe('/api/thumb/30/30_0/sm')
+      fireEvent.keyDown(window, { key: 'Escape' })
+      await act(async () => { vi.advanceTimersByTime(1000) })
+      expect(created).toHaveLength(0)
+      expect(exifMock).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('prepares one edge page while idle and slideshow crosses without another metadata request', async () => {
+    const created = stubImage()
+    const h = await mountLightbox({ initialOffset: 199 })
+    await waitFor(() => expect(h.itemCalls.filter(call => call.offset === 200)).toHaveLength(1))
+    await waitFor(() => expect(created.some(image => image.src.includes('/api/thumb/200/'))).toBe(true))
+    vi.useFakeTimers()
+    try {
+      fireEvent.load(xlImg())
+      fireEvent.click(document.querySelector('[aria-label="播放幻灯片"]')!)
+      await act(async () => { vi.advanceTimersByTime(5000) })
+      expect(srcPath(xlImg())).toBe('/api/thumb/200/200_0/xl')
+      expect(h.itemCalls.filter(call => call.offset === 200)).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not start neighbor downloads when an edge page arrives after close', async () => {
+    const created = stubImage()
+    const h = await mountLightbox({ initialOffset: 199 })
+    let resolvePage!: (assets: Asset[]) => void
+    const ensure = vi.spyOn(h.engine, 'ensurePage').mockImplementation(() => new Promise(resolve => { resolvePage = resolve }))
+    await waitFor(() => expect(ensure).toHaveBeenCalledWith(1))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    const count = created.length
+    await act(async () => { resolvePage(allReady(makeAssets(200, 200))) })
+    expect(created).toHaveLength(count)
+    expect(created.every(image => image.src === '')).toBe(true)
+  })
+
+  it('clears displayed EXIF and discards pending results when the session changes', async () => {
+    let resolveOld!: (map: Record<string, string>) => void
+    exifMock.mockReset()
+    await mountLightbox({ exifImpl: () => new Promise(resolve => { resolveOld = resolve }) })
+    await waitFor(() => expect(exifMock).toHaveBeenCalledTimes(1))
+    const previous = resolveOld
+    act(() => { appStore.setState(state => ({ sessionEpoch: state.sessionEpoch + 1 })) })
+    await act(async () => { previous({ Manufacturer: 'Old session' }) })
+    expect(exifEl()).toBeNull()
+    await waitFor(() => expect(exifMock).toHaveBeenCalledTimes(2))
+    await act(async () => { resolveOld({ Manufacturer: 'Current session' }) })
+    expect(exifEl()?.textContent).toContain('Current session')
+  })
+
+  it('prepares the previous page after reverse navigation near its edge', async () => {
+    const h = await mountLightbox({ initialOffset: 202 })
+    const getPage = h.engine.getPage.bind(h.engine)
+    vi.spyOn(h.engine, 'getPage').mockImplementation(page => page === 0 ? undefined : getPage(page))
+    const ensure = vi.spyOn(h.engine, 'ensurePage')
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    await waitFor(() => expect(ensure).toHaveBeenCalledWith(0))
+    expect(ensure.mock.calls.filter(([page]) => page === 0)).toHaveLength(1)
+  })
+
+  it('ignores failed speculative pages and stale selected-page failures', async () => {
+    let rejectPage!: (reason: Error) => void
+    const h = await mountLightbox({ initialOffset: 199 })
+    vi.spyOn(h.engine, 'ensurePage').mockImplementation(page => page === 1
+      ? new Promise((_resolve, reject) => { rejectPage = reject })
+      : Promise.resolve(h.engine.getPage(page) ?? []))
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    await act(async () => { rejectPage(new Error('late page failure')) })
+    expect(document.querySelector('.lightbox-playback [role="status"]')).toBeNull()
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 270)) })
+    await act(async () => { rejectPage(new Error('speculation failed')) })
+    expect(document.querySelector('.lightbox-playback [role="status"]')).toBeNull()
+  })
+
+  it('discarded EXIF cannot replace the current item after navigation', async () => {
+    let resolveOld!: (map: Record<string, string>) => void
+    await mountLightbox({ exifImpl: id => id === 0
+      ? new Promise(resolve => { resolveOld = resolve })
+      : Promise.resolve({ Manufacturer: 'Current camera' }) })
+    await waitFor(() => expect(exifMock).toHaveBeenCalledWith(0))
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await waitFor(() => expect(exifEl()?.textContent).toContain('Current camera'))
+    await act(async () => { resolveOld({ Manufacturer: 'Old camera' }) })
+    expect(exifEl()?.textContent).toContain('Current camera')
+  })
+})
+
+
+describe('lightbox visibility and session lifecycle', () => {
+  it('restores an aborted selected page on return, once, outside the grid viewport', async () => {
+    let resolveAborted!: (assets: Asset[]) => void
+    let pageLoads = 0
+    const h = await mountLightbox({ initialOffset: 199, fetchItems: (offset, limit) => {
+      if (offset === 200 && ++pageLoads === 1) return new Promise(resolve => { resolveAborted = resolve })
+      return Promise.resolve(allReady(makeAssets(offset, limit)))
+    } })
+    const ensure = vi.spyOn(h.engine, 'ensurePage')
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await waitFor(() => expect(pageLoads).toBe(1))
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await act(async () => { fireEvent(document, new Event('visibilitychange')) })
+    expect(h.engine.getPage(1)).toBeUndefined()
+    hidden.mockReturnValue(false)
+    visibility.mockReturnValue('visible')
+    await act(async () => { fireEvent(document, new Event('visibilitychange')) })
+    await waitFor(() => expect(srcPath(xlImg())).toBe('/api/thumb/200/200_0/xl'))
+    expect(pageLoads).toBe(2)
+    expect(document.querySelector('.lightbox-count')?.textContent).toBe('201 / 400')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(ensure.mock.calls.filter(([page]) => page === 1)).toHaveLength(2)
+    await act(async () => { resolveAborted(allReady(makeAssets(200, 200))) })
+    expect(srcPath(xlImg())).toBe('/api/thumb/200/200_0/xl')
+    expect(document.querySelector('.lightbox-playback [role="status"]')).toBeNull()
+  })
+
+  it('preserves navigation 10 → 25 across inline re-login and clears old media/EXIF state', async () => {
+    const preloads = stubImage()
+    await mountLightbox({ initialOffset: 10, exifImpl: () => Promise.resolve({ Model: 'Before re-login' }) })
+    for (let i = 0; i < 15; i++) fireEvent.keyDown(window, { key: 'ArrowRight', repeat: true })
+    await waitFor(() => expect(exifEl()?.textContent).toContain('Before re-login'))
+    fireEvent.load(xlImg())
+    const oldPreloads = [...preloads]
+    exifMock.mockResolvedValue({ Model: 'After re-login' })
+    act(() => { appStore.setState(state => ({ sessionEpoch: state.sessionEpoch + 1 })) })
+    expect(srcPath(xlImg())).toBe('/api/thumb/25/25_0/xl')
+    expect(document.querySelector('.lightbox-count')?.textContent).toBe('26 / 400')
+    expect(xlImg().hidden).toBe(true)
+    expect(exifEl()).toBeNull()
+    expect(oldPreloads.every(image => image.src === '')).toBe(true)
+    await waitFor(() => expect(exifEl()?.textContent).toContain('After re-login'))
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(srcPath(xlImg())).toBe('/api/thumb/26/26_0/xl')
+  })
+
+  it.each(['account', 'space', 'logout'] as const)('closes and clears old media on %s change', async change => {
+    const preloads = stubImage()
+    const h = await mountLightbox({ initialOffset: 10 })
+    await waitFor(() => expect(preloads).toHaveLength(4))
+    act(() => {
+      if (change === 'account') appStore.setState(() => ({ accountName: 'other-account' }))
+      else if (change === 'space') appStore.setState(() => ({ space: 'shared' }))
+      else appStore.setState(() => ({ authenticated: false }))
+    })
+    expect(h.onClose).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.lightbox')).toBeNull()
+    expect(preloads.every(image => image.src === '')).toBe(true)
+  })
+})
+
+
+describe('selected demand across stale bucket refresh', () => {
+  it.each([false, true])('restores offset 400 after 1000 → 1001 refresh; terminal failure=%s', async fail => {
+    let bucketReads = 0
+    let resolveRefresh!: (buckets: Bucket[]) => void
+    let selectedReads = 0
+    const h = await mountLightbox({ initialOffset: 400,
+      fetchBuckets: () => ++bucketReads === 1
+        ? Promise.resolve([{ year: 2024, month: 1, count: 1000 }])
+        : new Promise(resolve => { resolveRefresh = resolve }),
+      shouldAutoRetry: () => false,
+      fetchItems: (offset, limit) => {
+        if (offset !== 400) return Promise.resolve(allReady(makeAssets(offset, limit)))
+        selectedReads++
+        if (selectedReads < 3) return new Promise(() => {})
+        return fail ? Promise.reject(new Error('terminal page failure')) : Promise.resolve(allReady(makeAssets(offset, limit)))
+      },
+    })
+    await waitFor(() => expect(selectedReads).toBe(1))
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await act(async () => { fireEvent(document, new Event('visibilitychange')) })
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+    hidden.mockReturnValue(false)
+    visibility.mockReturnValue('visible')
+    await act(async () => { fireEvent(document, new Event('visibilitychange')) })
+    await waitFor(() => expect(selectedReads).toBe(2))
+    expect(h.engine.getPage(2)).toBeUndefined()
+    await act(async () => { resolveRefresh([{ year: 2024, month: 1, count: 1001 }]) })
+    await waitFor(() => expect(selectedReads).toBe(3))
+    if (fail) {
+      await waitFor(() => expect(document.querySelector('.lightbox-playback [role="status"]')).toBeTruthy())
+      // Another page notification and settle timers cannot turn failure into a loop.
+      await act(async () => { await h.engine.ensurePage(1) })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+      expect(selectedReads).toBe(3)
+    } else {
+      await waitFor(() => expect(srcPath(xlImg())).toBe('/api/thumb/400/400_0/xl'))
+      expect(h.engine.getPage(2)?.[0]?.id).toBe(400)
+      expect(document.querySelector('.lightbox-count')?.textContent).toBe('401 / 1001')
+    }
   })
 })

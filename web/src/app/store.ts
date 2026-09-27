@@ -3,6 +3,8 @@ import type { Facets, Space } from '../api/types'
 import { createStore } from './createStore'
 import { clearRemembered, loadRemembered } from './remember'
 import { clearSessionHint, readSessionHint, writeSessionHint } from '../features/auth/sessionHint'
+import { clearFacetsCache } from '../features/filters/facetsCache'
+import { invalidateCacheNamespace } from '../api/client'
 import { dismissToast } from '../ui/Toast'
 
 /**
@@ -176,7 +178,11 @@ export const appActions = {
     dimension: 'albumIds' | 'personIds' | 'cameraIds' | 'lensIds' | 'tagIds' | 'ratings',
     ids: number[],
   ): void {
-    store.setState(() => ({ [dimension]: ids }))
+    store.setState((prev) => {
+      const next = [...new Set(ids)]
+      const same = prev[dimension].length === next.length && prev[dimension].every((id) => next.includes(id))
+      return same ? {} : { [dimension]: next }
+    })
   },
   setDateRange(dateFrom: number | null, dateTo: number | null): void {
     store.setState(() => ({ dateFrom, dateTo }))
@@ -195,13 +201,13 @@ export const appActions = {
   },
   /** 「清空」/「清空筛选」: drop every condition AND the keyword (PRD §7.3). */
   clearConditions(): void {
-    store.setState(() => ({
-      albumIds: [],
-      personIds: [],
-      cameraIds: [],
-      lensIds: [],
-      tagIds: [],
-      ratings: [],
+    store.setState((prev) => ({
+      albumIds: prev.albumIds.length ? [] : prev.albumIds,
+      personIds: prev.personIds.length ? [] : prev.personIds,
+      cameraIds: prev.cameraIds.length ? [] : prev.cameraIds,
+      lensIds: prev.lensIds.length ? [] : prev.lensIds,
+      tagIds: prev.tagIds.length ? [] : prev.tagIds,
+      ratings: prev.ratings.length ? [] : prev.ratings,
       dateFrom: null,
       dateTo: null,
       folderId: null,
@@ -229,9 +235,10 @@ export const appActions = {
     reconciled = true
     const keepKnown = (key: 'person' | 'album' | 'camera' | 'lens' | 'tag', ids: number[]): number[] => {
       const entries = (facets as unknown as Record<string, unknown>)[key]
-      if (!Array.isArray(entries)) return [] // key hidden (e.g. D31 album) — drop all
+      if (!Array.isArray(entries)) return ids.length === 0 ? ids : [] // key hidden (e.g. D31 album) — drop all
       const known = new Set(entries.map((entry) => (entry as { id: number }).id))
-      return ids.filter((id) => known.has(id))
+      const next = ids.filter((id) => known.has(id))
+      return next.length === ids.length ? ids : next
     }
     store.setState((prev) => ({
       personIds: keepKnown('person', prev.personIds),
@@ -256,6 +263,7 @@ export const appActions = {
    * Every false transition clears the hint so a stale flag never lingers.
    */
   setAuthenticated(authenticated: boolean): void {
+    invalidateCacheNamespace()
     if (authenticated) writeSessionHint()
     else clearSessionHint()
     store.setState(() => ({ authenticated }))
@@ -268,6 +276,8 @@ export const appActions = {
    * the login page (VAL-AUTH-025 — clean teardown, no stuck UI).
    */
   signOut(): void {
+    reconciled = false
+    clearFacetsCache()
     appActions.setAccountName(null)
     appActions.setAuthenticated(false)
     dismissToast()
@@ -304,6 +314,7 @@ export const appActions = {
   },
   /** Re-login succeeded: the grid retries session-failure broken thumbs once. */
   bumpSessionEpoch(): void {
+    invalidateCacheNamespace()
     store.setState((prev) => ({ sessionEpoch: prev.sessionEpoch + 1 }))
   },
 }

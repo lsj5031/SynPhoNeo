@@ -2,7 +2,13 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../../src/api/client'
 import { dismissToast, ToastHost } from '../../../../src/ui/Toast'
-import { isBusyError, isSessionError, showFailureToast } from '../../../../src/features/states/requestStates'
+import {
+  clearFailureRecovery,
+  FailureRecovery,
+  isBusyError,
+  isSessionError,
+  showFailureToast,
+} from '../../../../src/features/states/requestStates'
 
 /**
  * PRD §7.7 failure-state policy (web-states): the request-failure toast
@@ -32,6 +38,7 @@ describe('failure toast 「加载失败 · 重试」 (VAL-UI-008)', () => {
   afterEach(() => {
     cleanup()
     dismissToast()
+    clearFailureRecovery()
   })
 
   it('renders the exact §7.7 copy with a working 重试 action', () => {
@@ -75,5 +82,31 @@ describe('failure toast 「加载失败 · 重试」 (VAL-UI-008)', () => {
       showFailureToast(() => {}) // a second failing request in the same window
     })
     expect(document.querySelectorAll('.toast')).toHaveLength(1)
+  })
+
+  it('keeps a retry action after the toast expires and clears it on recovery', () => {
+    vi.useFakeTimers()
+    try {
+      const retry = vi.fn()
+      render(
+        <>
+          <ToastHost />
+          <FailureRecovery />
+        </>,
+      )
+      act(() => showFailureToast(retry, 'timeline'))
+      act(() => clearFailureRecovery('folder-tree'))
+      act(() => {
+        vi.advanceTimersByTime(4_000)
+      })
+      expect(document.querySelector('.toast')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '重试' }))
+      expect(retry).toHaveBeenCalledOnce()
+
+      act(() => clearFailureRecovery('timeline'))
+      expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

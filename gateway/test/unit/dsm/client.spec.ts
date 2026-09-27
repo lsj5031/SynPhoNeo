@@ -1,3 +1,5 @@
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../src/config.js'
 import { DEFAULT_TIMEOUTS, DsmClient, type DsmTimeouts } from '../../../src/dsm/client.js'
@@ -293,6 +295,65 @@ describe('binary endpoints — Thumbnail get / Download download (D20/D24)', () 
     expect(JSON.stringify(rec.records)).not.toContain('SIDVAL')
     expect(JSON.stringify(rec.records)).not.toContain('260729_1')
   })
+
+  it('streams Pool responses, forwards range headers, and holds the semaphore through a slow body', async () => {
+    let receivedRange: string | undefined
+    let receivedIfRange: string | undefined
+    const server = createServer((request, response) => {
+      const range = request.headers.range
+      const ifRange = request.headers['if-range']
+      receivedRange = Array.isArray(range) ? range[0] : range
+      receivedIfRange = Array.isArray(ifRange) ? ifRange[0] : ifRange
+      response.writeHead(206, {
+        'content-type': 'video/mp4',
+        'content-range': 'bytes 0-10/100',
+        'accept-ranges': 'bytes',
+      })
+      response.write('first')
+      setTimeout(() => response.end('second'), 140)
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('test server did not bind TCP')
+    const client = new DsmClient({
+      config: loadConfig({ NAS_URL: `http://127.0.0.1:${address.port}`, LOG_LEVEL: 'silent' }),
+      logger: silentLogger,
+    })
+
+    try {
+      const started = Date.now()
+      const received = await client.callBinaryStream(
+        'SYNO.Foto.Download',
+        'download',
+        { unit_id: [1] },
+        { range: 'bytes=0-10', ifRange: '"media-v1"', timeoutMs: 100 },
+        async (response) => {
+          expect(response.statusCode).toBe(206)
+          expect(response.contentRange).toBe('bytes 0-10/100')
+          expect(response.acceptRanges).toBe('bytes')
+          expect(response.body.length).toBe(0)
+          expect(response.bodyStream).toBeDefined()
+          const chunks: Buffer[] = []
+          for await (const chunk of response.bodyStream!) {
+            chunks.push(Buffer.from(chunk))
+            if (chunks.length === 1) expect(client.semaphores.thumb.inFlight).toBe(1)
+          }
+          return Buffer.concat(chunks).toString('utf8')
+        },
+      )
+      expect(received).toBe('firstsecond')
+      expect(Date.now() - started).toBeGreaterThan(100) // the deadline ends at headers
+      expect(receivedRange).toBe('bytes=0-10')
+      expect(receivedIfRange).toBe('"media-v1"')
+      expect(client.semaphores.thumb.inFlight).toBe(0)
+    } finally {
+      await client.close()
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error === undefined ? resolve() : reject(error)))
+      })
+    }
+  })
 })
 
 describe('per-call structured logging (PRD §6.6)', () => {
@@ -332,4 +393,89 @@ describe('per-call structured logging (PRD §6.6)', () => {
     const line = rec.records.find((r) => r.api === 'SYNO.Foto.Browse.Item')
     expect(line).toMatchObject({ result: 'whitelist' })
   })
+})
+
+describe('request cancellation and media scheduling', () => {
+  it('cancels JSON distinctly from timeout and releases admission exactly once', async () => {
+    const logs = recordingLogger()
+    const { client, double } = makeClient([
+      { kind: 'json', envelope: { success: true, data: {} }, delayMs: 40 },
+    ], { logger: logs.logger })
+    const controller = new AbortController()
+    const pending = client.call('SYNO.Foto.Browse.Item', 'list', {}, { signal: controller.signal })
+    await Promise.resolve()
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(double.calls[0].signal.aborted).toBe(true)
+    expect(client.semaphores.list.inFlight).toBe(0)
+    expect(logs.records.at(-1)).toMatchObject({ result: 'cancelled', queueMs: expect.any(Number), upstreamMs: expect.any(Number) })
+  })
+
+  it('times out queued metadata before invoking transport and removes obsolete work', async () => {
+    const { client, double } = makeClient([], { semaphores: new SemaphorePool(1, 8) })
+    await client.semaphores.list.acquire()
+    await expect(client.call('SYNO.Foto.Browse.Item', 'list', {}, { timeoutMs: 20 })).rejects.toBeInstanceOf(NasTimeoutError)
+    expect(double.calls).toHaveLength(0)
+    expect(client.semaphores.list.queued).toBe(0)
+    expect(client.semaphores.list.inFlight).toBe(1)
+    client.semaphores.list.release()
+  })
+
+  it('reserves two aggregate media slots for thumbnails while six long transfers are held', async () => {
+    const { client, double } = makeClient()
+    const releases: Array<() => void> = []
+    const streams = Array.from({ length: 7 }, () => client.callBinaryStream(
+      'SYNO.Foto.Download', 'download', {}, {}, () => new Promise<void>(resolve => { releases.push(resolve) }),
+    ))
+    for (let spin = 0; spin < 20; spin++) await Promise.resolve()
+    expect(releases).toHaveLength(6)
+    expect(client.semaphores.thumb.inFlight).toBe(6)
+    expect(client.semaphores.stream.queued).toBe(1)
+    await Promise.all([
+      client.callBinary('SYNO.Foto.Thumbnail', 'get'),
+      client.callBinary('SYNO.Foto.Thumbnail', 'get'),
+    ])
+    expect(double.calls).toHaveLength(8)
+    expect(client.semaphores.thumb.inFlight).toBe(6)
+    releases.splice(0).forEach(release => release())
+    for (let spin = 0; spin < 30; spin++) await Promise.resolve()
+    expect(releases).toHaveLength(1)
+    releases[0]()
+    await Promise.all(streams)
+    expect(client.semaphores.thumb.inFlight).toBe(0)
+    expect(client.semaphores.stream.inFlight).toBe(0)
+  })
+})
+
+it('aborting a live streamed body closes the upstream and releases both media gates', async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'video/mp4' })
+    response.write('first')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('test server failed to listen')
+  const client = new DsmClient({
+    config: loadConfig({ NAS_URL: `http://127.0.0.1:${address.port}`, LOG_LEVEL: 'silent' }),
+    logger: silentLogger,
+  })
+  const controller = new AbortController()
+  try {
+    const transfer = client.callBinaryStream('SYNO.Foto.Download', 'download', {}, { signal: controller.signal }, async response => {
+      for await (const chunk of response.bodyStream!) {
+        expect(Buffer.from(chunk).toString()).toBe('first')
+        expect(client.semaphores.thumb.inFlight).toBe(1)
+        expect(client.semaphores.stream.inFlight).toBe(1)
+        controller.abort()
+      }
+    })
+    await expect(transfer).rejects.toMatchObject({ name: 'AbortError' })
+    expect(client.semaphores.thumb.inFlight).toBe(0)
+    expect(client.semaphores.stream.inFlight).toBe(0)
+  } finally {
+    controller.abort()
+    await client.close()
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+  }
 })

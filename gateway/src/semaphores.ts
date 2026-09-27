@@ -23,15 +23,26 @@ export class Semaphore {
     return this.queue.length
   }
 
-  async acquire(): Promise<void> {
+  async acquire(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     // FIFO discipline: once anyone waits, latecomers queue behind them.
     if (this.queue.length === 0 && this.taken < this.capacity) {
       this.taken += 1
       return
     }
     if (this.queue.length >= this.maxQueue) throw new QueueOverflowError()
-    await new Promise<void>((resolve) => {
-      this.queue.push(resolve)
+    await new Promise<void>((resolve, reject) => {
+      const admitted = (): void => {
+        signal?.removeEventListener('abort', abort)
+        resolve()
+      }
+      const abort = (): void => {
+        const index = this.queue.indexOf(admitted)
+        if (index >= 0) this.queue.splice(index, 1)
+        reject(signal?.reason)
+      }
+      this.queue.push(admitted)
+      signal?.addEventListener('abort', abort, { once: true })
     })
   }
 
@@ -49,9 +60,13 @@ export class Semaphore {
 export class SemaphorePool {
   readonly list: Semaphore
   readonly thumb: Semaphore
+  readonly stream: Semaphore
 
   constructor(listCapacity: number, thumbCapacity: number, maxQueue = 200) {
     this.list = new Semaphore(listCapacity, maxQueue)
     this.thumb = new Semaphore(thumbCapacity, maxQueue)
+    // Long transfers acquire this gate BEFORE aggregate admission, leaving
+    // two of the eight media slots available to foreground thumbnails.
+    this.stream = new Semaphore(Math.max(1, thumbCapacity - 2), maxQueue)
   }
 }

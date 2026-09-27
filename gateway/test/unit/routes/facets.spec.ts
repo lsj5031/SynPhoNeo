@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../../../src/config.js'
 import { DsmClient } from '../../../src/dsm/client.js'
 import { FacetCache } from '../../../src/caches.js'
@@ -47,14 +47,16 @@ function appWith(
   const cookie = app.sessions.createSession({ sid: 'SID-FACETS' })
   const inject = (url: string) =>
     app.inject({ method: 'GET', url, headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
-  return { app, double, inject, cookie }
+  return { app, double, inject, cookie, dsm }
 }
 
 describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
   it('maps the populated fixture; hasRating true; second call cached (byte-identical, no new NAS call)', async () => {
-    const { inject, double } = appWith()
+    const { inject, double, dsm } = appWith()
+    const call = vi.spyOn(dsm, 'call')
     const first = await inject('/api/facets?space=personal')
     expect(first.statusCode).toBe(200)
+    expect(call).toHaveBeenCalledWith('SYNO.Foto.Search.Filter', 'list', {}, expect.objectContaining({ timeoutMs: 30_000 }))
     const facets = first.json() as {
       camera: Array<{ name: string }>
       folder: Array<{ id: number; name: string }>

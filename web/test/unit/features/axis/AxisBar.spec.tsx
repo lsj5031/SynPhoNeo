@@ -157,6 +157,30 @@ describe('current-year highlight (VAL-AXIS-013)', () => {
   })
 })
 
+describe('keyboard axis control', () => {
+  it('exposes a labeled slider and supports arrow, page, Home, and End keys', () => {
+    const h = mountAxis()
+    const axis = axisEl()
+    expect(axis.getAttribute('role')).toBe('slider')
+    expect(axis.getAttribute('aria-label')).toBe('时间轴')
+    expect(axis.getAttribute('aria-orientation')).toBe('vertical')
+    expect(axis.getAttribute('aria-valuenow')).toBe('0')
+    axis.focus()
+
+    fireEvent.keyDown(axis, { key: 'End' })
+    expect(h.scrollEl.scrollTop).toBe(fractionToScrollTop(layout, 1))
+    h.rerender({ layout, scrollTop: h.scrollEl.scrollTop })
+    expect(axisEl().getAttribute('aria-valuenow')).toBe('100')
+
+    fireEvent.keyDown(axisEl(), { key: 'ArrowUp' })
+    expect(h.scrollEl.scrollTop).toBe(fractionToScrollTop(layout, 0.99))
+    fireEvent.keyDown(axisEl(), { key: 'Home' })
+    expect(h.scrollEl.scrollTop).toBe(0)
+    fireEvent.keyDown(axisEl(), { key: 'PageDown' })
+    expect(h.scrollEl.scrollTop).toBeGreaterThan(0)
+  })
+})
+
 describe('floating label and hover band (VAL-AXIS-009)', () => {
   it('shows 「YYYY 年 M 月」 following the pointer on hover', () => {
     mountAxis()

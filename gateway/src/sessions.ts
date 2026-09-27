@@ -1,9 +1,11 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 
 /**
  * Gateway session store (PRD §5.1): the browser holds a signed, HttpOnly
  * gateway cookie; the gateway maps it to the NAS credentials `{ sid, did }`
- * in memory only. The NAS sid never reaches the browser (architecture §1).
+ * in memory, optionally persisted encrypted on disk. The NAS sid never reaches the browser (architecture §1).
  */
 
 export const SESSION_COOKIE = 'spn_session'
@@ -58,11 +60,51 @@ export class SessionStore {
    *  tie in the LRU eviction and wrongly drop a JUST-TOUCHED session. Every
    *  stamp is strictly newer than the previous one, so LRU is deterministic. */
   private lastStamp = 0
+  private lastSaved = 0
 
   constructor(
     private readonly secret: string,
-    private readonly opts: { maxAgeMs?: number; maxSize?: number } = {},
-  ) {}
+    private readonly opts: { maxAgeMs?: number; maxSize?: number; file?: string } = {},
+  ) {
+    if (opts.file === undefined) return
+    let bytes: Buffer
+    try { bytes = readFileSync(opts.file) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    // Authentication rejects tampering or a changed signing/encryption secret.
+    const decipher = createDecipheriv('aes-256-gcm', this.key(), bytes.subarray(0, 12))
+    decipher.setAuthTag(bytes.subarray(12, 28))
+    const entries = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8')) as Array<[string, SessionData & { cacheNs: string; lastAccess: number }]>
+    for (const [id, entry] of entries.slice(-(opts.maxSize ?? 1000))) {
+      if (typeof id !== 'string' || typeof entry.sid !== 'string' || typeof entry.cacheNs !== 'string' || !Number.isFinite(entry.lastAccess)) {
+        throw new Error('Invalid persisted session data')
+      }
+      this.sessions.set(id, entry)
+    }
+    this.sweepExpired()
+  }
+
+  private key(): Buffer {
+    return createHash('sha256').update('synphoneo-session-store:').update(this.secret).digest()
+  }
+
+  /** Atomic encrypted snapshot; login/logout persist immediately, activity at most once/minute. */
+  flush(): void {
+    if (this.opts.file === undefined) return
+    const iv = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', this.key(), iv)
+    const body = Buffer.concat([cipher.update(JSON.stringify([...this.sessions])), cipher.final()])
+    mkdirSync(dirname(this.opts.file), { recursive: true, mode: 0o700 })
+    const temp = `${this.opts.file}.tmp`
+    writeFileSync(temp, Buffer.concat([iv, cipher.getAuthTag(), body]), { mode: 0o600 })
+    renameSync(temp, this.opts.file)
+    this.lastSaved = Date.now()
+  }
+
+  get cookieMaxAge(): number {
+    return Math.ceil((this.opts.maxAgeMs ?? 24 * 60 * 60 * 1000) / 1000)
+  }
 
   private stamp(): number {
     const t = Date.now()
@@ -94,6 +136,7 @@ export class SessionStore {
       }
       if (oldestId !== null) this.sessions.delete(oldestId)
     }
+    this.flush()
     return `${id}.${sign(id, this.secret)}`
   }
 
@@ -106,6 +149,7 @@ export class SessionStore {
     // Sliding TTL: refresh the last-access stamp so an active user's session
     // never expires under them.
     entry.lastAccess = this.stamp()
+    if (Date.now() - this.lastSaved >= 60_000) this.flush()
     const { lastAccess: _stamp, ...data } = entry
     return data
   }
@@ -114,7 +158,9 @@ export class SessionStore {
   destroySession(cookieValue: string | undefined): boolean {
     const id = verifySigned(cookieValue, this.secret)
     if (id === null) return false
-    return this.sessions.delete(id)
+    const deleted = this.sessions.delete(id)
+    if (deleted) this.flush()
+    return deleted
   }
 
   /**

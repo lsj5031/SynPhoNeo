@@ -12,7 +12,6 @@ export interface GatewaySession {
   account: string
 }
 
-const GATEWAY = 'http://localhost:3100'
 
 const LOGIN_ATTEMPTS = 3 // window rolls to survive single-use TOTP consumption
 
@@ -30,7 +29,7 @@ async function waitForWindowRoll(): Promise<void> {
   await sleep(30_000 - (Date.now() % 30_000) + 250)
 }
 
-export async function loginGateway(): Promise<GatewaySession> {
+export async function loginGateway(gatewayUrl: string): Promise<GatewaySession> {
   // Lockout discipline (2026-09-10): a caller-supplied SPN_SESSION_COOKIE is
   // REUSED — one DSM login total across all subcommands. Every rejected TOTP
   // window code is a failed DSM login, and repeated fresh logins tripped the
@@ -45,7 +44,7 @@ export async function loginGateway(): Promise<GatewaySession> {
   for (let attempt = 0; attempt < LOGIN_ATTEMPTS; attempt++) {
     const codes = windowCodes(config.totpSecret)
     for (const { code } of codes) {
-      const res = await fetch(`${GATEWAY}/api/login`, {
+      const res = await fetch(`${gatewayUrl}/api/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ account: config.account, password: config.password, otp: code }),
@@ -67,7 +66,7 @@ export async function loginGateway(): Promise<GatewaySession> {
 }
 
 /** Best-effort logout of the last issued gateway session (run teardown). */
-export async function logoutGateway(): Promise<void> {
+export async function logoutGateway(gatewayUrl: string): Promise<void> {
   // SPN_SESSION_COOKIE outlives one subcommand (see loginGateway) — never
   // torn down by a per-invocation finally.
   if (process.env.SPN_SESSION_COOKIE !== undefined && process.env.SPN_SESSION_COOKIE !== '') {
@@ -76,7 +75,7 @@ export async function logoutGateway(): Promise<void> {
   }
   if (currentCookie === null) return
   try {
-    await fetch(`${GATEWAY}/api/logout`, {
+    await fetch(`${gatewayUrl}/api/logout`, {
       method: 'POST',
       headers: { cookie: `spn_session=${currentCookie}` },
     })
@@ -86,9 +85,9 @@ export async function logoutGateway(): Promise<void> {
   currentCookie = null
 }
 
-export async function gatewayHealthy(): Promise<boolean> {
+export async function gatewayHealthy(gatewayUrl: string): Promise<boolean> {
   try {
-    const res = await fetch(`${GATEWAY}/health`)
+    const res = await fetch(`${gatewayUrl}/health`)
     return res.ok
   } catch {
     return false

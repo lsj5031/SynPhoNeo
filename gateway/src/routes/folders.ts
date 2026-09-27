@@ -25,7 +25,7 @@ export default async function folderRoutes(app: FastifyInstance): Promise<void> 
           offset: 0,
           limit: 1000,
         }, {
-          sid: session.sid,
+          sid: session.sid, signal: request.workSignal,
         })
         return mapFolderList(data, parent)
       } catch (err) {

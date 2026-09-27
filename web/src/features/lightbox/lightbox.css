@@ -1,7 +1,4 @@
-/* Lightbox overlay (PRD §7.6): full-screen pure black, contain fit.
-   EXACTLY one animation — the 120ms open fade, reduced-motion aware (§7.6).
-   No other transitions anywhere: the sm→xl swap, arrows, and EXIF toggles
-   are instant (VAL-LB-012). */
+/* Full-screen viewer with a short, reduced-motion-aware photo crossfade. */
 
 .lightbox {
   position: fixed;
@@ -51,6 +48,7 @@
 }
 
 /* The swap target stays out of layout until its load event (sm shows first). */
+.lightbox-img-sm[hidden],
 .lightbox-img-xl[hidden],
 .lightbox-exif[hidden] {
   display: none;
@@ -158,3 +156,53 @@
   font-size: var(--font-size-default);
   user-select: none;
 }
+
+/* Layers share the same center; the outgoing image covers loading content. */
+.lightbox-img-sm,
+.lightbox-img-xl,
+.lightbox-previous {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.lightbox-previous {
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 180ms ease-out;
+}
+
+.lightbox-previous.is-fading { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lightbox-previous { transition: none; }
+}
+
+.lightbox-playback {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 56px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: calc(100% - 68px);
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: #000b;
+  color: var(--text);
+}
+.lightbox-playback button, .lightbox-playback select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+}
+.lightbox-playback label { display: flex; align-items: center; gap: 4px; }
+.lightbox-playback button:disabled { opacity: .5; }

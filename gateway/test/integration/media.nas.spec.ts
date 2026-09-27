@@ -28,7 +28,10 @@ const password = process.env.NAS_PASSWORD ?? ''
 const runnable = deviceDid !== null && account !== '' && password !== ''
 
 const capture = captureLogs()
-const app = buildApp(loadConfig(), { logStream: capture.stream })
+const app = buildApp(loadConfig(), {
+  logStream: capture.stream,
+  dsmTimeouts: { list: 30_000 },
+})
 
 type InjectResponse = Awaited<ReturnType<typeof app.inject>>
 type AnyObject = Record<string, unknown>
@@ -256,8 +259,8 @@ d('gateway media proxy against the REAL NAS (seeded 20k library)', () => {
   })
 
   it('VAL-GW-029: nonexistent/malformed ids → mapped 4xx envelopes; malformed never touch the NAS', { timeout: 60_000 }, async () => {
-    // Nonexistent numeric id — side-cache miss maps to a clean 404 (no NAS call;
-    // the mapped envelope is the requirement either way).
+    // Nonexistent numeric id — recover via authenticated Item.get, then map
+    // its empty list to a clean 404 without requesting binary bytes.
     const before = countCalls('')
     const missing = await get('/api/original/999999999')
     expect(missing.statusCode).toBe(404)
@@ -278,7 +281,7 @@ d('gateway media proxy against the REAL NAS (seeded 20k library)', () => {
       expect(res.body).not.toContain('stack')
     }
     expect(logCalls().slice(malformedBefore).length).toBe(0)
-    expect(countCalls('')).toBe(before)
+    expect(countCalls('')).toBe(before + 2) // one bounded Item.get for each missing media request
   })
 
   it('VAL-GW-012/008/001: parallel thumb load — inFlight never >8, only whitelisted APIs logged, unknown /api/* 404', { timeout: 180_000 }, async () => {

@@ -24,6 +24,7 @@ import { loadFacets } from './facetsCache'
  */
 
 const APPLY_DEBOUNCE_MS = 300
+const RATING_ROWS: FacetRow[] = RATING_VALUES.map((value) => ({ id: value, name: String(value) }))
 
 /**
  * Draft selection + 300ms debounced commit to the store. `contextKey` names
@@ -92,6 +93,45 @@ function usePopoverDraftControls(flush: () => void, cancel: () => void): void {
   }, [flush, cancel])
 }
 
+function useFacetData(space: Space, refreshKey?: unknown): {
+  facets: Facets | null
+  loading: boolean
+  error: boolean
+  retry: () => void
+} {
+  const [facets, setFacets] = useState<Facets | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
+  const requestId = useRef(0)
+
+  const load = useCallback((): void => {
+    const id = ++requestId.current
+    setFacets(null)
+    setLoading(true)
+    setError(false)
+    void loadFacets(space)
+      .then((data) => {
+        if (id !== requestId.current) return
+        setFacets(data)
+        setLoading(false)
+      })
+      .catch(() => {
+        if (id !== requestId.current) return
+        setError(true)
+        setLoading(false)
+      })
+  }, [space])
+
+  useEffect(() => {
+    load()
+    return () => {
+      requestId.current += 1
+    }
+  }, [load, refreshKey])
+
+  return { facets, loading, error, retry: load }
+}
+
 /** Facet list rows → FacetRow (cover only for person/album — never fabricated). */
 function facetRows(
   entries: { id: number; name: string; count?: number; coverId?: number; coverCacheKey?: string }[],
@@ -122,35 +162,13 @@ export interface DimensionPopoverProps {
  * VAL-FLT-004); covers only where the probe confirmed them (album/person).
  */
 export function SearchDimensionPopover({ anchor, onClose, dimension, committed }: DimensionPopoverProps) {
-  const [facets, setFacets] = useState<Facets | null>(null)
-  const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   // Popovers list the ACTIVE space's facet values (VAL-EX-008/012); a space
   // switch invalidates a pending draft instead of applying it.
   const space = useAppStore((state) => state.space)
+  const { facets, loading, error, retry } = useFacetData(space, dimension)
   const { draft, toggle, flush, cancel } = useDimensionDraft(conditionKey(dimension), committed, space)
   usePopoverDraftControls(flush, cancel)
-
-  useEffect(() => {
-    let active = true
-    setLoading(true)
-    loadFacets(space)
-      .then((data) => {
-        if (!active) return
-        setFacets(data)
-        setLoading(false)
-      })
-      .catch(() => {
-        // Facets unreachable: the popover shows the honest empty state; the
-        // gateway's own error surface handles the session/network lanes.
-        if (!active) return
-        setFacets(null)
-        setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [dimension, space])
 
   const { rows, emptyCopy, placeholder } = useMemo(() => {
     const entries = facets?.[facetKey(dimension)] ?? []
@@ -165,7 +183,7 @@ export function SearchDimensionPopover({ anchor, onClose, dimension, committed }
   }, [facets, search, dimension, space])
 
   return (
-    <FilterPopover anchor={anchor} onClose={onClose}>
+    <FilterPopover anchor={anchor} onClose={onClose} ariaLabel={`筛选${labelFor(dimension)}`}>
       <SearchableList
         search={search}
         onSearch={setSearch}
@@ -175,6 +193,8 @@ export function SearchDimensionPopover({ anchor, onClose, dimension, committed }
         checked={draft}
         onToggle={toggle}
         emptyCopy={emptyCopy}
+        loadError={error ? '筛选列表加载失败' : undefined}
+        onRetry={retry}
       />
     </FilterPopover>
   )
@@ -194,30 +214,10 @@ export interface FolderPopoverProps {
  * coalesce — VAL-FLT-008's debounce is for multi-select checking).
  */
 export function FolderPopover({ anchor, onClose, committed }: FolderPopoverProps) {
-  const [facets, setFacets] = useState<Facets | null>(null)
-  const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<number | null>(committed)
   const space = useAppStore((state) => state.space)
-
-  useEffect(() => {
-    let active = true
-    setLoading(true)
-    loadFacets(space)
-      .then((data) => {
-        if (!active) return
-        setFacets(data)
-        setLoading(false)
-      })
-      .catch(() => {
-        if (!active) return
-        setFacets(null)
-        setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [space])
+  const { facets, loading, error, retry } = useFacetData(space)
 
   const rows = useMemo(() => {
     const raw = (facets?.folder ?? []).map((entry) => ({ id: entry.id, name: entry.name }))
@@ -232,7 +232,7 @@ export function FolderPopover({ anchor, onClose, committed }: FolderPopoverProps
   }
 
   return (
-    <FilterPopover anchor={anchor} onClose={onClose}>
+    <FilterPopover anchor={anchor} onClose={onClose} ariaLabel="筛选文件夹">
       <SearchableList
         search={search}
         onSearch={setSearch}
@@ -242,6 +242,8 @@ export function FolderPopover({ anchor, onClose, committed }: FolderPopoverProps
         checked={draft !== null ? new Set([draft]) : new Set()}
         onToggle={toggle}
         emptyCopy="暂无文件夹"
+        loadError={error ? '筛选列表加载失败' : undefined}
+        onRetry={retry}
         singleSelect
       />
     </FilterPopover>
@@ -296,15 +298,14 @@ export function RatingPopover({
 }) {
   const { draft, toggle, flush, cancel } = useDimensionDraft('ratings', committed, 'ratings')
   usePopoverDraftControls(flush, cancel)
-  const rows: FacetRow[] = RATING_VALUES.map((value) => ({ id: value, name: String(value) }))
   return (
-    <FilterPopover anchor={anchor} onClose={onClose}>
+    <FilterPopover anchor={anchor} onClose={onClose} ariaLabel="筛选评分">
       <SearchableList
         search=""
         onSearch={() => {}}
         searchPlaceholder="评分搜索"
         loading={false}
-        rows={rows}
+        rows={RATING_ROWS}
         checked={draft}
         onToggle={toggle}
         emptyCopy=""
@@ -365,7 +366,7 @@ export function DatePopover({
   }
 
   return (
-    <FilterPopover anchor={anchor} onClose={onClose}>
+    <FilterPopover anchor={anchor} onClose={onClose} ariaLabel="日期范围">
       <div className="filter-date-popover">
         <label className="filter-date-field">
           <span>从</span>
@@ -392,8 +393,11 @@ export function DatePopover({
               type="button"
               className="filter-date-quick-item"
               onClick={() => {
-                setDraftFrom(secondsToDateInput(item.from))
-                setDraftTo(secondsToDateInput(item.to))
+                cancel()
+                const next = { from: secondsToDateInput(item.from), to: secondsToDateInput(item.to) }
+                draftRef.current = next
+                setDraftFrom(next.from)
+                setDraftTo(next.to)
                 appActions.setDateRange(item.from, item.to)
               }}
             >

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Layout } from '../timeline/layout'
 import {
   AXIS_PAD,
@@ -67,6 +67,8 @@ export function AxisBar({ layout, height, scrollTop, scrollEl, onDragChange }: A
     [years],
   )
   const currentYear = currentYearAtScrollTop(layout, scrollTop)
+  const maxScrollTop = Math.max(0, layout.totalHeight - height)
+  const scrollFraction = maxScrollTop === 0 ? 0 : Math.min(1, Math.max(0, scrollTop / maxScrollTop))
 
   const fractionAt = useCallback(
     (clientY: number): PointerSpot | null => {
@@ -96,6 +98,37 @@ export function AxisBar({ layout, height, scrollTop, scrollEl, onDragChange }: A
     [layout, scrollEl],
   )
 
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    const page = Math.max(0.01, Math.min(0.1, height / Math.max(layout.totalHeight, 1)))
+    let next: number
+    switch (event.key) {
+      case 'ArrowUp':
+      case 'ArrowLeft':
+        next = scrollFraction - 0.01
+        break
+      case 'ArrowDown':
+      case 'ArrowRight':
+        next = scrollFraction + 0.01
+        break
+      case 'PageUp':
+        next = scrollFraction - page
+        break
+      case 'PageDown':
+        next = scrollFraction + page
+        break
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = 1
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    scrollToFraction(Math.min(1, Math.max(0, next)))
+  }
+
   const endDrag = useCallback(() => {
     if (!draggingRef.current) return
     draggingRef.current = false
@@ -118,11 +151,19 @@ export function AxisBar({ layout, height, scrollTop, scrollEl, onDragChange }: A
 
   const expanded = hovering || dragging
   const floating = spot === null ? null : bucketAtFraction(layout, spot.fraction)
+  const currentBucket = bucketAtFraction(layout, scrollFraction)
 
   return (
     <div
       className={`axis${expanded ? ' is-expanded' : ''}${dragging ? ' is-dragging' : ''}`}
+      role="slider"
+      tabIndex={0}
       aria-label="时间轴"
+      aria-orientation="vertical"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(scrollFraction * 100)}
+      aria-valuetext={currentBucket === null ? '未定位' : formatYearMonth(currentBucket.year, currentBucket.month)}
       onPointerEnter={(e) => {
         setHovering(true)
         setSpot(fractionAt(e.clientY))
@@ -152,6 +193,7 @@ export function AxisBar({ layout, height, scrollTop, scrollEl, onDragChange }: A
       }}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onKeyDown={onKeyDown}
       onWheel={(e) => {
         // The rail overlays the grid: forward wheel so it is not a dead zone.
         const el = scrollEl()

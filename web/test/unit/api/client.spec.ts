@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  invalidateCacheNamespace,
   getBuckets,
   getCount,
   getExif,
@@ -26,6 +27,7 @@ import type { Filter } from '../../../src/api/types'
 const fetchMock = vi.fn()
 
 afterEach(() => {
+  invalidateCacheNamespace()
   vi.unstubAllGlobals()
   fetchMock.mockReset()
 })
@@ -142,20 +144,22 @@ describe('api client', () => {
   })
 
   it('builds thumbnail and original URLs per the gateway surface', () => {
-    expect(thumbUrl(42, '42_1699999999', 'sm')).toBe('/api/thumb/42/42_1699999999/sm')
-    expect(thumbUrl(42, '42_1699999999', 'xl')).toBe('/api/thumb/42/42_1699999999/xl')
+    expect(thumbUrl(42, '42_1699999999', 'sm')).toBe('/api/thumb/42/42_1699999999/sm?v=2')
+    expect(thumbUrl(42, '42_1699999999', 'xl')).toBe('/api/thumb/42/42_1699999999/xl?v=2')
     expect(originalUrl(42)).toBe('/api/original/42')
   })
 
   it('stamps the session cache namespace onto thumb URLs so browser caches stay per-account (audit issue 2)', () => {
     document.cookie = 'spn_cns=NS-abc'
+    invalidateCacheNamespace()
     try {
-      expect(thumbUrl(42, '42_1699999999', 'sm')).toBe('/api/thumb/42/42_1699999999/sm?ns=NS-abc')
+      expect(thumbUrl(42, '42_1699999999', 'sm')).toBe('/api/thumb/42/42_1699999999/sm?v=2&ns=NS-abc')
     } finally {
       document.cookie = 'spn_cns=; Max-Age=0'
+      invalidateCacheNamespace()
     }
     // Before login / after logout the parameter is simply omitted.
-    expect(thumbUrl(42, '42_1699999999', 'sm')).toBe('/api/thumb/42/42_1699999999/sm')
+    expect(thumbUrl(42, '42_1699999999', 'sm')).toBe('/api/thumb/42/42_1699999999/sm?v=2')
   })
 
   it('maps the gateway error envelope to ApiError (code, message, nasCode)', async () => {
@@ -330,4 +334,44 @@ describe('api client', () => {
       await expect(getFacets('personal')).rejects.toBeInstanceOf(ApiError)
     })
   })
+})
+
+it('preserves transport AbortError and forwards count cancellation', async () => {
+  const controller = new AbortController()
+  const transport = stubFetch(async () => { throw new DOMException('Aborted', 'AbortError') })
+  await expect(getCount(emptyFilter, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(transport.mock.calls[0][1].signal).toBe(controller.signal)
+})
+
+it('aborts a parked count promptly without waiting for re-login or disturbing its peer', async () => {
+  stubFetch(async () => jsonResponse(401, { message: 'expired' }))
+  setUnauthorizedHandler(() => {})
+  const controller = new AbortController()
+  const request = getCount(emptyFilter, controller.signal)
+  const rejected = expect(request).rejects.toMatchObject({ name: 'AbortError' })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  controller.abort()
+  await rejected
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  setUnauthorizedHandler(null)
+  notifyReloginSuccess()
+})
+
+it('reads the thumbnail namespace once until login, re-login, or logout invalidates it', async () => {
+  invalidateCacheNamespace()
+  const cookie = vi.spyOn(document, 'cookie', 'get').mockReturnValue('spn_cns=first')
+  thumbUrl(1, 'a', 'sm')
+  thumbUrl(2, 'b', 'm')
+  expect(cookie).toHaveBeenCalledTimes(1)
+  cookie.mockReturnValue('spn_cns=second')
+  stubFetch(async () => new Response(null, { status: 204 }))
+  await login({ account: 'test', password: 'test' })
+  expect(thumbUrl(1, 'a', 'sm')).toContain('ns=second')
+  cookie.mockReturnValue('spn_cns=third')
+  notifyReloginSuccess()
+  expect(thumbUrl(1, 'a', 'sm')).toContain('ns=third')
+  cookie.mockReturnValue('')
+  await logout()
+  expect(thumbUrl(1, 'a', 'sm')).not.toContain('ns=')
+  cookie.mockRestore()
 })

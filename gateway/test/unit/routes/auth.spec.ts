@@ -52,6 +52,21 @@ async function injectLogin(
 }
 
 describe('POST /api/login (VAL-AUTH-003)', () => {
+  it('upgrades existing session cookies on metadata reads, but never renews revoked sessions', async () => {
+    const { app } = appWith()
+    app.get('/api/cookie-check', async () => ({ ok: true }))
+    const cookie = app.sessions.createSession({ sid: 'SID', cacheNs: 'namespace' })
+    const headers = { cookie: `${SESSION_COOKIE}=${cookie}` }
+    const response = await app.inject({ url: '/api/cookie-check', headers })
+    expect(setCookies(response)).toEqual([
+      `${SESSION_COOKIE}=${cookie}; Path=/; SameSite=Lax; HttpOnly; Max-Age=86400`,
+      `${CNS_COOKIE}=namespace; Path=/; SameSite=Lax; Max-Age=86400`,
+    ])
+    app.sessions.destroySession(cookie)
+    expect(setCookies(await app.inject({ url: '/api/cookie-check', headers }))).toEqual([])
+    await app.close()
+  })
+
   it('returns exactly 204, empty body, an HttpOnly session cookie + a readable cache namespace, no secrets anywhere', async () => {
     const { app } = appWith([OK_LOGIN])
     const res = await injectLogin(app, { account: 'acct', password: 'pw' })
@@ -65,6 +80,9 @@ describe('POST /api/login (VAL-AUTH-003)', () => {
     const cns = cookies.find((c) => c.startsWith(`${CNS_COOKIE}=`))
     expect(session).toBeDefined()
     expect(session).toContain('HttpOnly')
+    expect(session).toContain('Max-Age=86400')
+    expect(cns).toContain('Max-Age=86400')
+    expect(session).not.toContain('Secure') // Plain-HTTP deployments must receive the session cookie.
     // The per-session cache namespace is JS-readable by design so the browser
     // can stamp it onto thumbnail URLs (audit issue 2); it is opaque and
     // grants no access on its own.
@@ -219,6 +237,8 @@ describe('POST /api/logout (VAL-AUTH-024/026)', () => {
     const first = await app.inject({ method: 'POST', url: '/api/logout', headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
     expect(first.statusCode).toBe(204)
     expect(app.sessions.resolveSession(cookie)).toBeNull()
+    expect(setCookies(first)).toHaveLength(2)
+    for (const header of setCookies(first)) expect(header).toContain('Max-Age=0')
 
     // NAS logout was called with the sid in the query (never the body):
     const logoutCall = double.calls[1]

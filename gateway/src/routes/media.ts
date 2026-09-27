@@ -1,7 +1,14 @@
+import { Readable } from 'node:stream'
+import { finished } from 'node:stream/promises'
 import type { FastifyInstance, FastifyReply } from 'fastify'
+import { SharedFlight } from '../sharedFlight.js'
+import { mapAssetRow, type AssetSideEntry } from '../mapping/asset.js'
+import type { ResolvedSession } from '../sessions.js'
+import type { Space } from '../dto.js'
 import { assetSideKey } from '../assetSideCache.js'
+import type { DsmTransportResponse } from '../dsm/client.js'
 import { GatewayError, SessionExpiredError } from '../errors.js'
-import { API, apiFor, pathId, requireSession, spaceOf } from './shared.js'
+import { API, PAGE_ADDITIONAL, apiFor, pathId, requireSession, spaceOf, withSharedGrace } from './shared.js'
 
 /**
  * GET /api/thumb/:id/:cacheKey/:size · GET /api/original/:id · GET
@@ -30,6 +37,7 @@ const IMMUTABLE = 'private, max-age=31536000, immutable'
 const THUMB_NOT_FOUND_COPY = '缩略图不存在或未就绪'
 const ORIGINAL_NOT_FOUND_COPY = '原文件不存在'
 const VIDEO_NOT_FOUND_COPY = '视频无法播放'
+const MAX_ENVELOPE_BYTES = 64 * 1024
 
 type ThumbSize = 'sm' | 'm' | 'xl'
 
@@ -45,9 +53,10 @@ interface NasJsonEnvelope {
 
 /** True when the buffer looks like a NAS JSON envelope (D24 sniffing). */
 function sniffEnvelope(body: Buffer): NasJsonEnvelope | null {
-  if (!body.subarray(0, 1).toString('utf8').startsWith('{')) return null
+  const text = body.toString('utf8').trimStart()
+  if (!text.startsWith('{')) return null
   try {
-    const parsed = JSON.parse(body.toString('utf8')) as unknown
+    const parsed = JSON.parse(text) as unknown
     if (parsed === null || typeof parsed !== 'object') return null
     const env = parsed as NasJsonEnvelope
     return typeof env.success === 'boolean' || env.error !== undefined ? env : null
@@ -62,7 +71,140 @@ function throwForEnvelope(env: NasJsonEnvelope, notFoundCopy: string): never {
   throw new GatewayError(404, notFoundCopy)
 }
 
+interface InspectedBody {
+  stream: Readable
+  envelope: NasJsonEnvelope | null
+  isJson: boolean
+}
+
+/** Read only enough to recognize small NAS error envelopes, then replay bytes. */
+async function inspectBody(response: DsmTransportResponse): Promise<InspectedBody> {
+  const source = response.bodyStream ?? Readable.from(response.body.length > 0 ? [response.body] : [])
+  const iterator = source[Symbol.asyncIterator]()
+  const chunks: Buffer[] = []
+  const contentType = response.contentType?.toLowerCase() ?? ''
+  const declaredJson = contentType.includes('/json') || contentType.includes('+json')
+  let inspectJson = declaredJson
+  let size = 0
+
+  while (size < MAX_ENVELOPE_BYTES) {
+    const next = await iterator.next()
+    if (next.done) break
+    const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value)
+    chunks.push(chunk)
+    size += chunk.length
+    if (!inspectJson) {
+      const text = Buffer.concat(chunks).toString('utf8').trimStart()
+      if (text.length > 0) {
+        inspectJson = text.startsWith('{')
+        if (!inspectJson) break
+      }
+    }
+  }
+
+  const prefix = Buffer.concat(chunks)
+  const stream = Readable.from((async function* () {
+    if (prefix.length > 0) yield prefix
+    while (true) {
+      const next = await iterator.next()
+      if (next.done) return
+      yield next.value
+    }
+  })())
+  const envelope = inspectJson ? sniffEnvelope(prefix) : null
+  // A byte range can begin anywhere in a binary file, including at a brace.
+  // That prefix warrants inspection, but only a parsed DSM envelope or an
+  // explicit JSON content type disqualifies the body as media.
+  return { stream, envelope, isJson: declaredJson || envelope !== null }
+}
+
+async function drain(stream: Readable): Promise<void> {
+  stream.resume()
+  await finished(stream)
+}
+
+function isMediaResponse(response: DsmTransportResponse, isJson: boolean): boolean {
+  return (
+    (response.statusCode === 200 || response.statusCode === 206) &&
+    !(response.contentType ?? '').toLowerCase().startsWith('text/') &&
+    !isJson
+  )
+}
+
+function copyMediaHeaders(reply: FastifyReply, response: DsmTransportResponse): void {
+  if (response.contentType !== undefined) reply.type(response.contentType)
+  if (response.contentDisposition !== undefined) reply.header('content-disposition', response.contentDisposition)
+  if (response.contentLength !== undefined) reply.header('content-length', response.contentLength)
+  if (response.contentRange !== undefined) reply.header('content-range', response.contentRange)
+  if (response.acceptRanges !== undefined) reply.header('accept-ranges', response.acceptRanges)
+  if (response.etag !== undefined) reply.header('etag', response.etag)
+  if (response.lastModified !== undefined) reply.header('last-modified', response.lastModified)
+}
+
+async function sendMedia(
+  reply: FastifyReply,
+  response: DsmTransportResponse,
+  stream: Readable,
+): Promise<void> {
+  copyMediaHeaders(reply, response)
+  reply.code(response.statusCode).send(stream)
+  await finished(reply.raw)
+}
+
+async function sendRangeNotSatisfiable(
+  reply: FastifyReply,
+  response: DsmTransportResponse,
+  stream: Readable,
+): Promise<void> {
+  await drain(stream)
+  if (response.contentRange !== undefined) reply.header('content-range', response.contentRange)
+  if (response.acceptRanges !== undefined) reply.header('accept-ranges', response.acceptRanges)
+  reply.code(416).send()
+  await finished(reply.raw)
+}
+
+function rangeOptions(headers: Record<string, string | string[] | undefined>): {
+  range?: string
+  ifRange?: string
+} {
+  const range = headers.range
+  if (
+    typeof range !== 'string' ||
+    range.length > 1024 ||
+    !/^bytes=(?:\d+-\d*|-\d+)(?:,(?:\d+-\d*|-\d+))*$/i.test(range)
+  ) {
+    return {}
+  }
+  const ifRange = headers['if-range']
+  return {
+    range,
+    ...(typeof ifRange === 'string' && ifRange.length <= 512 ? { ifRange } : {}),
+  }
+}
+
 export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
+  const metadata = new SharedFlight<AssetSideEntry | undefined>()
+  // Only a concrete missing rendition (HTTP 404) is remembered, briefly and
+  // per authenticated session/space/unit/revision. Never cache auth failures.
+  const missingRenditions = new Map<string, number>()
+  async function resolveSide(session: ResolvedSession, space: Space, itemId: number, signal: AbortSignal) {
+    const key = assetSideKey(session.cacheNs, space, itemId)
+    const hit = app.recentAssets.lookup(key)
+    app.log.info({ cache: 'asset-side', result: hit !== undefined ? 'hit' : metadata.has(key) ? 'shared' : 'miss' }, 'gateway.cache')
+    if (hit !== undefined) return hit
+    return metadata.run(key, async shared => {
+      const data = await withSharedGrace(space, () => ({ list: [] }), () => app.dsm.call(
+        apiFor(API.item, space), 'get', { id: [itemId], additional: PAGE_ADDITIONAL },
+        { sid: session.sid, signal: shared },
+      )) as { list?: unknown[] }
+      const row = data?.list?.find(row => typeof row === 'object' && row !== null && (row as { id?: unknown }).id === itemId)
+      if (row === undefined) return undefined
+      const { side } = mapAssetRow(row, space)
+      shared.throwIfAborted()
+      if (side !== undefined) app.recentAssets.remember(key, side)
+      return side
+    }, signal)
+  }
   app.get('/api/thumb/:id/:cacheKey/:size', async (request, reply: FastifyReply) => {
     const session = requireSession(app, request)
     const space = spaceOf(request.query as Record<string, unknown>)
@@ -81,12 +223,9 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
       throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
     }
 
-    // Validation order is the security/behavior contract: size + id shape
-    // (400) → side-cache presence + cacheKey match + readiness (404, zero NAS
-    // calls) → only then the NAS proxy (VAL-GW-019/020/029). The side cache is
-    // session- AND space-scoped, so one account's page response never answers
-    // another's and personal/shared ids never cross (audit issues 2/3).
-    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, space, itemId))
+    // Validate namespace first, recover evicted metadata through Item.get,
+    // then check cacheKey and readiness BEFORE fetching any media bytes.
+    const side = await resolveSide(session, space, itemId, request.workSignal)
     if (side === undefined || side.space !== space) {
       throw new GatewayError(404, THUMB_NOT_FOUND_COPY)
     }
@@ -102,12 +241,12 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     // Only loader SUCCESS is cached: envelopes/404s throw and retry next call.
     const thumb = await app.thumbCache.getOrLoad(
       `${session.cacheNs}:${space}:${itemId}:${size}:${side.cacheKey}`,
-      async () => {
+      async (signal) => {
         const bytes = await app.dsm.callBinary(
           apiFor(API.thumb, space),
           'get',
-          { id: itemId, cache_key: side.cacheKey, type: 'unit', size },
-          { sid: session.sid },
+          { id: side.unitId, cache_key: side.cacheKey, type: 'unit', size },
+          { sid: session.sid, signal },
         )
         const env = sniffEnvelope(bytes.body)
         if (env !== null && env.success !== true) throwForEnvelope(env, THUMB_NOT_FOUND_COPY)
@@ -118,6 +257,7 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
         }
         return { body: bytes.body, contentType: bytes.contentType ?? 'image/jpeg' }
       },
+      request.workSignal,
     )
     reply.type(thumb.contentType)
     reply.header('cache-control', IMMUTABLE)
@@ -130,36 +270,38 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string }
     const itemId = pathId(id)
 
-    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, space, itemId))
+    const side = await resolveSide(session, space, itemId, request.workSignal)
     if (side === undefined || side.space !== space) {
       throw new GatewayError(404, ORIGINAL_NOT_FOUND_COPY)
     }
 
     // D24: Download keys on unit_id (cache_key optional) — original bytes work
     // for photos AND videos regardless of thumbnail readiness.
-    const bytes = await app.dsm.callBinary(
+    const range = rangeOptions(request.headers)
+    return await app.dsm.callBinaryStream(
       apiFor(API.download, space),
       'download',
       { unit_id: [side.unitId] },
-      { sid: session.sid },
+      { sid: session.sid, signal: request.workSignal, ...range },
+      async (response) => {
+        const inspected = await inspectBody(response)
+        if (response.statusCode === 416 && range.range !== undefined) {
+          await sendRangeNotSatisfiable(reply, response, inspected.stream)
+          return reply
+        }
+        if (inspected.envelope !== null && inspected.envelope.success !== true) {
+          await drain(inspected.stream)
+          throwForEnvelope(inspected.envelope, ORIGINAL_NOT_FOUND_COPY)
+        }
+        if (!isMediaResponse(response, inspected.isJson)) {
+          await drain(inspected.stream)
+          throw new GatewayError(404, ORIGINAL_NOT_FOUND_COPY)
+        }
+        await sendMedia(reply, response, inspected.stream)
+        return reply
+      },
     )
-    const env = sniffEnvelope(bytes.body)
-    if (env !== null && env.success !== true) throwForEnvelope(env, ORIGINAL_NOT_FOUND_COPY)
-    if (bytes.statusCode !== 200 || (bytes.contentType ?? '').startsWith('text/')) {
-      throw new GatewayError(404, ORIGINAL_NOT_FOUND_COPY)
-    }
-    if (bytes.contentType !== undefined) reply.type(bytes.contentType)
-    if (bytes.contentDisposition !== undefined) {
-      reply.header('content-disposition', bytes.contentDisposition)
-    }
-    return reply.send(bytes.body)
   })
-
-  /** A Streaming/Download answer counts as media only when it is NOT a JSON
-   *  error envelope and NOT a NAS text/html failure page. */
-  function isMediaBytes(bytes: { statusCode: number; contentType?: string }): boolean {
-    return bytes.statusCode === 200 && !(bytes.contentType ?? '').startsWith('text/')
-  }
 
   app.get('/api/video/:id', async (request, reply: FastifyReply) => {
     const session = requireSession(app, request)
@@ -167,7 +309,7 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string }
     const itemId = pathId(id)
 
-    const side = app.recentAssets.lookup(assetSideKey(session.cacheNs, space, itemId))
+    const side = await resolveSide(session, space, itemId, request.workSignal)
     if (side === undefined || side.space !== space) {
       throw new GatewayError(404, VIDEO_NOT_FOUND_COPY)
     }
@@ -178,30 +320,66 @@ export default async function mediaRoutes(app: FastifyInstance): Promise<void> {
     // (D24: unit_id space, works regardless of thumbnail readiness). The
     // player mechanics are asserted behaviorally (VAL-LB-014), never by
     // internals.
-    const streaming = await app.dsm.callBinary(
+    const range = rangeOptions(request.headers)
+    const renditionKey = `${session.cacheNs}:${space}:${side.unitId}:${side.cacheKey}:high`
+    const skipStreaming = (missingRenditions.get(renditionKey) ?? 0) > Date.now()
+    if (!skipStreaming) missingRenditions.delete(renditionKey)
+    app.log.info({ cache: 'streaming-fallback', result: skipStreaming ? 'hit' : 'miss' }, 'gateway.cache')
+    const streamed = !skipStreaming && await app.dsm.callBinaryStream(
       apiFor(API.streaming, space),
       'streaming',
-      { id: side.unitId, quality: 'original' },
-      { sid: session.sid },
+      { id: side.unitId, quality: 'high' },
+      { sid: session.sid, signal: request.workSignal, ...range },
+      async (response) => {
+        const inspected = await inspectBody(response)
+        if (response.statusCode === 416 && range.range !== undefined) {
+          await sendRangeNotSatisfiable(reply, response, inspected.stream)
+          return true
+        }
+        if (inspected.envelope !== null && inspected.envelope.success !== true) {
+          await drain(inspected.stream)
+          if (inspected.envelope.error?.code === 119) throwForEnvelope(inspected.envelope, VIDEO_NOT_FOUND_COPY)
+          return false
+        }
+        if (!isMediaResponse(response, inspected.isJson)) {
+          await drain(inspected.stream)
+          if (response.statusCode === 404) {
+            missingRenditions.set(renditionKey, Date.now() + 30_000)
+            if (missingRenditions.size > 1000) {
+              const oldest = missingRenditions.keys().next().value
+              if (oldest !== undefined) missingRenditions.delete(oldest)
+            }
+          }
+          return false
+        }
+        await sendMedia(reply, response, inspected.stream)
+        return true
+      },
     )
-    if (isMediaBytes(streaming) && sniffEnvelope(streaming.body) === null) {
-      if (streaming.contentType !== undefined) reply.type(streaming.contentType)
-      return reply.send(streaming.body)
-    }
+    if (streamed) return reply
 
-    const download = await app.dsm.callBinary(
+    await app.dsm.callBinaryStream(
       apiFor(API.download, space),
       'download',
       { unit_id: [side.unitId] },
-      { sid: session.sid },
+      { sid: session.sid, signal: request.workSignal, ...range },
+      async (response) => {
+        const inspected = await inspectBody(response)
+        if (response.statusCode === 416 && range.range !== undefined) {
+          await sendRangeNotSatisfiable(reply, response, inspected.stream)
+          return
+        }
+        if (inspected.envelope !== null && inspected.envelope.success !== true) {
+          await drain(inspected.stream)
+          throwForEnvelope(inspected.envelope, VIDEO_NOT_FOUND_COPY)
+        }
+        if (!isMediaResponse(response, inspected.isJson)) {
+          await drain(inspected.stream)
+          throw new GatewayError(404, VIDEO_NOT_FOUND_COPY)
+        }
+        await sendMedia(reply, response, inspected.stream)
+      },
     )
-    const env = sniffEnvelope(download.body)
-    if (env !== null && env.success !== true) throwForEnvelope(env, VIDEO_NOT_FOUND_COPY)
-    if (!isMediaBytes(download)) throw new GatewayError(404, VIDEO_NOT_FOUND_COPY)
-    if (download.contentType !== undefined) reply.type(download.contentType)
-    if (download.contentDisposition !== undefined) {
-      reply.header('content-disposition', download.contentDisposition)
-    }
-    return reply.send(download.body)
+    return reply
   })
 }

@@ -1,3 +1,6 @@
+import { SharedFlight } from './sharedFlight.js'
+import { normalizeFilter, officialFilterParams, isKeywordMode, keywordSearchParams } from './officialFilter.js'
+import type { LoggerLike } from './log.js'
 import type { Bucket, Facets, Filter, Space } from './dto.js'
 
 /**
@@ -14,9 +17,15 @@ import type { Bucket, Facets, Filter, Space } from './dto.js'
 
 export class FacetCache {
   private entries = new Map<string, { value: Facets; expires: number }>()
-  private inFlight = new Map<string, Promise<Facets>>()
+  private inFlight = new SharedFlight<Facets>()
 
-  constructor(private readonly ttlMs: number) {}
+  constructor(
+    private readonly ttlMs: number,
+    private readonly logger?: LoggerLike,
+    private readonly maxEntries = 256,
+  ) {}
+
+  get size(): number { return this.entries.size }
 
   /** Session-scoped facet key: namespace + space. */
   static key(cacheNs: string, space: Space): string {
@@ -30,11 +39,26 @@ export class FacetCache {
       this.entries.delete(key)
       return undefined
     }
+    this.entries.delete(key)
+    this.entries.set(key, entry)
     return entry.value
   }
 
   set(key: string, value: Facets): void {
-    this.entries.set(key, { value, expires: Date.now() + this.ttlMs })
+    const now = Date.now()
+    // Old namespaces may never be read again. Prune them on insertion so
+    // expired entries cannot displace live ones during account churn.
+    for (const [entryKey, entry] of this.entries) {
+      if (now > entry.expires) this.entries.delete(entryKey)
+    }
+    if (this.maxEntries <= 0) return
+    this.entries.delete(key)
+    this.entries.set(key, { value, expires: now + this.ttlMs })
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value
+      if (oldest === undefined) break
+      this.entries.delete(oldest)
+    }
   }
 
   /**
@@ -43,31 +67,31 @@ export class FacetCache {
    * NAS `Search.Filter list` call (single-flight, misc-gateway-nits #4;
    * log-provable like the bucket cache, VAL-GW-030).
    */
-  async getOrLoad(key: string, loader: () => Promise<Facets>): Promise<Facets> {
+  async getOrLoad(key: string, loader: (signal: AbortSignal) => Promise<Facets>, signal?: AbortSignal): Promise<Facets> {
+    const started = performance.now()
+    signal?.throwIfAborted()
     const hit = this.get(key)
+    this.logger?.info({ cache: 'facets', entries: this.entries.size, result: hit !== undefined ? 'hit' : this.inFlight.has(key) ? 'shared' : 'miss' }, 'gateway.cache')
     if (hit !== undefined) return hit
-    const pending = this.inFlight.get(key)
-    if (pending !== undefined) return pending
-    const promise = loader()
-      .then((value) => {
-        this.set(key, value)
-        return value
-      })
-      .finally(() => {
-        this.inFlight.delete(key)
-      })
-    this.inFlight.set(key, promise)
-    return promise
+    return this.inFlight.run(key, async shared => {
+      const value = await loader(shared)
+      shared.throwIfAborted()
+      this.set(key, value)
+      return value
+    }, signal).finally(() => {
+      this.logger?.info({ cache: 'facets', cacheWaitMs: Math.round(performance.now() - started), cancelled: signal?.aborted ?? false }, 'gateway.cache.wait')
+    })
   }
 }
 
 export class BucketCache {
   private cache = new Map<string, { value: Bucket[]; expires: number }>()
-  private inFlight = new Map<string, Promise<Bucket[]>>()
+  private inFlight = new SharedFlight<Bucket[]>()
 
   constructor(
     private readonly maxEntries = 50,
     private readonly ttlMs = 30_000,
+    private readonly logger?: LoggerLike,
   ) {}
 
   /**
@@ -76,7 +100,9 @@ export class BucketCache {
    * apart (audit issue 2).
    */
   static key(cacheNs: string, filter: Filter): string {
-    return `${cacheNs}:${JSON.stringify(filter)}`
+    const normalized = normalizeFilter(filter)
+    return `${cacheNs}:${normalized.space}:${JSON.stringify(isKeywordMode(normalized)
+      ? keywordSearchParams(normalized) : officialFilterParams(normalized))}`
   }
 
   /**
@@ -89,30 +115,26 @@ export class BucketCache {
    * an unbounded cache would serve a stale snapshot forever and make the
    * refresh dead code (VAL-TL-012).
    */
-  async run(key: string, loader: () => Promise<Bucket[]>): Promise<Bucket[]> {
+  async run(key: string, loader: (signal: AbortSignal) => Promise<Bucket[]>, signal?: AbortSignal): Promise<Bucket[]> {
+    const started = performance.now()
+    signal?.throwIfAborted()
     const hit = this.cache.get(key)
-    if (hit !== undefined) {
-      if (Date.now() <= hit.expires) return hit.value
-      this.cache.delete(key)
-    }
-    const pending = this.inFlight.get(key)
-    if (pending !== undefined) return pending
-
-    const promise = loader()
-      .then((buckets) => {
-        this.cache.set(key, { value: buckets, expires: Date.now() + this.ttlMs })
-        if (this.cache.size > this.maxEntries) {
-          // Map preserves insertion order — drop the oldest filter key.
-          const oldest = this.cache.keys().next().value
-          if (oldest !== undefined) this.cache.delete(oldest)
-        }
-        return buckets
-      })
-      .finally(() => {
-        this.inFlight.delete(key)
-      })
-    this.inFlight.set(key, promise)
-    return promise
+    const fresh = hit !== undefined && Date.now() <= hit.expires
+    this.logger?.info({ cache: 'buckets', result: fresh ? 'hit' : this.inFlight.has(key) ? 'shared' : 'miss' }, 'gateway.cache')
+    if (fresh) return hit.value
+    this.cache.delete(key)
+    return this.inFlight.run(key, async shared => {
+      const buckets = await loader(shared)
+      shared.throwIfAborted()
+      this.cache.set(key, { value: buckets, expires: Date.now() + this.ttlMs })
+      if (this.cache.size > this.maxEntries) {
+        const oldest = this.cache.keys().next().value
+        if (oldest !== undefined) this.cache.delete(oldest)
+      }
+      return buckets
+    }, signal).finally(() => {
+      this.logger?.info({ cache: 'buckets', cacheWaitMs: Math.round(performance.now() - started), cancelled: signal?.aborted ?? false }, 'gateway.cache.wait')
+    })
   }
 }
 
@@ -141,10 +163,10 @@ export interface ThumbBytes {
  */
 export class ThumbCache {
   private entries = new Map<string, ThumbBytes>()
-  private inFlight = new Map<string, Promise<ThumbBytes>>()
+  private inFlight = new SharedFlight<ThumbBytes>()
   private bytes = 0
 
-  constructor(private readonly maxBytes: number) {}
+  constructor(private readonly maxBytes: number, private readonly logger?: LoggerLike) {}
 
   get(key: string): ThumbBytes | undefined {
     const hit = this.entries.get(key)
@@ -157,9 +179,12 @@ export class ThumbCache {
 
   private set(key: string, value: ThumbBytes): void {
     const size = value.body.length
+    if (size > this.maxBytes || this.maxBytes <= 0) return
+    this.bytes -= this.entries.get(key)?.body.length ?? 0
+    this.entries.delete(key)
     this.entries.set(key, value)
     this.bytes += size
-    while (this.bytes > this.maxBytes && this.entries.size > 1) {
+    while (this.bytes > this.maxBytes || this.entries.size > 6000) {
       const oldest = this.entries.keys().next().value
       if (oldest === undefined) break
       const evicted = this.entries.get(oldest)
@@ -184,21 +209,19 @@ export class ThumbCache {
    * once per key. Only the loader's SUCCESS reaches the cache — failures
    * (NAS error envelopes, non-image answers) throw and are retried next call.
    */
-  async getOrLoad(key: string, loader: () => Promise<ThumbBytes>): Promise<ThumbBytes> {
-    if (this.maxBytes <= 0) return loader()
+  async getOrLoad(key: string, loader: (signal: AbortSignal) => Promise<ThumbBytes>, signal?: AbortSignal): Promise<ThumbBytes> {
+    const started = performance.now()
+    signal?.throwIfAborted()
     const hit = this.get(key)
+    this.logger?.info({ cache: 'thumb', result: hit !== undefined ? 'hit' : this.inFlight.has(key) ? 'shared' : 'miss', bytes: this.bytes }, 'gateway.cache')
     if (hit !== undefined) return hit
-    const pending = this.inFlight.get(key)
-    if (pending !== undefined) return pending
-    const promise = loader()
-      .then((value) => {
-        this.set(key, value)
-        return value
-      })
-      .finally(() => {
-        this.inFlight.delete(key)
-      })
-    this.inFlight.set(key, promise)
-    return promise
+    return this.inFlight.run(key, async shared => {
+      const value = await loader(shared)
+      shared.throwIfAborted()
+      this.set(key, value)
+      return value
+    }, signal).finally(() => {
+      this.logger?.info({ cache: 'thumb', cacheWaitMs: Math.round(performance.now() - started), cancelled: signal?.aborted ?? false }, 'gateway.cache.wait')
+    })
   }
 }

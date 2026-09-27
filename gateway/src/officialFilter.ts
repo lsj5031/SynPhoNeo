@@ -34,10 +34,10 @@ function isNonNegativeInt(value: unknown): value is number {
 function normalizeIds(value: unknown, field: string): number[] {
   if (value === undefined) return []
   if (!Array.isArray(value)) throw new GatewayError(400, `筛选参数 ${field} 必须是数组`)
-  return value.map((entry) => {
+  return [...new Set(value.map((entry) => {
     if (!isNonNegativeInt(entry)) throw new GatewayError(400, `筛选参数 ${field} 含无效的 id`)
     return entry
-  })
+  }))].sort((a, b) => a - b)
 }
 
 /** Last second of the UTC day containing `seconds` (official time is local-as-UTC, D12/D23). */

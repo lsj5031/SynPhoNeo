@@ -113,10 +113,10 @@ afterEach(() => {
 })
 
 describe('TimelineGrid — load order (VAL-TL-001/002)', () => {
-  it('fetches buckets first and fires NO items request before buckets resolve', async () => {
+  it('overlaps the first page with buckets without attaching cells before layout', async () => {
     const h = mountGrid()
     expect(h.bucketCalls).toBe(1)
-    expect(h.itemCalls).toEqual([])
+    expect(h.itemCalls).toEqual([{ offset: 0, limit: 200 }])
     await act(async () => {
       h.resolveBuckets(boundaryBuckets)
     })
@@ -145,6 +145,28 @@ describe('TimelineGrid — load order (VAL-TL-001/002)', () => {
       h.resolveBuckets(boundaryBuckets)
     })
     await waitFor(() => expect(appStore.getState().totalCount).toBe(boundaryBuckets.reduce((sum, b) => sum + b.count, 0)))
+  })
+
+  it('hides the old total and layout as soon as a new filter starts loading', async () => {
+    let pulls = 0
+    const container = stubContainer(1200, 800)
+    const engine = new SparseListEngine(
+      {
+        fetchBuckets: () =>
+          pulls++ === 0 ? Promise.resolve(boundaryBuckets) : Promise.reject(new Error('gateway unavailable')),
+        fetchItems: async () => [],
+        shouldAutoRetry: () => false,
+      },
+      { gap: GAP, header: HEADER },
+    )
+    render(<TimelineGrid createEngine={() => engine} />, { container })
+    await waitFor(() => expect(appStore.getState().totalCount).toBe(boundaryBuckets.reduce((sum, b) => sum + b.count, 0)))
+
+    act(() => appActions.setCondition('ratings', [5]))
+
+    expect(engine.getLayout()).toBeNull()
+    expect(appStore.getState().totalCount).toBeNull()
+    expect(container.querySelector('.month-section')).toBeNull()
   })
 })
 
@@ -206,15 +228,15 @@ describe('TimelineGrid — cell rules (VAL-TL-015/019/017, VAL-UI-018)', () => {
     await waitFor(() => expect(document.querySelectorAll('.grid-cell img').length).toBeGreaterThan(0))
     for (const img of Array.from(document.querySelectorAll('.grid-cell img')) as HTMLImageElement[]) {
       expect(img.src).toContain('/api/thumb/')
-      expect(img.src).toMatch(/\/sm$/)
+      expect(new URL(img.src).pathname).toMatch(/\/sm$/)
     }
     // Density → 240: cell > 200 → m tier.
     setState({ density: 240 })
-    await waitFor(() => expect(document.querySelectorAll('.grid-cell img[src$="/m"]').length).toBeGreaterThan(0))
+    await waitFor(() => expect(document.querySelectorAll('.grid-cell img[src*="/m?"]').length).toBeGreaterThan(0))
     const allSrcs = Array.from(document.querySelectorAll('.grid-cell img')).map((img) => (img as HTMLImageElement).src)
     expect(allSrcs.length).toBeGreaterThan(0)
     for (const src of allSrcs) {
-      expect(src).not.toMatch(/\/xl$/)
+      expect(new URL(src).pathname).not.toMatch(/\/xl$/)
       expect(src).not.toContain('/api/original')
     }
   })

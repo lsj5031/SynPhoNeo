@@ -51,8 +51,8 @@ describe('facets cache per space', () => {
     const personal = await loadFacets('personal')
     const shared = await loadFacets('shared')
     expect(getFacetsMock).toHaveBeenCalledTimes(2)
-    expect(getFacetsMock).toHaveBeenCalledWith('personal')
-    expect(getFacetsMock).toHaveBeenCalledWith('shared')
+    expect(getFacetsMock).toHaveBeenCalledWith('personal', expect.any(AbortSignal))
+    expect(getFacetsMock).toHaveBeenCalledWith('shared', expect.any(AbortSignal))
     expect(personal.camera).toHaveLength(1)
     expect(shared.camera).toHaveLength(0)
     expect(getCachedFacets('personal')?.camera).toHaveLength(1)
@@ -79,4 +79,19 @@ describe('facets cache per space', () => {
     expect(calls).toBe(1)
     expect(first).toBe(second)
   })
+})
+
+it('does not let an old session response repopulate or delete the new session cache', async () => {
+  clearFacetsCache()
+  let finishOld!: (facets: Facets) => void
+  getFacetsMock.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve }))
+  const old = loadFacets('personal')
+  const rejected = expect(old).rejects.toMatchObject({ name: 'AbortError' })
+  clearFacetsCache()
+  getFacetsMock.mockResolvedValueOnce(sharedFacets)
+  const current = loadFacets('personal')
+  finishOld(personalFacets)
+  await rejected
+  await current
+  expect(getCachedFacets('personal')).toBe(sharedFacets)
 })

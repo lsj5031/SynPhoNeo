@@ -205,8 +205,8 @@ describe('LoginPage', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '登录' }))
     })
-    // In-flight: the button is disabled (double-submit guard).
-    expect((screen.getByRole('button', { name: '登录' }) as HTMLButtonElement).disabled).toBe(true)
+    // In-flight: visible progress copy plus disabled double-submit guard.
+    expect((screen.getByRole('button', { name: '登录中…' }) as HTMLButtonElement).disabled).toBe(true)
     await act(async () => {
       resolveLogin(new Response(null, { status: 204 }))
     })

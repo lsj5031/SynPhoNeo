@@ -75,5 +75,7 @@ export function intQuery(query: Record<string, unknown>, name: string): number |
 /** Parses a numeric path id; malformed → 400 WITHOUT any NAS call (VAL-GW-029). */
 export function pathId(raw: string | undefined): number {
   if (raw === undefined || !/^\d+$/.test(raw)) throw new GatewayError(400, '无效的 id')
-  return Number(raw)
+  const id = Number(raw)
+  if (!Number.isSafeInteger(id)) throw new GatewayError(400, '无效的 id')
+  return id
 }
