@@ -185,10 +185,6 @@ Being honest about what isn't finished, so you don't waste time on it:
 - **Albums can't be filtered** on this DSM build. Synology's API accepts the
   request but silently ignores it, so the app hides the album filter entirely
   rather than showing you wrong results.
-- **Some features are built but unverified against a real library.** Shared-space
-  browsing, person filtering, Live Photos, and the remember-device expiry were
-  all developed against synthetic test data, so their first run on a real
-  library is unproven. They should work — that's just untested, not known-broken.
 - **Videos may play at original quality** rather than a transcoded version,
   until Synology Photos itself has played/transcoded a given video once.
 - **No star-rating or EXIF *range* filters.** Rating filtering works; filtering
