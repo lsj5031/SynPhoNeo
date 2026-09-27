@@ -187,8 +187,12 @@ Being honest about what isn't finished, so you don't waste time on it:
   rather than showing you wrong results.
 - **Videos may play at original quality** rather than a transcoded version,
   until Synology Photos itself has played/transcoded a given video once.
-- **No star-rating or EXIF *range* filters.** Rating filtering works; filtering
-  by focal length, aperture, shutter speed, or ISO does not exist yet.
+- **EXIF can't be filtered on.** You can filter by date, person, camera, lens,
+  tag, folder and star rating. You cannot filter by focal length, aperture,
+  shutter speed or ISO — EXIF is shown in the lightbox, but not filterable.
+  The star-rating filter only appears if your library actually contains ratings.
+- **No photo/video type filter.** The backend supports it; there's just no
+  toggle in the interface.
 - **It must be served from the root of a domain.** You can't put it at
   `example.com/photos/` — the app assumes it lives at `/`.
 - **One instance serves one NAS.** The NAS address is fixed when the container
