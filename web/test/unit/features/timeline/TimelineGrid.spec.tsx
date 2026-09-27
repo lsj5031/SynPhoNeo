@@ -574,3 +574,28 @@ describe('TimelineGrid — grid CSS rules (geometry verified live via agent-brow
     expect(cssRules).not.toMatch(/margin/)
   })
 })
+
+describe('recent results follow synchronous session invalidation', () => {
+  it.each(['epoch', 'account', 'expired', 'logout'] as const)('invalidates before a batched filter change on %s', async change => {
+    act(() => appStore.setState(() => ({ authenticated: true, reloginOpen: false, accountName: 'fixture' })))
+    const h = mountGrid({ bucketsFor: () => [{ year: 2026, month: 1, count: 1000 }] })
+    await waitFor(() => expect(h.engine.getPage(0)).toBeDefined())
+    act(() => { appActions.setKeywordDraft('holiday'); appActions.commitKeyword() })
+    await waitFor(() => expect(h.bucketCalls).toBe(2))
+    await waitFor(() => expect(h.engine.getPage(0)).toBeDefined())
+    act(() => appActions.clearKeyword())
+    expect(h.bucketCalls).toBe(2) // fresh original query restored, no network
+    act(() => { appActions.setKeywordDraft('holiday'); appActions.commitKeyword() })
+    expect(h.bucketCalls).toBe(2)
+    act(() => {
+      if (change === 'epoch') appActions.bumpSessionEpoch()
+      if (change === 'account') appActions.setAccountName('other')
+      if (change === 'expired') appActions.openRelogin()
+      if (change === 'logout') appActions.setAuthenticated(false)
+      appActions.clearKeyword()
+    })
+    await waitFor(() => expect(h.bucketCalls).toBe(3))
+    cleanup()
+    act(() => appStore.setState(() => ({ authenticated: false, reloginOpen: false, accountName: null })))
+  })
+})

@@ -61,6 +61,10 @@ export interface EngineOptions {
   refreshMs?: number
   /** Viewport ±N screens prefetch — 1 (PRD §6.1). */
   prefetchScreens?: number
+  /** Recent query snapshots; share maxPages with the active result. 0 disables. */
+  recentQueries?: number
+  /** Absolute reuse window from query start; bucket refresh cannot extend it. */
+  recentQueryMs?: number
 }
 
 const DEFAULTS: Required<EngineOptions> = {
@@ -74,6 +78,8 @@ const DEFAULTS: Required<EngineOptions> = {
   retryDelayMs: 1_000,
   refreshMs: 60_000,
   prefetchScreens: 1,
+  recentQueries: 3,
+  recentQueryMs: 30_000,
 }
 
 /** Effective query identity: selections are sets; keyword ignores conditions. */
@@ -87,6 +93,13 @@ export function filterKey(filter: Filter): string {
       (key) => [key, [...new Set(filter[key as 'albumIds'])].sort((a, b) => a - b)],
     )),
   })
+}
+
+interface RecentResult {
+  buckets: Bucket[]
+  cache: PageCache
+  expiresAt: number
+  lastFresh: number
 }
 
 interface InflightPage {
@@ -105,7 +118,10 @@ interface MetadataTask {
 export class SparseListEngine {
   private readonly hooks: EngineHooks
   private readonly opts: Required<EngineOptions>
-  private readonly cache: PageCache
+  private cache: PageCache
+  private readonly recent = new Map<string, RecentResult>()
+  private resultExpiresAt = -Infinity
+  private recentEnabled = true
   private readonly listeners = new Set<() => void>()
   private filter: Filter | null = null
   private key: string | null = null
@@ -155,6 +171,22 @@ export class SparseListEngine {
   getScrollTop(): number { return this.scrollTop }
   getViewportHeight(): number { return this.viewportHeight }
   cachedPages(): number[] { return [...this.cache.keys()] }
+  /** Total retained metadata pages, including inactive queries. */
+  cachedPageCount(): number {
+    return this.cache.size + [...this.recent.values()].reduce((sum, result) => sum + result.cache.size, 0)
+  }
+
+  /** Invalidate history and prevent current pre-auth metadata being archived. */
+  clearRecentResults(): void {
+    this.recent.clear()
+    this.resultExpiresAt = -Infinity
+  }
+
+  /** Session owners disable history during login/expiry; active browsing is preserved. */
+  setRecentResultsEnabled(enabled: boolean): void {
+    this.recentEnabled = enabled
+    if (!enabled) this.clearRecentResults()
+  }
 
   /** Shared with lightbox. Abort resolves []; final load failure rejects. */
   ensurePage(page: number): Promise<Asset[]> { return this.requestPage(page, true) }
@@ -179,6 +211,7 @@ export class SparseListEngine {
     if (typeof window !== 'undefined') window.removeEventListener('focus', this.focusListener)
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibilityListener)
     this.cancelWork()
+    this.clearRecentResults()
     this.dragging = false
     this.dragSettlePending = false
   }
@@ -195,19 +228,47 @@ export class SparseListEngine {
     const key = filterKey(filter)
     if (this.key === key) return false
     const first = this.key === null
+    this.pruneRecent()
+    // Engine ownership is session-local; never retain results across spaces.
+    if (this.filter?.space !== filter.space) this.clearRecentResults()
+    const restored = this.recent.get(key)
+    this.recent.delete(key)
+    // A pending refresh or failed/short page may indicate a changing library.
+    const reusable = this.recentEnabled && this.key !== null && this.layout !== null && this.bucketPromise === null &&
+      this.failedPages.size === 0 && this.shortPageRetried.size === 0 && Date.now() < this.resultExpiresAt
     this.cancelWork()
+    if (reusable && this.opts.recentQueries > 0) {
+      this.recent.set(this.key!, { buckets: this.buckets, cache: this.cache, expiresAt: this.resultExpiresAt, lastFresh: this.lastFresh })
+    }
     this.filter = filter
     this.key = key
     if (!first) this.initialOffset = 0
     this.scrollTop = 0
-    this.buckets = []
-    this.layout = null
-    this.lastFresh = -Infinity
-    this.cache.clear()
+    this.buckets = restored?.buckets ?? []
+    this.layout = restored ? computeLayout(this.buckets, this.opts.cols, this.opts.cell, this.opts.gap, this.opts.header) : null
+    this.lastFresh = restored?.lastFresh ?? -Infinity
+    this.resultExpiresAt = this.recentEnabled
+      ? restored?.expiresAt ?? Date.now() + Math.min(this.opts.recentQueryMs, this.opts.refreshMs)
+      : -Infinity
+    this.cache = restored?.cache ?? new PageCache(this.opts.maxPages)
+    this.cache.setViewportPage(0)
     this.shortPageRetried.clear()
+    this.pruneRecent()
     this.notify()
-    this.startInitial()
+    if (restored) this.scheduleSettle(0)
+    else this.startInitial()
     return true
+  }
+
+  /** Old query snapshots yield their budget before active viewport pages do. */
+  private pruneRecent(): void {
+    for (const [key, result] of this.recent) {
+      if (Date.now() >= result.expiresAt) this.recent.delete(key)
+    }
+    while (this.recent.size > this.opts.recentQueries ||
+      (this.recent.size > 0 && this.cachedPageCount() > this.opts.maxPages)) {
+      this.recent.delete(this.recent.keys().next().value!)
+    }
   }
 
   onScroll(scrollTop: number, viewportHeight: number): void {
@@ -259,7 +320,12 @@ export class SparseListEngine {
         this.applyBuckets(buckets)
         this.hooks.onSuccess?.()
       })
-      .catch((err: unknown) => { if (!controller.signal.aborted) throw err })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          this.clearRecentResults()
+          throw err
+        }
+      })
       .finally(() => {
         if (this.bucketPromise === promise) this.bucketPromise = null
         if (this.bucketAbort === controller) this.bucketAbort = null
@@ -271,6 +337,7 @@ export class SparseListEngine {
   refillViewport(): void {
     if (!this.canFetch()) return
     this.failedPages.clear()
+    this.clearRecentResults()
     this.pullBuckets()
     this.scheduleSettle(0)
   }
@@ -289,6 +356,7 @@ export class SparseListEngine {
   }
 
   private resumeIfDue(): void {
+    this.pruneRecent()
     if (!this.canFetch() || !this.filter) return
     if (this.layout === null) this.startInitial()
     else {
@@ -336,6 +404,7 @@ export class SparseListEngine {
       this.scrollTop = yAtOffset(this.layout, this.initialOffset).y
     }
     if (changed) {
+      this.clearRecentResults()
       // Equal totals can still move offsets between months.
       this.cancelling = true
       this.generation++
@@ -446,11 +515,13 @@ export class SparseListEngine {
         )
         if (!current()) return []
         this.cache.set(page, assets)
+        this.pruneRecent()
         this.notify()
         this.hooks.onSuccess?.()
         return assets
       } catch (err) {
         if (!current()) return []
+        this.clearRecentResults()
         if (!retry && this.hooks.shouldAutoRetry?.(err) !== false) {
           const ready = await this.retryDelay(controller.signal)
           return ready && current() ? pull(true) : []

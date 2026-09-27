@@ -181,6 +181,8 @@ The current scheduling, cancellation, media and cache changes are documented in
 [`docs/PERFORMANCE-IMPLEMENTATION.md`](docs/PERFORMANCE-IMPLEMENTATION.md).
 The next experiments, measurement gates, and stable local preview setup are in
 [`docs/PERFORMANCE-NEXT.md`](docs/PERFORMANCE-NEXT.md).
+The subsequent bounded filter/folder result cache and before/after browser evidence
+are recorded in [`docs/PERFORMANCE-RECENT-QUERIES.md`](docs/PERFORMANCE-RECENT-QUERIES.md).
 [`docs/PERF.md`](docs/PERF.md) retains historical measurements; do not treat those
 numbers as acceptance for the current build. New campaigns use explicit inputs
 from [`tools/src/perf/README.md`](tools/src/perf/README.md).

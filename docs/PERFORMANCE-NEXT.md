@@ -33,6 +33,8 @@ Use the original plan's budgets as provisional goals: ≤100 ms p95 control feed
 
 ## 2. Ranked experiments
 
+Experiment A has an initial implementation: see [PERFORMANCE-RECENT-QUERIES.md](PERFORMANCE-RECENT-QUERIES.md) for the 30-second bounded query history, controlled browser comparison, and remaining live-NAS measurement limits. It preserves scroll-to-top on filter changes; per-query scroll restoration remains deferred.
+
 ### A. Restore recent result sets without another cold wait
 
 **Trigger:** repeated A→B→A filters, folder selections or space returns account for meaningful user-visible waits despite warm media caches.

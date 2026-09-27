@@ -1,6 +1,7 @@
 import { useLayoutEffect, useReducer } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { firstVisibleOffset, saveOffsetSoon } from '../../app/remember'
+import { appStore } from '../../app/store'
 import type { SparseListEngine } from './engine'
 import { GAP } from './layout'
 
@@ -18,6 +19,21 @@ export function useGridViewport(
   setScrollTop: Dispatch<SetStateAction<number>>,
   view: 'timeline' | 'folder',
 ): void {
+  // Synchronous store invalidation precedes filter effects, including batched
+  // re-login/filter changes. Each grid owns its session-local query history.
+  useLayoutEffect(() => {
+    let previous = appStore.getState()
+    engine.setRecentResultsEnabled(previous.authenticated && !previous.reloginOpen)
+    return appStore.subscribe(() => {
+      const next = appStore.getState()
+      if (next.accountName !== previous.accountName || next.sessionEpoch !== previous.sessionEpoch) {
+        engine.clearRecentResults()
+      }
+      engine.setRecentResultsEnabled(next.authenticated && !next.reloginOpen)
+      previous = next
+    })
+  }, [engine])
+
   // THE single scroll listener (§6.1): rAF-coalesced into one update per frame.
   useLayoutEffect(() => {
     const el = scrollEl()

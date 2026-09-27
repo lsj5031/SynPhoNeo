@@ -145,7 +145,7 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
 
   useGridViewport(engine, scrollEl, density, viewport, setViewport, setScrollTop, 'folder')
 
-  // Folder switch or 含下级 toggle: abort + clear + re-pull + scroll to top.
+  // Folder switch or 含下级 toggle: abort + reuse fresh history or re-pull + scroll top.
   const firstFilterRun = useRef(true)
   useEffect(() => {
     filterRef.current = filter

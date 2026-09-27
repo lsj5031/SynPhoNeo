@@ -228,7 +228,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
     if (el !== null) setViewport({ width: el.clientWidth, height: el.clientHeight })
   }, [view, scrollEl, engine])
 
-  // Filter change (§5.5): abort + clear cache + re-pull + scroll to top. The
+  // Filter change (§5.5): abort + restore fresh history or re-pull + scroll top. The
   // first run is skipped — the mount effect's open(filter) already pulled.
   const firstFilterRun = useRef(true)
   useEffect(() => {
