@@ -35,9 +35,10 @@ function appWith(
     double.enqueue(
       { kind: 'json', envelope: { success: true, data: facetsFixture } },
       { kind: 'json', envelope: { success: true, data: folderFixture } },
+      { kind: 'json', envelope: { success: true, data: { list: [] } } },
     )
   }
-  double.setDefault(options.envelope ?? { success: true, data: facetsFixture }, options.delayMs)
+  double.setDefault(options.envelope ?? { success: true, data: { list: [] } }, options.delayMs)
   const config = loadConfig({
     NAS_URL: 'https://nas.test:5001',
     ...(options.facetTtlSeconds !== undefined ? { FACET_TTL: String(options.facetTtlSeconds) } : {}),
@@ -72,7 +73,7 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     const second = await inject('/api/facets?space=personal')
     expect(second.body).toBe(first.body)
     expect(callsOf(double).filter((c) => c.method === 'list' && c.api.endsWith('Search.Filter')).length).toBe(1)
-    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Folder')).length).toBe(1)
+    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Folder')).length).toBe(2)
     expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Album')).length).toBe(0)
   })
 
@@ -91,8 +92,10 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     double.enqueue(
       { kind: 'json', envelope: { success: true, data: facetsFixture } },
       { kind: 'json', envelope: { success: true, data: folderFixture } },
+      { kind: 'json', envelope: { success: true, data: { list: [] } } },
       { kind: 'json', envelope: { success: true, data: facetsFixture } },
       { kind: 'json', envelope: { success: true, data: folderFixture } },
+      { kind: 'json', envelope: { success: true, data: { list: [] } } },
     )
     const config = loadConfig({ NAS_URL: 'https://nas.test:5001' })
     const dsm = new DsmClient({ config, logger: silentLogger, transport: double.transport })
@@ -141,7 +144,7 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     expect(b).toEqual(c)
   })
 
-  it('5 CONCURRENT cold-cache requests → exactly ONE fetch pair (single-flight, misc-gateway-nits #4)', async () => {
+  it('5 CONCURRENT cold-cache requests → one filter load and one folder enumeration', async () => {
     const { double, inject } = appWith({ queueFixtures: false })
     // Delayed steps so every request lands while the first load is in flight.
     double.enqueue(
@@ -152,7 +155,33 @@ describe('GET /api/facets — DTO + caching (VAL-GW-015 unit leg)', () => {
     for (const res of results) expect(res.statusCode).toBe(200)
     expect(new Set(results.map((r) => r.body)).size).toBe(1)
     expect(callsOf(double).filter((c) => c.api.endsWith('Search.Filter')).length).toBe(1)
-    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Folder')).length).toBe(1)
+    expect(callsOf(double).filter((c) => c.api.endsWith('Browse.Folder')).length).toBe(2)
+  })
+
+  it.each(['personal', 'shared'])('facets and the root tree share compatible concurrent %s enumeration', async space => {
+    const { app, inject, dsm } = appWith({ queueFixtures: false })
+    let finish!: (value: unknown) => void
+    const page = new Promise<unknown>(resolve => { finish = resolve })
+    const call = vi.spyOn(dsm, 'call').mockImplementation(async (api, _method, params = {}) => {
+      if (api.endsWith('Search.Filter')) return facetsFixture
+      return params.offset === 0 ? page : { list: [] }
+    })
+    const root = inject(`/api/folders?space=${space}`)
+    const facets = inject(`/api/facets?space=${space}`)
+    // Both handlers have run and are waiting on the shared first page.
+    await vi.waitFor(() => {
+      expect(call.mock.calls.some(args => args[0].endsWith('Search.Filter'))).toBe(true)
+      expect(call.mock.calls.some(args => args[0].endsWith('Browse.Folder'))).toBe(true)
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    finish(folderFixture)
+    const [treeResponse, facetResponse] = await Promise.all([root, facets])
+    expect(treeResponse.statusCode).toBe(200)
+    expect(facetResponse.statusCode).toBe(200)
+    expect(treeResponse.json()).toHaveLength(11)
+    expect((facetResponse.json() as { folder: unknown[] }).folder).toHaveLength(11)
+    expect(call.mock.calls.filter(args => args[0].endsWith('Browse.Folder')).map(args => args[2]?.offset)).toEqual([0, 11])
+    await app.close()
   })
 
   it('shared space 801 → 200 + well-formed empty facets (cached; VAL-GW-011 unit leg)', async () => {

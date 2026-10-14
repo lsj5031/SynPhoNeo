@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import { GatewayError, NasApiError } from '../errors.js'
+import { enumerateFolders } from '../folderEnumeration.js'
 import { mapFolderList } from '../mapping/folders.js'
-import { API, apiFor, intQuery, requireSession, spaceOf, withSharedGrace } from './shared.js'
+import { intQuery, requireSession, spaceOf, withSharedGrace } from './shared.js'
 
 /**
  * GET /api/folders?space=&parent= (PRD §8.3) — Browse.Folder list of one
@@ -18,15 +19,7 @@ export default async function folderRoutes(app: FastifyInstance): Promise<void> 
 
     return withSharedGrace(space, () => [], async () => {
       try {
-        const data = await app.dsm.call(apiFor(API.folder, space), 'list', {
-          id: parent,
-          // This build REQUIRES offset on Folder list (error 120 otherwise —
-          // probed 2026-09-08; API_MAP §4.6).
-          offset: 0,
-          limit: 1000,
-        }, {
-          sid: session.sid, signal: request.workSignal,
-        })
+        const data = await enumerateFolders(app.dsm, session, space, parent, request.workSignal)
         return mapFolderList(data, parent)
       } catch (err) {
         if (err instanceof NasApiError && err.dsmCode === 642) {

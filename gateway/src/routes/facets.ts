@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { FacetCache } from '../caches.js'
+import { enumerateFolders } from '../folderEnumeration.js'
 import type { ResolvedSession } from '../sessions.js'
 import { emptyFacets, mapFacets } from '../mapping/facets.js'
 import { API, apiFor, requireSession, spaceOf, withSharedGrace } from './shared.js'
@@ -23,14 +24,8 @@ export default async function facetRoutes(app: FastifyInstance): Promise<void> {
         // Facet enumeration scans the whole library; keep ordinary lists at 10s.
         timeoutMs: 30_000,
       })
-      // Folder facet (VAL-FLT-016): root year folders. `offset` is REQUIRED
-      // on this build (omitting it → error 120, API_MAP §4.6).
-      const folderData = await app.dsm.call(
-        apiFor(API.folder, space),
-        'list',
-        { id: 0, offset: 0, limit: 100 },
-        { sid: session.sid, signal },
-      )
+      // Folder facet and tree use the same complete root enumeration.
+      const folderData = await enumerateFolders(app.dsm, session, space, 0, signal)
       return mapFacets(filterData, folderData)
     })
   }
