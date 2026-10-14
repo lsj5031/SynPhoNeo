@@ -88,13 +88,14 @@
   top: 50%;
   transform: translateY(-50%);
   pointer-events: auto;
-  width: 44px;
-  height: 64px;
+  width: 48px;
+  height: 48px;
   border: 0;
-  border-radius: var(--radius);
-  background: none;
+  border-radius: 50%;
+  /* Resting chip so the arrows stay visible over bright or dark photos. */
+  background: #000b;
   color: var(--text);
-  font-size: 28px;
+  font-size: 26px;
   line-height: 1;
   cursor: pointer;
 }
@@ -109,15 +110,15 @@
 
 .lightbox-close {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 36px;
-  height: 36px;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
   border: 0;
   border-radius: var(--radius);
-  background: none;
+  background: #000b;
   color: var(--text);
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1;
   cursor: pointer;
 }
@@ -132,10 +133,14 @@
   position: absolute;
   right: 12px;
   bottom: 12px;
-  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: #000b;
   color: var(--text);
+  font-size: var(--font-size-aux);
   text-decoration: none;
   cursor: pointer;
 }
@@ -143,18 +148,21 @@
 /* Position counter — "n / m", sits left of 原图 in the same chrome style. */
 .lightbox-count {
   position: absolute;
-  right: 64px;
+  right: 74px;
   bottom: 12px;
-  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: #000b;
   color: var(--text);
   font-size: var(--font-size-aux);
   user-select: none;
 }
 
 .lightbox-original:hover {
-  background: var(--border);
+  background: var(--surface);
 }
 
 /* Bottom EXIF line — 13px muted, default visible, `i` toggles (§7.6). */
@@ -210,12 +218,16 @@
   color: var(--text);
 }
 .lightbox-playback button, .lightbox-playback select {
+  height: 28px;
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 6px 10px;
+  padding: 0 10px;
+  font-size: var(--font-size-default);
+  cursor: pointer;
 }
+.lightbox-playback button:hover:not(:disabled) { background: var(--border); }
 .lightbox-playback label { display: flex; align-items: center; gap: 4px; }
 .lightbox-playback button:disabled { opacity: .5; }
 
