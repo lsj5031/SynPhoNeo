@@ -223,4 +223,14 @@ describe('ReLoginDialog', () => {
     renderDialog()
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('密码')))
   })
+
+  it('restores the previously focused viewer control when dismissed', () => {
+    render(<button type="button">Viewer control</button>)
+    const trigger = screen.getByRole('button', { name: 'Viewer control' })
+    trigger.focus()
+    const dialog = render(<ReLoginDialog />)
+    expect(document.activeElement).toBe(screen.getByLabelText('密码'))
+    dialog.unmount()
+    expect(document.activeElement).toBe(trigger)
+  })
 })

@@ -12,7 +12,7 @@ import {
 } from 'react'
 import { getBuckets, getItems, thumbUrl } from '../../api/client'
 import type { Asset, Filter, Space } from '../../api/types'
-import { appActions, appStore, useAppStore } from '../../app/store'
+import { appActions, appStore, useAppStore, type AppState } from '../../app/store'
 import { consumeRestoreOffset, peekRestoreOffset, offsetToY } from '../../app/remember'
 import { dismissFilterPopover } from '../filters/ChipBar'
 import { hasAnyCondition } from '../filters/conditions'
@@ -55,6 +55,7 @@ function buildFilter(state: {
   lensIds: number[]
   tagIds: number[]
   ratings: number[]
+  itemType: AppState['itemType']
   dateFrom: number | null
   dateTo: number | null
   folderId: number | null
@@ -67,6 +68,7 @@ function buildFilter(state: {
     lensIds: state.lensIds,
     tagIds: state.tagIds,
     ratings: state.ratings,
+    ...(state.itemType !== null && state.keyword.trim() === '' ? { itemType: state.itemType } : {}),
     ...(state.dateFrom !== null ? { from: state.dateFrom } : {}),
     ...(state.dateTo !== null ? { to: state.dateTo } : {}),
     ...(state.folderId !== null ? { folderId: state.folderId } : {}),
@@ -132,6 +134,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const lensIds = useAppStore((state) => state.lensIds)
   const tagIds = useAppStore((state) => state.tagIds)
   const ratings = useAppStore((state) => state.ratings)
+  const itemType = useAppStore((state) => state.itemType)
   const dateFrom = useAppStore((state) => state.dateFrom)
   const dateTo = useAppStore((state) => state.dateTo)
   const folderId = useAppStore((state) => state.folderId)
@@ -140,8 +143,8 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   const hasConditions = useAppStore((state) => hasAnyCondition(state) || state.keyword !== '')
   const filter = useMemo(
     () =>
-      buildFilter({ space, keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId }),
-    [space, keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId],
+      buildFilter({ space, keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, itemType, dateFrom, dateTo, folderId }),
+    [space, keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, itemType, dateFrom, dateTo, folderId],
   )
 
   const filterRef = useRef<Filter>(filter)
@@ -317,7 +320,7 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
         <div className="grid-empty" role="status">
           {hasConditions ? (
             <>
-              <p>没有符合条件的照片</p>
+              <p>没有符合条件的{filter.itemType === 'video' ? '视频' : '照片'}</p>
               <button type="button" onClick={() => appActions.clearConditions()}>
                 清空筛选
               </button>

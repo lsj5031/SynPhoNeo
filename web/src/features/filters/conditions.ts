@@ -15,7 +15,7 @@ export const RATING_VALUES: readonly number[] = [1, 2, 3, 4, 5]
 
 /** True when any filter condition exists (清空/empty-state visibility, §7.3). */
 export function hasAnyCondition(
-  state: Pick<AppState, ConditionDimension | 'dateFrom' | 'dateTo' | 'folderId'>,
+  state: Pick<AppState, ConditionDimension | 'dateFrom' | 'dateTo' | 'folderId' | 'itemType'>,
 ): boolean {
   return (
     state.albumIds.length > 0 ||
@@ -24,6 +24,7 @@ export function hasAnyCondition(
     state.lensIds.length > 0 ||
     state.tagIds.length > 0 ||
     state.ratings.length > 0 ||
+    state.itemType !== null ||
     state.dateFrom !== null ||
     state.dateTo !== null ||
     state.folderId !== null

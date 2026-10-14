@@ -1,6 +1,6 @@
 import type { Layout } from '../features/timeline/layout'
 import { visibleWindow } from '../features/timeline/visibleWindow'
-import type { Density, View } from './store'
+import type { AppState, Density, View } from './store'
 
 /**
  * Remember-state persistence (PRD §3 P1, architecture §5.2, VAL-EX-001..004):
@@ -23,6 +23,7 @@ export interface RememberedState {
   lensIds: number[]
   tagIds: number[]
   ratings: number[]
+  itemType: AppState['itemType']
   dateFrom: number | null
   dateTo: number | null
   folderId: number | null
@@ -47,6 +48,7 @@ const DEFAULTS: RememberedState = {
   lensIds: [],
   tagIds: [],
   ratings: [],
+  itemType: null,
   dateFrom: null,
   dateTo: null,
   folderId: null,
@@ -110,6 +112,7 @@ export function loadRemembered(): RememberedState | null {
     lensIds: numberArray(p.lensIds),
     tagIds: numberArray(p.tagIds),
     ratings: numberArray(p.ratings),
+    itemType: p.itemType === 'photo' || p.itemType === 'video' ? p.itemType : null,
     dateFrom: nullableNumber(p.dateFrom),
     dateTo: nullableNumber(p.dateTo),
     folderId: nullableNumber(p.folderId),

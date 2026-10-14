@@ -66,6 +66,19 @@ describe('remember-state persistence', () => {
     expect(loaded?.cameraIds).toEqual([])
   })
 
+  it('restores both media types, defaults old/invalid entries, and persists reset', () => {
+    for (const itemType of ['photo', 'video'] as const) {
+      saveRemembered({ itemType })
+      expect(loadRemembered()?.itemType).toBe(itemType)
+    }
+    saveRemembered({ itemType: null })
+    expect(loadRemembered()?.itemType).toBeNull()
+    for (const payload of [{}, { itemType: 'live' }, { itemType: ['video'] }]) {
+      localStorage.setItem(REMEMBER_KEY, JSON.stringify(payload))
+      expect(loadRemembered()?.itemType).toBeNull()
+    }
+  })
+
   it('drops a restored albumIds slice (D31) but keeps the other facet ids', () => {
     // The album dimension is hidden on this DSM build and the gateway hard-
     // 400s a non-empty albumIds — a restored value could never render a chip

@@ -81,12 +81,15 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
   // and a personal item id are different photos, so the gateway must be told.
   const space = useAppStore((state) => state.space)
   const density = useAppStore((state) => state.density)
+  const reloginOpen = useAppStore(state => state.reloginOpen)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const selectedDemand = useRef<AbortController | null>(null)
+  const demandedPage = useRef<number | null>(null)
+  const [visible, setVisible] = useState(!document.hidden)
   const preloadsRef = useRef<Map<string, Preload>>(new Map())
   const direction = useRef<1 | -1>(1)
   const lastNavigation = useRef(-Infinity)
   const [deferXl, setDeferXl] = useState(false)
-  const navigationVersion = useRef(0)
-  useEffect(() => () => { navigationVersion.current += 1 }, [])
   const offsetRef = useRef(offset)
   offsetRef.current = offset
 
@@ -135,21 +138,29 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
   // Video/live items render the <video> branch instead of the image stack.
   const isMediaItem = display !== null && (display.type === 'video' || display.type === 'live')
 
+  const requestSelected = useCallback((page: number, force = false) => {
+    if (!force && demandedPage.current === page && selectedDemand.current && !selectedDemand.current.signal.aborted) return
+    selectedDemand.current?.abort()
+    const controller = new AbortController()
+    selectedDemand.current = controller
+    demandedPage.current = page
+    void engine.ensurePage(page, controller.signal).catch(() => {
+      if (controller.signal.aborted) return
+      setPlaying(false)
+      setPlaybackError(true)
+    })
+  }, [engine])
+
   const moveTo = useCallback((next: number, rapid = false): void => {
     direction.current = next < offsetRef.current ? -1 : 1
     setDeferXl(rapid)
-    const version = ++navigationVersion.current
     setPlaybackError(false)
     setPreviousPhoto(loadedPhoto.current)
     setSmLoadedId(null)
     offsetRef.current = next
     setOffset(next)
-    void engine.ensurePage(Math.floor(next / PAGE_SIZE)).catch(() => {
-      if (version !== navigationVersion.current) return
-      setPlaying(false)
-      setPlaybackError(true)
-    })
-  }, [engine, setOffset])
+    requestSelected(Math.floor(next / PAGE_SIZE))
+  }, [requestSelected, setOffset])
 
   const go = useCallback((delta: 1 | -1, repeatKey = false): void => {
     setPlaying(false)
@@ -179,21 +190,16 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
     const resumeSelected = () => {
       if (document.hidden) {
         wasHidden = true
+        setVisible(false)
+        selectedDemand.current?.abort()
+        playbackStarted.current = true
+        videoRef.current?.pause()
         setPlaying(false)
         return
       }
       if (!wasHidden) return
       wasHidden = false
-      const selectedPage = Math.floor(offsetRef.current / PAGE_SIZE)
-      if (engine.getPage(selectedPage)) return
-      const version = ++navigationVersion.current
-      // The engine restores grid demand on visibility return. Restore the
-      // lightbox selection too; its aborted request may have resolved empty.
-      void engine.ensurePage(selectedPage).catch(() => {
-        if (version !== navigationVersion.current) return
-        setPlaying(false)
-        setPlaybackError(true)
-      })
+      setVisible(true)
     }
     document.addEventListener('visibilitychange', resumeSelected)
     return () => document.removeEventListener('visibilitychange', resumeSelected)
@@ -202,11 +208,18 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
   // Esc closes through the global overlay stack (§7.8, VAL-UI-015).
   useEffect(() => pushOverlay(onClose), [onClose])
 
-  // A focused input behind the overlay would swallow the lightbox keys —
-  // blur on open so ←/→/i/Esc act on the lightbox immediately (VAL-LB-022).
+  // Native modal focus, inert background, and trigger restoration.
   useEffect(() => {
-    const active = document.activeElement
-    if (active instanceof HTMLElement) active.blur()
+    const trigger = document.activeElement
+    const dialog = dialogRef.current!
+    if (dialog.showModal) dialog.showModal()
+    else dialog.open = true
+    dialog.focus()
+    return () => {
+      dialog.close?.()
+      selectedDemand.current?.abort()
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
+    }
   }, [])
 
   // A refreshed bucket layout can cancel the visibility-return request and
@@ -214,18 +227,22 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
   // when its page was already missing. Rejections do not change this trigger.
   useEffect(() => {
     const selected = offsetRef.current
-    if (!layout || selected >= layout.totalItems || engine.getPage(Math.floor(selected / PAGE_SIZE))) return
-    const version = ++navigationVersion.current
-    void engine.ensurePage(Math.floor(selected / PAGE_SIZE)).catch(() => {
-      if (version !== navigationVersion.current) return
-      setPlaying(false)
-      setPlaybackError(true)
-    })
-  }, [engine, layout])
+    if (!visible || !layout || selected >= layout.totalItems || engine.getPage(Math.floor(selected / PAGE_SIZE))) return
+    requestSelected(Math.floor(selected / PAGE_SIZE), true)
+  }, [engine, layout, visible, requestSelected])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
       if (event.defaultPrevented) return
+      if (reloginOpen) return
+      if (event.key === 'Tab') {
+        const controls = [...dialogRef.current!.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input, select, video[controls]')].filter(element => element.getClientRects().length > 0)
+        const target = event.shiftKey ? controls.at(-1) : controls[0]
+        const boundary = event.shiftKey ? controls[0] : controls.at(-1)
+        if (target && document.activeElement === boundary) { event.preventDefault(); target.focus() }
+        return
+      }
+      if (event.target instanceof HTMLElement && event.target.closest('video')) return
       if (isTypingTarget(event.target)) return
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
@@ -244,33 +261,35 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [go, togglePlayback])
+  }, [go, togglePlayback, reloginOpen])
 
   // EXIF AFTER open, non-blocking (PRD §5.6): the image renders first; the
   // bounded session cache reuses recent item reads (VAL-LB-002). The settle
   // window skips fetches for items a fast navigation only passes through.
   const [settled, setSettled] = useState<{ id: number | null; offset: number } | null>(null)
   useEffect(() => {
-    if (asset === undefined) return
+    if (!visible || asset === undefined) return
     const handle = window.setTimeout(() => {
       setDeferXl(false)
       setSettled({ id: displayId, offset })
     }, NAV_SETTLE_MS)
     return () => window.clearTimeout(handle)
-  }, [displayId, offset, asset])
+  }, [displayId, offset, asset, visible])
 
   useEffect(() => {
-    if (settled === null || settled.offset !== offset || settled.id !== displayId) return
+    if (!visible || settled === null || settled.offset !== offset || settled.id !== displayId) return
     const settledId = settled.id
     if (settledId === null) return
     let cancelled = false
-    fetchExifOnce(settledId, space).then((map) => {
+    const controller = new AbortController()
+    fetchExifOnce(settledId, space, controller.signal).then((map) => {
       if (!cancelled) setExifState({ id: settledId, map })
     })
     return () => {
       cancelled = true
+      controller.abort()
     }
-  }, [settled, space, offset, displayId])
+  }, [settled, space, offset, displayId, visible])
 
   // Keep overlapping requests and decoded neighbors; at most four neighbors
   // plus the selected image. A promoted selected request must not be cancelled.
@@ -281,8 +300,9 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
 
   useEffect(() => {
     const preloads = preloadsRef.current
-    if (settled?.id == null || settled.offset !== offset || asset === undefined) return
+    if (!visible || settled?.id == null || settled.offset !== offset || asset === undefined) return
     let cancelled = false
+    const controller = new AbortController()
     const deltas = [direction.current, 2 * direction.current, -direction.current, -2 * direction.current]
     const refresh = () => {
       if (cancelled) return
@@ -330,10 +350,10 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
     const ahead = offset + direction.current * 2
     if (ahead >= 0 && ahead < totalItems && Math.floor(ahead / PAGE_SIZE) !== Math.floor(offset / PAGE_SIZE)) {
       const nextPage = Math.floor(ahead / PAGE_SIZE)
-      if (!engine.getPage(nextPage)) void engine.ensurePage(nextPage).then(refresh).catch(() => {})
+      if (!engine.getPage(nextPage)) void engine.ensurePage(nextPage, controller.signal, false).then(refresh).catch(() => {})
     }
-    return () => { cancelled = true }
-  }, [settled, offset, asset, engine, totalItems, space, xlUrl])
+    return () => { cancelled = true; controller.abort() }
+  }, [settled, offset, asset, engine, totalItems, space, xlUrl, visible])
 
   useEffect(() => {
     const preloads = preloadsRef.current
@@ -345,7 +365,7 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
       }
       preloads.clear()
     }
-  }, [])
+  }, [visible])
 
   // Chrome reveal: visible on open and on mouse move, hidden after 2s idle.
   const hideTimerRef = useRef<number | null>(null)
@@ -366,7 +386,7 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
 
   // Initial/isolated selections start immediately; decoded neighbors bypass
   // repeat-key settling because their bytes and decode have already completed.
-  const xlSettled = display !== null && (!deferXl || prefetched)
+  const xlSettled = visible && display !== null && (!deferXl || prefetched)
 
   const nextPhotoReady = smLoadedId === displayId || (xlSettled && xlStatus === 'ok')
   useEffect(() => {
@@ -389,19 +409,20 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
   }, [mediaFailed])
 
   useEffect(() => {
-    if (!playing || isMediaItem || asset === undefined || !nextPhotoReady || playbackError) return
+    if (!visible || !playing || isMediaItem || asset === undefined || !nextPhotoReady || playbackError) return
     const timer = window.setTimeout(advance, intervalSeconds * 1000)
     return () => window.clearTimeout(timer)
-  }, [playing, isMediaItem, asset, nextPhotoReady, playbackError, intervalSeconds, advance, offset])
+  }, [playing, isMediaItem, asset, nextPhotoReady, playbackError, intervalSeconds, advance, offset, visible])
 
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
-    if (playing) {
+    if (!visible) video.pause()
+    else if (playing) {
       if (video.ended) video.currentTime = 0
       void video.play()?.catch(() => { setPlaying(false); setPlaybackError(true) })
     } else if (playbackStarted.current) video.pause()
-  }, [playing, displayId, retryVersion])
+  }, [playing, displayId, retryVersion, visible])
 
   const rememberXl = (image: HTMLImageElement) => {
     loadedPhoto.current = image.src
@@ -426,14 +447,11 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
     setVideoErroredId(null)
     setXlState({ id: -1, status: 'loading' })
     setRetryVersion(value => value + 1)
-    const version = ++navigationVersion.current
-    void engine.ensurePage(Math.floor(offsetRef.current / PAGE_SIZE)).catch(() => {
-      if (version === navigationVersion.current) setPlaybackError(true)
-    })
+    requestSelected(Math.floor(offsetRef.current / PAGE_SIZE), true)
   }
 
   return (
-    <div className="lightbox" role="dialog" aria-label="照片查看" onMouseMove={pokeChrome}>
+    <dialog ref={dialogRef} tabIndex={-1} className="lightbox" aria-modal="true" aria-label="照片查看" onCancel={event => { event.preventDefault(); onClose() }} onMouseMove={pokeChrome}>
       {display !== null && (
         <div className="lightbox-stage">
           {isMediaItem ? (
@@ -442,12 +460,11 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
               ref={videoRef}
               className={`lightbox-video${videoErroredId === display.id ? ' is-broken' : ''}`}
               src={videoUrl(display.id, space)}
-              // Muted autoplay: slideshow advances when the video ends.
-              // (VAL-LB-014 asserts playing state right after open) and the
-              // lightbox has no scrubber UI of its own on this build.
-              autoPlay
+              autoPlay={visible}
+              controls
               muted
               loop={false}
+              onPause={() => { if (!videoRef.current?.ended) setPlaying(false) }}
               onEnded={() => { if (playing) advance() }}
               playsInline
               aria-label={display.filename}
@@ -564,7 +581,7 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
           {exifLine}
         </div>
       )}
-    </div>
+    </dialog>
   )
 }
 

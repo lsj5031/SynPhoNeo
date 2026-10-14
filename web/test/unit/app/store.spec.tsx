@@ -52,6 +52,20 @@ describe('app store', () => {
     expect(appStore.getState().view).toBe('timeline')
   })
 
+  it('boots a remembered type, keeps it across spaces, and clears it on reset/logout', async () => {
+    localStorage.setItem('synphoneo.remember.v1', JSON.stringify({ itemType: 'video' }))
+    const { appStore, appActions } = await importStore()
+    expect(appStore.getState().itemType).toBe('video')
+    appActions.setSpace('shared')
+    expect(appStore.getState().itemType).toBe('video')
+    appActions.clearConditions()
+    expect(appStore.getState().itemType).toBeNull()
+    appActions.setItemType('photo')
+    appActions.signOut()
+    expect(appStore.getState().itemType).toBeNull()
+    expect(localStorage.getItem('synphoneo.remember.v1')).toBeNull()
+  })
+
   it('cycles density 120 → 160 → 240 → 120', async () => {
     const { appStore, appActions } = await importStore()
     expect(appStore.getState().density).toBe(160)

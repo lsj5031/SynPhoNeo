@@ -76,6 +76,7 @@ export default function App() {
           dateFrom: s.dateFrom,
           dateTo: s.dateTo,
           folderId: s.folderId,
+          itemType: s.itemType,
           folderViewId: s.folderViewId,
           folderViewName: s.folderViewName,
           folderIncludeSub: s.folderIncludeSub,

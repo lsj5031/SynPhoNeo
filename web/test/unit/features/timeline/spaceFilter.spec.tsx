@@ -28,6 +28,7 @@ function resetSpace(): void {
       lensIds: [],
       tagIds: [],
       ratings: [],
+      itemType: null,
       dateFrom: null,
       dateTo: null,
       folderId: null,
@@ -72,6 +73,35 @@ describe('timeline grid space (VAL-EX-005)', () => {
     expect(holder.ref?.current.space).toBe('shared')
     document.body.innerHTML = ''
   })
+
+  it('updates type queries and the empty-state reset while keyword temporarily excludes type', async () => {
+    const engine = new SparseListEngine({ fetchBuckets: () => Promise.resolve([]), fetchItems: () => Promise.resolve([]) }, { gap: GAP, header: HEADER })
+    const { findByRole, findByText, queryByRole } = render(<TimelineGrid createEngine={(ref) => {
+      holder.ref = ref
+      return engine
+    }} />)
+    expect(holder.ref?.current.itemType).toBeUndefined()
+    act(() => appActions.setItemType('photo'))
+    expect(holder.ref?.current.itemType).toBe('photo')
+    act(() => appActions.setItemType('video'))
+    expect(holder.ref?.current.itemType).toBe('video')
+    await findByRole('button', { name: '清空筛选' })
+    await findByText('没有符合条件的视频')
+    act(() => {
+      appActions.setKeywordDraft('needle')
+      appActions.commitKeyword()
+    })
+    expect(holder.ref?.current.q).toBe('needle')
+    expect(holder.ref?.current.itemType).toBeUndefined()
+    act(() => appActions.clearKeyword())
+    expect(holder.ref?.current.itemType).toBe('video')
+    act(() => appActions.setSpace('shared'))
+    expect(holder.ref?.current.space).toBe('shared')
+    expect(holder.ref?.current.itemType).toBe('video')
+    act(() => appActions.clearConditions())
+    expect(holder.ref?.current.itemType).toBeUndefined()
+    expect(queryByRole('button', { name: '清空筛选' })).toBeNull()
+  })
 })
 
 describe('folder grid space (VAL-EX-010)', () => {
@@ -104,6 +134,8 @@ describe('folder grid space (VAL-EX-010)', () => {
       return engine
     }} />, { container })
     expect(holder.ref?.current.space).toBe('personal')
+    act(() => appActions.setItemType('video'))
+    expect(holder.ref?.current.itemType).toBeUndefined()
     act(() => {
       appActions.setSpace('shared')
     })

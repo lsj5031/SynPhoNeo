@@ -3,6 +3,14 @@
 .lightbox {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--text);
   z-index: 100; /* above the top bar (10) and popovers (20) */
   background: #000;
   animation: lightbox-fade 120ms ease-out;
@@ -45,6 +53,10 @@
    and 原图 link stay fully usable. */
 .lightbox-video.is-broken {
   display: none;
+}
+
+.lightbox-video {
+  max-height: calc(100% - 110px);
 }
 
 /* The swap target stays out of layout until its load event (sm shows first). */
@@ -206,3 +218,8 @@
 }
 .lightbox-playback label { display: flex; align-items: center; gap: 4px; }
 .lightbox-playback button:disabled { opacity: .5; }
+
+@media (max-width: 600px) {
+  .lightbox-exif { bottom: 50px; }
+  .lightbox-video { max-height: calc(100% - 180px); }
+}

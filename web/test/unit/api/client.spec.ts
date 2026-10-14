@@ -141,6 +141,11 @@ describe('api client', () => {
     await getExif(42)
     const [url] = fetchDouble.mock.calls[0] as [string]
     expect(url).toBe('/api/exif/42')
+    const controller = new AbortController()
+    await getExif(43, 'shared', controller.signal)
+    const [sharedUrl, init] = fetchDouble.mock.calls[1] as [string, RequestInit]
+    expect(sharedUrl).toBe('/api/exif/43?space=shared')
+    expect(init.signal).toBe(controller.signal)
   })
 
   it('builds thumbnail and original URLs per the gateway surface', () => {

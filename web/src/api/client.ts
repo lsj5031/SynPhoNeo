@@ -210,8 +210,8 @@ export function getFolders(space: Space, parent?: number, signal?: AbortSignal):
   return requestJson<FolderNode[]>(`/api/folders?${params.toString()}`, { signal })
 }
 
-export function getExif(id: number, space: Space = 'personal'): Promise<ExifMap> {
-  return requestJson<ExifMap>(`/api/exif/${id}${spaceQuery(space)}`)
+export function getExif(id: number, space: Space = 'personal', signal?: AbortSignal): Promise<ExifMap> {
+  return requestJson<ExifMap>(`/api/exif/${id}${spaceQuery(space)}`, { signal })
 }
 
 /**

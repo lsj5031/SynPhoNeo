@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { Facets, Space } from '../api/types'
+import type { Facets, Filter, Space } from '../api/types'
 import { createStore } from './createStore'
 import { clearRemembered, loadRemembered } from './remember'
 import { clearSessionHint, readSessionHint, writeSessionHint } from '../features/auth/sessionHint'
@@ -52,6 +52,8 @@ export interface AppState {
   tagIds: number[]
   /** 1..5; a photo has one rating so multi-select is a union within the dim. */
   ratings: number[]
+  /** Timeline media type; null includes every type. Keyword mode ignores it. */
+  itemType: NonNullable<Filter['itemType']> | null
   /** Date range (seconds, UTC-encoded §8.4); null = unbounded. */
   dateFrom: number | null
   dateTo: number | null
@@ -124,6 +126,7 @@ const store = createStore<AppState>({
   lensIds: remembered?.lensIds ?? [],
   tagIds: remembered?.tagIds ?? [],
   ratings: remembered?.ratings ?? [],
+  itemType: remembered?.itemType ?? null,
   dateFrom: remembered?.dateFrom ?? null,
   dateTo: remembered?.dateTo ?? null,
   folderId: remembered?.folderId ?? null,
@@ -187,6 +190,9 @@ export const appActions = {
   setDateRange(dateFrom: number | null, dateTo: number | null): void {
     store.setState(() => ({ dateFrom, dateTo }))
   },
+  setItemType(itemType: AppState['itemType']): void {
+    store.setState(() => ({ itemType }))
+  },
   /** Folder dimension (VAL-FLT-016): single-select — replace or clear. */
   setFolderId(folderId: number | null): void {
     store.setState(() => ({ folderId }))
@@ -208,6 +214,7 @@ export const appActions = {
       lensIds: prev.lensIds.length ? [] : prev.lensIds,
       tagIds: prev.tagIds.length ? [] : prev.tagIds,
       ratings: prev.ratings.length ? [] : prev.ratings,
+      itemType: null,
       dateFrom: null,
       dateTo: null,
       folderId: null,
@@ -293,6 +300,7 @@ export const appActions = {
       lensIds: [],
       tagIds: [],
       ratings: [],
+      itemType: null,
       dateFrom: null,
       dateTo: null,
       folderId: null,

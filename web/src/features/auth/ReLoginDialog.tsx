@@ -22,10 +22,23 @@ import './ReLoginDialog.css'
  */
 export function ReLoginDialog() {
   const accountName = useAppStore((state) => state.accountName)
-  const cardRef = useRef<HTMLDivElement | null>(null)
+  const cardRef = useRef<HTMLDialogElement | null>(null)
+  const triggerRef = useRef(document.activeElement)
 
   useEffect(() => {
+    const dialog = cardRef.current!
+    const trigger = triggerRef.current
+    if (dialog.showModal) dialog.showModal()
+    else dialog.open = true
+    dialog.querySelector<HTMLInputElement>(accountName ? 'input[type="password"]' : 'input')?.focus()
     function onKeyDown(event: KeyboardEvent): void {
+      if (event.key === 'Tab') {
+        const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select, a[href]')].filter(element => element.getClientRects().length > 0)
+        const target = event.shiftKey ? controls.at(-1) : controls[0]
+        const boundary = event.shiftKey ? controls[0] : controls.at(-1)
+        if (target && document.activeElement === boundary) { event.preventDefault(); target.focus() }
+        return
+      }
       // Escape must never reach the overlay stack: the dialog is not
       // dismissable, and the lightbox behind it must stay mounted.
       if (event.key === 'Escape') {
@@ -52,6 +65,8 @@ export function ReLoginDialog() {
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
+      dialog.close?.()
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
     }
   }, [])
 
@@ -65,15 +80,14 @@ export function ReLoginDialog() {
   }
 
   return (
-    <div className="relogin-backdrop">
-      <div className="relogin-card" ref={cardRef} role="dialog" aria-modal="true" aria-label="登录已过期">
+    <dialog className="relogin-backdrop" ref={cardRef} aria-modal="true" aria-label="登录已过期" onCancel={event => event.preventDefault()}>
+      <div className="relogin-card">
         <LoginForm
           title="登录已过期"
           initialAccount={accountName ?? ''}
-          focusOnMount
           onAuthenticated={handleReauthenticated}
         />
       </div>
-    </div>
+    </dialog>
   )
 }

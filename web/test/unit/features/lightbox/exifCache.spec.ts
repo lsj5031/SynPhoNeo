@@ -15,6 +15,22 @@ beforeEach(() => {
 })
 
 describe('bounded session EXIF cache', () => {
+  it('cancels only after the final consumer releases and retries the cancelled entry', async () => {
+    getExif.mockImplementationOnce(() => new Promise(() => {}))
+    const a = new AbortController(), b = new AbortController()
+    const first = fetchExifOnce(10, 'personal', a.signal)
+    const second = fetchExifOnce(10, 'personal', b.signal)
+    const transportSignal = getExif.mock.calls[0][2] as AbortSignal
+    a.abort()
+    expect(await first).toBeNull()
+    expect(transportSignal.aborted).toBe(false)
+    b.abort()
+    expect(await second).toBeNull()
+    expect(transportSignal.aborted).toBe(true)
+    expect(await fetchExifOnce(10)).toEqual({ Model: 'Camera' })
+    expect(getExif).toHaveBeenCalledTimes(2)
+  })
+
   it('coalesces pending reads and keeps recently used entries within the bound', async () => {
     const first = fetchExifOnce(0)
     expect(fetchExifOnce(0)).toBe(first)

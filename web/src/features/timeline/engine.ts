@@ -107,6 +107,7 @@ interface InflightPage {
   promise: Promise<Asset[]>
   /** An explicit lightbox consumer keeps the load alive across viewport changes. */
   retained: boolean
+  consumers: Map<AbortSignal, boolean>
 }
 
 interface MetadataTask {
@@ -189,7 +190,26 @@ export class SparseListEngine {
   }
 
   /** Shared with lightbox. Abort resolves []; final load failure rejects. */
-  ensurePage(page: number): Promise<Asset[]> { return this.requestPage(page, true) }
+  ensurePage(page: number, signal?: AbortSignal, selected = true): Promise<Asset[]> {
+    if (signal?.aborted) return Promise.resolve([])
+    const promise = this.requestPage(page, !signal)
+    const pending = this.inflight.get(page)
+    if (!signal || !pending) return promise
+    pending.consumers.set(signal, selected)
+    this.cancelObsolete(this.desiredPages())
+    return new Promise((resolve, reject) => {
+      const release = () => {
+        pending.consumers.delete(signal)
+        this.cancelObsolete(this.desiredPages())
+        resolve([])
+      }
+      signal.addEventListener('abort', release, { once: true })
+      void promise.then(resolve, reject).finally(() => {
+        signal.removeEventListener('abort', release)
+        pending.consumers.delete(signal)
+      })
+    })
+  }
 
   open(filter: Filter, initialOffset = 0): void {
     const reopening = this.closed
@@ -460,10 +480,10 @@ export class SparseListEngine {
   }
 
   private cancelObsolete(wanted: number[]): void {
-    if (!this.layout || this.viewportHeight <= 0) return
     this.cancelling = true
     for (const [page, pending] of this.inflight) {
-      if (!pending.retained && !wanted.includes(page)) {
+      const initial = this.viewportHeight <= 0 && page === Math.floor(this.initialOffset / this.opts.pageSize)
+      if (!initial && !pending.retained && pending.consumers.size === 0 && !wanted.includes(page)) {
         pending.controller.abort()
         this.inflight.delete(page)
       }
@@ -471,7 +491,7 @@ export class SparseListEngine {
     const visible = this.desiredPages(true)
     for (const task of this.queue) {
       for (const [page, pending] of this.inflight) {
-        if (pending.controller.signal === task.signal) task.priority = pending.retained || visible.includes(page) ? 1 : 2
+        if (pending.controller.signal === task.signal) task.priority = pending.retained || [...pending.consumers.values()].some(Boolean) || visible.includes(page) ? 1 : 2
       }
     }
     this.cancelling = false
@@ -537,7 +557,7 @@ export class SparseListEngine {
       if (current()) this.checkShortPage(page, assets)
       return assets
     })
-    this.inflight.set(page, { controller, promise, retained })
+    this.inflight.set(page, { controller, promise, retained, consumers: new Map() })
     return promise
   }
 

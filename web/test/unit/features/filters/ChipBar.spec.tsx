@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRef } from 'react'
 import { getFacets } from '../../../../src/api/client'
 import type { Facets } from '../../../../src/api/types'
-import { appStore } from '../../../../src/app/store'
+import { appActions, appStore } from '../../../../src/app/store'
 import { useGlobalKeys } from '../../../../src/app/useGlobalKeys'
 import { ChipBar, computeChipFit, dismissFilterPopover } from '../../../../src/features/filters/ChipBar'
 import { SearchDimensionPopover } from '../../../../src/features/filters/DimensionPopovers'
@@ -62,6 +62,8 @@ function resetState(): void {
   act(() => {
     appStore.setState(() => ({
       space: 'personal',
+      view: 'timeline',
+      itemType: null,
       keyword: '',
       keywordDraft: '',
       albumIds: [],
@@ -111,9 +113,33 @@ describe('filter chip bar', () => {
     for (const label of ['日期', '人物', '相册', '相机', '镜头', '标签', '评分', '文件夹']) {
       expect(screen.getByRole('button', { name: label })).toBeTruthy()
     }
-    // No photo/video (item_type) chip exists (§7.3).
-    expect(screen.queryByRole('button', { name: /照片/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /视频/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '照片' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '视频' })).toBeTruthy()
+  })
+
+  it('commits types, removes their chip, and disables selection during keyword search', () => {
+    const { container } = render(<ChipBar />)
+    fireEvent.click(screen.getByRole('button', { name: '照片' }))
+    expect(appStore.getState().itemType).toBe('photo')
+    fireEvent.click(screen.getByRole('button', { name: '视频' }))
+    expect(appStore.getState().itemType).toBe('video')
+    expect(screen.getByRole('button', { name: '视频' }).getAttribute('aria-pressed')).toBe('true')
+    act(() => {
+      appActions.setKeywordDraft('needle')
+      appActions.commitKeyword()
+    })
+    expect((screen.getByRole('button', { name: '照片' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '照片' }))
+    expect(appStore.getState().itemType).toBe('video')
+    act(() => appActions.clearKeyword())
+    fireEvent.click(container.querySelector('.chip-bar > .filter-chip')!)
+    expect(appStore.getState().itemType).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '照片' }))
+    fireEvent.click(screen.getByRole('button', { name: '清空' }))
+    expect(appStore.getState().itemType).toBeNull()
+    act(() => appActions.setView('folder'))
+    expect(screen.queryByRole('group', { name: '媒体类型' })).toBeNull()
   })
 
   it('hides a dimension whose facet key is missing — no error, no hint (VAL-FLT-002/UI-011)', async () => {

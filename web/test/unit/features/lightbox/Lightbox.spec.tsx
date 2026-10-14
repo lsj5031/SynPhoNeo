@@ -666,7 +666,7 @@ describe('navigation scheduling budgets', () => {
     const h = await mountLightbox({ initialOffset: 199 })
     let resolvePage!: (assets: Asset[]) => void
     const ensure = vi.spyOn(h.engine, 'ensurePage').mockImplementation(() => new Promise(resolve => { resolvePage = resolve }))
-    await waitFor(() => expect(ensure).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(ensure).toHaveBeenCalledWith(1, expect.any(AbortSignal), false))
     fireEvent.keyDown(window, { key: 'Escape' })
     const count = created.length
     await act(async () => { resolvePage(allReady(makeAssets(200, 200))) })
@@ -694,7 +694,7 @@ describe('navigation scheduling budgets', () => {
     vi.spyOn(h.engine, 'getPage').mockImplementation(page => page === 0 ? undefined : getPage(page))
     const ensure = vi.spyOn(h.engine, 'ensurePage')
     fireEvent.keyDown(window, { key: 'ArrowLeft' })
-    await waitFor(() => expect(ensure).toHaveBeenCalledWith(0))
+    await waitFor(() => expect(ensure).toHaveBeenCalledWith(0, expect.any(AbortSignal), false))
     expect(ensure.mock.calls.filter(([page]) => page === 0)).toHaveLength(1)
   })
 
@@ -728,6 +728,38 @@ describe('navigation scheduling budgets', () => {
 
 
 describe('lightbox visibility and session lifecycle', () => {
+  it('hides before settle without starting EXIF or neighbors, and cancels them after settle', async () => {
+    const preloads = stubImage()
+    await mountLightbox()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    act(() => { fireEvent(document, new Event('visibilitychange')) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+    expect(exifMock).not.toHaveBeenCalled()
+    expect(preloads).toHaveLength(0)
+    hidden.mockReturnValue(false)
+    visibility.mockReturnValue('visible')
+    act(() => { fireEvent(document, new Event('visibilitychange')) })
+    await waitFor(() => expect(exifMock).toHaveBeenCalledTimes(1))
+    expect(preloads.some(image => image.src !== '')).toBe(true)
+    hidden.mockReturnValue(true)
+    visibility.mockReturnValue('hidden')
+    act(() => { fireEvent(document, new Event('visibilitychange')) })
+    expect(preloads.every(image => image.src === '')).toBe(true)
+  })
+
+  it('pauses autoplay video on hide before slideshow was ever started', async () => {
+    await mountLightbox({ assetsForPage: (offset, limit) => allReady(makeAssets(offset, limit)).map(asset => ({ ...asset, type: 'video' })) })
+    const video = document.querySelector('video')!
+    expect(video.controls).toBe(true)
+    const pause = vi.spyOn(video, 'pause').mockImplementation(() => {})
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    act(() => { fireEvent(document, new Event('visibilitychange')) })
+    expect(pause).toHaveBeenCalled()
+    expect(document.querySelector('[aria-label="播放幻灯片"]')).not.toBeNull()
+  })
+
   it('restores an aborted selected page on return, once, outside the grid viewport', async () => {
     let resolveAborted!: (assets: Asset[]) => void
     let pageLoads = 0

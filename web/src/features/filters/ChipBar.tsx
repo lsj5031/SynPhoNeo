@@ -102,7 +102,7 @@ export function dismissFilterPopover(): void {
   dismissOpenPopover?.()
 }
 
-type Selection = Pick<AppState, 'keyword' | 'albumIds' | 'personIds' | 'cameraIds' | 'lensIds' | 'tagIds' | 'ratings' | 'dateFrom' | 'dateTo' | 'folderId'>
+type Selection = Pick<AppState, 'keyword' | 'albumIds' | 'personIds' | 'cameraIds' | 'lensIds' | 'tagIds' | 'ratings' | 'itemType' | 'dateFrom' | 'dateTo' | 'folderId'>
 
 export function ChipBar() {
   const keyword = useAppStore((state) => state.keyword)
@@ -113,11 +113,13 @@ export function ChipBar() {
   const lensIds = useAppStore((state) => state.lensIds)
   const tagIds = useAppStore((state) => state.tagIds)
   const ratings = useAppStore((state) => state.ratings)
+  const itemType = useAppStore((state) => state.itemType)
+  const view = useAppStore((state) => state.view)
   const dateFrom = useAppStore((state) => state.dateFrom)
   const dateTo = useAppStore((state) => state.dateTo)
   const folderId = useAppStore((state) => state.folderId)
-  const selection = useMemo(() => ({ keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId }),
-    [keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, dateFrom, dateTo, folderId])
+  const selection = useMemo(() => ({ keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, itemType, dateFrom, dateTo, folderId }),
+    [keyword, albumIds, personIds, cameraIds, lensIds, tagIds, ratings, itemType, dateFrom, dateTo, folderId])
   // The chip bar renders the ACTIVE space's facets (VAL-EX-005/012): a
   // space switch swaps the cache entry and fires the new space's fetch when
   // it is still missing — personal entries never render in 共享.
@@ -281,6 +283,22 @@ export function ChipBar() {
 
   return (
     <nav ref={barRef} className="chip-bar" aria-label="筛选条件">
+      {view === 'timeline' && (
+        <div className="filter-type-switch" role="group" aria-label="媒体类型">
+          {([null, 'photo', 'video'] as const).map((type) => (
+            <button
+              key={type ?? 'all'}
+              type="button"
+              className={`filter-chip-button${itemType === type ? ' has-selection' : ''}${keywordMode ? ' is-greyed' : ''}`}
+              aria-pressed={itemType === type}
+              disabled={keywordMode}
+              onClick={() => appActions.setItemType(type)}
+            >
+              {type === null ? '全部' : type === 'photo' ? '照片' : '视频'}
+            </button>
+          ))}
+        </div>
+      )}
       {dimensions.map((dim) => {
         const count = selectedCounts[dim.id]
         const greyed = keywordMode
@@ -402,6 +420,9 @@ function buildChips(selection: Selection, facets: Facets | null): Chip[] {
   }
   const push = (key: string, label: string, onRemove: () => void): void => {
     if (label !== '') chips.push({ key, label, onRemove })
+  }
+  if (selection.itemType !== null) {
+    push('item-type', selection.itemType === 'photo' ? '照片' : '视频', () => appActions.setItemType(null))
   }
   for (const id of selection.personIds) {
     const name = facetName('person', id)
