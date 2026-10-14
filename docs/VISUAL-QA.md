@@ -89,7 +89,8 @@ Evaluate in this order; each surface lists what to verify BEYOND the sweep.
    the pointer cursor; selecting a folder populates the grid; 含下级 works.
 6. **Lightbox** — arrows 44×64, close 36×36; a position counter 「n / m」 sits
    left of 原图; the EXIF line is centered bottom, `i` toggles it; Escape
-   closes; chrome fades after 2s idle (arrows only).
+   closes; arrows and the slideshow bar fade after 2s idle (the bar stays up during a
+   playback error or while keyboard focus is inside it; counter, 原图 and close stay visible).
 7. **Empty/error states** — a filtered-to-zero timeline shows 没有符合条件的照片
    + 清空筛选; an EMPTY space (e.g. 共享 for an account without permission)
    shows 这个空间没有照片 and NO 清空筛选 button; session expiry opens the

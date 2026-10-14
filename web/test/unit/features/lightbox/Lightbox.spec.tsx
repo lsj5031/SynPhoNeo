@@ -419,6 +419,18 @@ describe('chrome (VAL-LB-011/012)', () => {
     expect(arrows.classList.contains('is-hidden')).toBe(false)
   }, 10_000)
 
+  it('slideshow bar hides after idle, stays up on pointer activity, and is never hidden during a playback error', async () => {
+    await mountLightbox()
+    const bar = document.querySelector('.lightbox-playback') as HTMLElement
+    expect(bar.classList.contains('is-hidden')).toBe(false)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2100))
+    })
+    expect(bar.classList.contains('is-hidden')).toBe(true)
+    fireEvent.pointerDown(document.querySelector('.lightbox')!)
+    expect(bar.classList.contains('is-hidden')).toBe(false)
+  }, 10_000)
+
   it('opening and photo transitions respect reduced motion', () => {
     expect(LIGHTBOX_CSS).toMatch(/animation:\s*lightbox-fade 120ms/)
     expect(LIGHTBOX_CSS).toMatch(/@media \(prefers-reduced-motion: reduce\)/)

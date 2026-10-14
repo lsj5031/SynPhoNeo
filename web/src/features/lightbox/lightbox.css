@@ -230,6 +230,10 @@
 .lightbox-playback button:hover:not(:disabled) { background: var(--border); }
 .lightbox-playback label { display: flex; align-items: center; gap: 4px; }
 .lightbox-playback button:disabled { opacity: .5; }
+/* Idle chrome: hidden after 2s with no pointer activity, but kept reachable
+   by keyboard (focus-within reveals it) and never hidden during an error. */
+.lightbox-playback.is-hidden { opacity: 0; pointer-events: none; }
+.lightbox-playback.is-hidden:focus-within { opacity: 1; pointer-events: auto; }
 
 @media (max-width: 600px) {
   .lightbox-exif { bottom: 50px; }

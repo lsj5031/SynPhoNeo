@@ -451,7 +451,7 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
   }
 
   return (
-    <dialog ref={dialogRef} tabIndex={-1} className="lightbox" aria-modal="true" aria-label="照片查看" onCancel={event => { event.preventDefault(); onClose() }} onMouseMove={pokeChrome}>
+    <dialog ref={dialogRef} tabIndex={-1} className="lightbox" aria-modal="true" aria-label="照片查看" onCancel={event => { event.preventDefault(); onClose() }} onMouseMove={pokeChrome} onPointerDown={pokeChrome}>
       {display !== null && (
         <div className="lightbox-stage">
           {isMediaItem ? (
@@ -547,7 +547,7 @@ function LightboxSession({ engine, onClose, offset, setOffset }: LightboxProps &
           ›
         </button>
       </div>
-      <div className="lightbox-playback" role="group" aria-label="幻灯片播放">
+      <div className={`lightbox-playback${chromeVisible || playbackError ? '' : ' is-hidden'}`} role="group" aria-label="幻灯片播放">
         <button type="button" onClick={togglePlayback} disabled={playbackError || totalItems === 0} aria-label={playing ? '暂停幻灯片' : '播放幻灯片'}>
           {playing ? '暂停' : '播放'}
         </button>
