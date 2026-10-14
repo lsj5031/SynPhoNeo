@@ -130,6 +130,8 @@ export function ChipBar() {
   const facetGeneration = useRef(0)
   const [facetError, setFacetError] = useState(false)
   const [open, setOpen] = useState<DimensionId | null>(null)
+  // Collapses the dimension buttons only; selected chips and 清空 stay visible.
+  const [dimensionsCollapsed, setDimensionsCollapsed] = useState(false)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const triggerRefs = useRef(new Map<DimensionId, HTMLButtonElement>())
 
@@ -227,6 +229,7 @@ export function ChipBar() {
     return counts
   }, [selection])
 
+  const activeCount = Object.values(selectedCounts).reduce((sum, count) => sum + count, 0)
   const hasConditions = hasAnyCondition(selection)
 
   const chips = useMemo(() => buildChips(selection, facets), [selection, facets])
@@ -299,7 +302,20 @@ export function ChipBar() {
           ))}
         </div>
       )}
-      {dimensions.map((dim) => {
+      {dimensions.length > 0 && (
+        <button
+          type="button"
+          className={`filter-chip-button${activeCount > 0 ? ' has-selection' : ''}`}
+          aria-expanded={!dimensionsCollapsed}
+          onClick={() => {
+            close()
+            setDimensionsCollapsed((prev) => !prev)
+          }}
+        >
+          {activeCount > 0 ? `筛选 ${activeCount}` : '筛选'} {dimensionsCollapsed ? '▸' : '▾'}
+        </button>
+      )}
+      {!dimensionsCollapsed && dimensions.map((dim) => {
         const count = selectedCounts[dim.id]
         const greyed = keywordMode
         return (

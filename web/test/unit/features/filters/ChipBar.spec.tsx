@@ -118,6 +118,19 @@ describe('filter chip bar', () => {
     expect(screen.getByRole('button', { name: '视频' })).toBeTruthy()
   })
 
+  it('筛选 toggle hides dimension buttons, keeps selected chips, and shows the active count', () => {
+    appActions.setCondition('ratings', [5])
+    render(<ChipBar />)
+    const toggle = screen.getByRole('button', { name: '筛选 1 ▾' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('button', { name: '日期' })).toBeNull()
+    expect(screen.getByRole('button', { name: /5 ×/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '筛选 1 ▸' }))
+    expect(screen.getByRole('button', { name: '日期' })).toBeTruthy()
+  })
+
   it('commits types, removes their chip, and disables selection during keyword search', () => {
     const { container } = render(<ChipBar />)
     fireEvent.click(screen.getByRole('button', { name: '照片' }))
