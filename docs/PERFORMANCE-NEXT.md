@@ -75,7 +75,7 @@ Retain the existing caps of **two list calls and eight aggregate media calls**, 
 
 **Trigger:** cold folder entry repeatedly pays for equivalent root reads or very large expansions cause long tasks.
 
-**Smallest experiment:** first reconcile the facet/tree root-fetch contracts. They currently request different limits (100 and 1,000); blindly sharing a limited response can truncate one consumer. Establish complete pagination/limit semantics, then coalesce compatible reads. Keep stale-data and authorization scope explicit.
+**Implemented 2026-10-03:** facet and tree reads now use the same 1,000-row pages, advance by raw row count, and continue to an empty response. Compatible pending enumerations share work within the same DSM client/session/SID/space/parent; completed results do not gain a new cache. Fixtures cover large lists, short pages, cancellation and consumer isolation. Live nonzero-offset/EOF semantics and stable upstream ordering still require NAS acceptance; recorded probes only used offset 0. The extra EOF request and any root-read reduction are not yet measured on hardware.
 
 Profile a realistically expanded tree before virtualizing it. If DOM/rendering dominates, flatten only expanded rows and reuse existing virtualization patterns. Preserve focus, keyboard navigation and restored selection. For facet search, profile normalization and filtering before introducing workers or indexes.
 

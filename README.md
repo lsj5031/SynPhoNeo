@@ -22,13 +22,15 @@ nothing is uploaded anywhere.
 - **Timeline** — photos are grouped by month, with a year rail down the side you
   can drag to jump around, and density bars showing which months are busiest.
 - **Search and filters** — search by keyword, or narrow down by date, person,
-  camera, lens, tag, star rating, and folder. Filters combine.
+  camera, lens, tag, star rating, folder, and photo/video type. Filters combine;
+  keyword search uses its own mode and temporarily disables the other conditions.
 - **Folder view** — browse by folder with a lazy-loading tree, for when you
   think in files rather than dates.
 - **Lightbox** — click any photo to see it full size, with EXIF details, and
   arrow-key navigation that loads the next photo as you reach the edge.
 - **Video and Live Photos** — videos play in the lightbox; iPhone Live Photos
-  show as a single photo that plays its video part when opened.
+  show as a single photo that plays its video part when opened. Native video
+  controls let you seek, pause, and turn on sound.
 - **Slideshow** — press play in the lightbox for a hands-free show with 3, 5, or
   10 seconds per photo.
 - **Personal and shared spaces** — switch between your own library and shared
@@ -162,9 +164,13 @@ A few pointers to get comfortable, then just explore.
 **Start here:** the timeline is the home view. Drag the year rail on the side to
 jump through your library, and the month ticks to jump within a year.
 
-**Filters** live in the bar across the top. Each one is a popover you open, pick
-from, and confirm. They combine, so you can ask for "2019, shot on this lens,
+**Filters** live in the bar across the top. Open a dimension's popover and pick
+values; changes apply automatically. They combine, so you can ask for "2019, shot on this lens,
 tagged beach". **清空筛选** ("clear filters") resets everything.
+
+The timeline also has **全部 / 照片 / 视频** ("All / Photos / Videos") buttons.
+Your type selection is remembered across reloads. Keyword search temporarily
+ignores it, and leaving keyword search restores the selection.
 
 **Translations** for the labels you'll meet:
 
@@ -209,8 +215,6 @@ Being honest about what isn't finished, so you don't waste time on it:
   tag, folder and star rating. You cannot filter by focal length, aperture,
   shutter speed or ISO — EXIF is shown in the lightbox, but not filterable.
   The star-rating filter only appears if your library actually contains ratings.
-- **No photo/video type filter.** The backend supports it; there's just no
-  toggle in the interface.
 - **It must be served from the root of a domain.** You can't put it at
   `example.com/photos/` — the app assumes it lives at `/`.
 - **One instance serves one NAS.** The NAS address is fixed when the container

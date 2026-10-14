@@ -35,7 +35,7 @@ The frontend's compressed build size grew from 84.09 kB to approximately 87.26 k
 ## Deliberate limits
 
 - No framework, database, service worker or new runtime dependency was added. NAS concurrency is not increased.
-- Root-folder reads with differing 100/1000-result contracts remain separate. Sharing them without pagination/contract work can truncate the tree or facet list.
+- Root-folder reads remained separate in the first tranche. The October 3 follow-up unifies their pagination contracts and shares pending enumeration; live-NAS pagination acceptance remains outstanding.
 - Large expanded-tree virtualization, persistent thumbnail storage, and gateway list-page caching remain measurement-dependent proposals from the plan. Existing list freshness behavior is preserved.
 - Session login/logout persistence remains synchronous. Local synthetic checkpoint profiling (200 measured samples after 20 warmups) found p95 0.140 ms for one session and 0.609 ms for 1,000 sessions, max 1.779 ms. These local-storage results do not justify complicating durable writes; NAS-mounted storage remains unmeasured. [Profile and raw samples](performance/checkpoint-profile-2026-09-27.json).
 - A local browser fixture proves frontend behavior, not NAS performance. The bounded NAS route check proves the checked routes, not a complete cold/warm p50/p95 campaign. The proposed serial-versus-parallel metadata comparison was not run: the campaign had already logged out before that additional experiment was requested, so no extra login was attempted. Parallel startup remains a hardware-performance hypothesis despite its tested request-order/cancellation behavior.
@@ -45,6 +45,26 @@ The frontend's compressed build size grew from 84.09 kB to approximately 87.26 k
 ## Follow-up
 
 The user reports noticeably faster local browsing after this pass. That feedback is qualitative; a full latency baseline remains outstanding. [PERFORMANCE-NEXT.md](PERFORMANCE-NEXT.md) prioritizes further experiments, defines measurement/retention gates, and records how to run the built app on the original frontend port without losing origin-scoped browser state.
+
+### 2026-10-03 correctness and UX follow-up
+
+Lightbox page demand now releases on navigation/close while preserving other
+consumers; edge speculation uses its own cancellable demand. Visibility changes
+stop settling, neighbor/EXIF requests and video playback. Native modal dialogs
+provide inert backgrounds and focus restoration, with re-login above the viewer.
+Native video controls expose seek, audio and pause. Timeline type selection is
+persisted and temporarily ignored in keyword search. Folder enumeration now
+uses shared pending paginated reads; see the live-NAS qualification in
+[PERFORMANCE-NEXT.md](PERFORMANCE-NEXT.md#d-share-folder-metadata-only-after-fixing-result-contracts).
+
+Integrated validation: **797 unit tests** (60 tools, 318 gateway, 419 web),
+workspace typecheck/lint/build, and all 18 production fixture smoke assertions
+passed. Focused Chrome fixtures checked 14 type-filter journeys and 12 lightbox
+lifecycle/media assertions, including actual video playback/seek and synthetic
+visibility transitions. The prior rapid-navigation reproduction started three
+metadata pages after close; the corrected run started none. These are behavior
+checks, not new NAS latency measurements. JS + CSS gzip estimate is **88.81 kB**.
+No runtime dependency or NAS concurrency increase was added.
 
 ## Reproduce
 

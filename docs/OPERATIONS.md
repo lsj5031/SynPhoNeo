@@ -325,3 +325,13 @@ password; it is not a persistent logged-in session.
 ## Slideshow
 
 Open a photo in the current timeline/filter or folder results and press **播放** in the lightbox (Space toggles play/pause). Choose 3, 5, or 10 seconds per loaded photo; videos play once and advance on completion. Playback follows the existing result order and stops at the end unless **循环** is enabled. Arrow navigation, switching to a hidden tab, or a media failure pauses playback. Failed media exposes **重试** / **跳过** controls. Closing the lightbox clears playback timers.
+
+Videos expose native seek, pause, volume and fullscreen controls. Pausing a video
+also pauses slideshow advancement. Opening the viewer focuses the modal itself
+so Space starts the slideshow; focused buttons and native video controls retain
+their own keyboard behavior. Hidden-tab return does not restart playback.
+
+The viewer and inline re-login use native modal dialogs. The background is inert,
+re-login opens above the viewer, and closing the viewer restores its trigger when
+that element still exists. Selected and speculative metadata/EXIF demand releases
+on navigation, hide or close without cancelling another active consumer's load.
