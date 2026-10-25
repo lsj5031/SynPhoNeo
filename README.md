@@ -38,6 +38,19 @@ nothing is uploaded anywhere.
 - **Remembers where you were** — reopen the browser and it restores your view,
   scroll position, filters, and density.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Login page](docs/media/login.png) | ![Timeline grid with month sections and the year rail](docs/media/timeline.png) |
+| ![Folder view with the lazy folder tree](docs/media/folders.png) | ![Lightbox with the EXIF line](docs/media/lightbox.png) |
+
+The images come from the repo's fixture harness, so the photos are generated
+sample art rather than a real library. `pnpm --filter synphoneo-web shots`
+recaptures them against the fixtures;
+[`docs/VISUAL-QA.md`](docs/VISUAL-QA.md) covers the full surface list and how to
+point a run at a live stack instead.
+
 ## What it will not do
 
 Being straight with you up front — SynPhoNeo is **read-only**:
