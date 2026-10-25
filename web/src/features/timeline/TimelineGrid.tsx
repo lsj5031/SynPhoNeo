@@ -1,4 +1,4 @@
-import { colsForWidth, useGridViewport } from './useGridViewport'
+import { metricsForWidth, useGridViewport } from './useGridViewport'
 import {
   memo,
   useCallback,
@@ -201,7 +201,8 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
   useLayoutEffect(() => {
     const el = scrollEl()
     if (el !== null) {
-      engine.setMetrics(colsForWidth(el.clientWidth, appStore.getState().density), appStore.getState().density)
+      const metrics = metricsForWidth(el.clientWidth, appStore.getState().density)
+      engine.setMetrics(metrics.cols, metrics.cell)
       engine.onScroll(el.scrollTop, el.clientHeight)
     }
     engine.setActive(appStore.getState().view === 'timeline')
@@ -339,6 +340,9 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
         {sections.map(({ bucketIndex, cells }) => {
         const bucket = layout.buckets[bucketIndex]
         const header = formatMonthHeader(bucket.year, bucket.month, bucket.count)
+        // One string in the contract, two weights on screen: the month leads,
+        // the count is metadata. textContent stays exactly 「2023 年 5 月 · 312 项」.
+        const [headerLabel, headerCount] = header === null ? ['', ''] : header.split(' · ')
         return (
           <section
             key={bucketIndex}
@@ -348,7 +352,12 @@ export function TimelineGrid({ onOpenAsset, createEngine }: TimelineGridProps) {
             data-month={bucket.month}
             data-count={bucket.count}
           >
-            {header !== null && <header className="month-header">{header}</header>}
+            {header !== null && (
+              <header className="month-header">
+                <span className="month-header-label">{headerLabel}</span>
+                <span className="month-header-count">{` · ${headerCount}`}</span>
+              </header>
+            )}
             {cells.map((cell) => {
               const asset = engine.getPage(cell.page)?.[cell.offset % PAGE_SIZE]
               return (

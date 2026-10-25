@@ -1,19 +1,45 @@
-/* Top-center toast (PRD §7.7) — a floating layer, so it carries the popover shadow. */
+/* Top-centre toast (PRD §7.7) — a floating layer, so it carries the popover
+   shadow. One toast at a time; it replaces rather than stacks. */
 .toast {
   position: fixed;
-  top: 56px; /* below the 48px top bar */
+  top: calc(var(--topbar-height) + 16px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
   display: flex;
   align-items: center;
-  gap: 2px; /* the separator span's own spaces do the visual work */
-  padding: 8px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  background: rgba(22, 22, 26, 0.86);
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
   box-shadow: var(--shadow-popover);
-  font-size: var(--font-size-default);
+  color: var(--text);
+  font-size: var(--text-sm);
+  letter-spacing: 0.01em;
+  animation: toast-in var(--dur-3) var(--ease-out);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.toast-message {
+  min-width: 0;
+}
+
+.toast-sep {
+  color: var(--faint);
+  white-space: pre;
 }
 
 .toast-action {
@@ -22,7 +48,13 @@
   background: none;
   color: var(--accent);
   font: inherit;
-  font-size: var(--font-size-default);
-  border-radius: var(--radius);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  border-radius: var(--radius-xs);
   cursor: pointer;
+}
+
+.toast-action:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

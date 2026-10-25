@@ -3,7 +3,7 @@ import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SparseListEngine } from '../../../../src/features/timeline/engine'
 import { GAP, HEADER, computeLayout } from '../../../../src/features/timeline/layout'
-import { colsForWidth } from '../../../../src/features/timeline/TimelineGrid'
+import { metricsForWidth } from '../../../../src/features/timeline/useGridViewport'
 import { offsetToY } from '../../../../src/app/remember'
 import type { Asset, Bucket } from '../../../../src/api/types'
 import { makeAssets } from './fixtures'
@@ -20,8 +20,10 @@ const buckets: Bucket[] = [
   { year: 2023, month: 5, count: 400 },
   { year: 2023, month: 4, count: 100 },
 ]
-// cols @1200px/160cell: floor(1200/162) = 7 → section 1 top = 28+58*162.
-const EXPECTED_Y = offsetToY(computeLayout(buckets, colsForWidth(1200, 160), 160), 404)
+// cols @1200px/160 target: floor(1200/162) = 7; the grid fits cells to the
+// pane, so the layout uses the effective (fitted) cell, not the 160 target.
+const METRICS = metricsForWidth(1200, 160)
+const EXPECTED_Y = offsetToY(computeLayout(buckets, METRICS.cols, METRICS.cell), 404)
 
 function stubContainer(width: number, height: number): HTMLDivElement {
   const el = document.createElement('div')

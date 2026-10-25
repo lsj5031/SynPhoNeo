@@ -1,33 +1,99 @@
-/* Design tokens — PRD §7.2 (single dark theme, no gradients, system-ui). */
+/* Design tokens — single dark theme.
+ *
+ * Visual language: warm graphite canvas, one mint signal colour, hairline
+ * structure, photographic imagery left uncropped by chrome. Type scale and
+ * spacing are 4px-based; motion is short and decelerating (never bouncy).
+ * Motion, gradients and depth are limited to CHROME — the grid itself stays
+ * animation-free so 20k-photo scrolling remains cheap.
+ */
 :root {
-  --bg: #111;
-  --surface: #1a1a1a;
-  --border: #2a2a2a;
-  --text: #e6e6e6;
-  --muted: #8a8a8a;
-  /* Accent pair (WCAG AA): --accent rides on DARK surfaces (text, rings,
-     borders — ≥4.5:1 vs surface/border/bg); --accent-strong carries WHITE
-     text on filled buttons/checks (≥4.5:1 vs #fff). One blue can't do both. */
-  --accent: #6ea4ff;
-  --accent-strong: #2f6bdb;
-  --danger: #e5533d;
-  --placeholder: #222;
+  /* ---- Colour --------------------------------------------------------- */
+  --bg: #0a0a0b;
+  --surface: #101012;
+  --surface-2: #16161a;
+  --surface-3: #1d1d22;
+  --border: rgba(244, 242, 239, 0.08);
+  --border-strong: rgba(244, 242, 239, 0.16);
+  --hover: rgba(244, 242, 239, 0.06);
+  --pressed: rgba(244, 242, 239, 0.1);
+  --scrim: rgba(4, 4, 5, 0.62);
 
-  /* Layout + chrome tokens (§7.1/§7.2 — not theme colors). */
-  --topbar-height: 48px;
-  --radius: 4px;
-  --gap: 2px; /* grid gap, reserved for the timeline grid */
-  /* Shadows ONLY on floating layers (弹层): popovers, menus, dialogs, toast. */
-  --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --text: #f4f2ef;
+  --muted: #a19c94;
+  --faint: #8b857c;
 
-  /* Type scale (§7.2): 12 auxiliary / 13 default / 14 popover titles. */
-  --font-size-aux: 12px;
-  --font-size-default: 13px;
-  --font-size-title: 14px;
+  /* One signal colour. --accent is for text/rings on dark surfaces (11:1);
+     --accent-ink is the ONLY text colour that rides on an --accent fill
+     (13:1). Never white on mint. */
+  --accent: #6fe3c4;
+  --accent-ink: #06231d;
+  --accent-soft: rgba(111, 227, 196, 0.12);
+  --accent-line: rgba(111, 227, 196, 0.32);
+  --danger: #ff8a7a;
+  --danger-soft: rgba(255, 138, 122, 0.12);
+  --placeholder: #151517;
+
+  /* ---- Layout --------------------------------------------------------- */
+  --topbar-height: 96px;
+  --topbar-row: 54px;
+  --axis-width: 56px;
+  --axis-width-expanded: 84px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+  --gap: 2px; /* grid gap — layout math owns this value (layout.ts GAP) */
+
+  /* ---- Space (4px base) ----------------------------------------------- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+  --s-16: 64px;
+
+  /* ---- Type ----------------------------------------------------------- */
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --text-display: clamp(52px, 5.4vw, 84px);
+  --text-2xl: 26px;
+  --text-xl: 20px;
+  --text-lg: 16px;
+  --text-md: 14px;
+  --text-sm: 13px;
+  --text-xs: 12px;
+  --text-2xs: 11px;
+
+
+  /* ---- Motion --------------------------------------------------------- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 280ms;
+
+  /* ---- Depth (floating layers only) ----------------------------------- */
+  --shadow-popover:
+    0 20px 50px -16px rgba(0, 0, 0, 0.8), 0 2px 8px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(244, 242, 239, 0.07);
+  --shadow-card:
+    0 48px 96px -40px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(244, 242, 239, 0.07);
+
 }
 
 * {
   box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
 }
 
 html,
@@ -37,18 +103,111 @@ body {
 
 body {
   margin: 0;
-  /* The grid area is the app's scroll container; the page itself never scrolls.
-     (Layout rule only — no custom scrollbar styling anywhere, PRD §7.10.) */
+  /* The grid area is the app's scroll container; the page itself never scrolls. */
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, sans-serif;
-  font-size: var(--font-size-default);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-/* Keyboard focus ring — accent, 2px (PRD §7.8). :focus-visible keeps mouse
-   clicks ring-free while Tab navigation always shows it. */
+::selection {
+  background: rgba(111, 227, 196, 0.28);
+  color: var(--text);
+}
+
+/* Thin, neutral scrollbars: present when needed, never a stripe. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(244, 242, 239, 0.16) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(244, 242, 239, 0.14);
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(244, 242, 239, 0.26);
+}
+
+/* Checkboxes are part of the visual system, not the OS chrome. */
+input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-2);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
+}
+
+input[type='checkbox']::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  transform: scale(0);
+  transition: transform var(--dur-1) var(--ease-out);
+  background: var(--accent-ink);
+  clip-path: polygon(14% 44%, 0 65%, 38% 100%, 100% 18%, 82% 0, 38% 62%);
+}
+
+input[type='checkbox']:hover {
+  border-color: var(--muted);
+}
+
+input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+input[type='checkbox']:checked::before {
+  transform: scale(1);
+}
+
+input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Keyboard focus ring — mint, 2px, offset so it never hugs a hairline.
+   :focus-visible keeps mouse clicks ring-free while Tab always shows it. */
 :focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 0;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

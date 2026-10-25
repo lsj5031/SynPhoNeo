@@ -432,10 +432,10 @@ describe('chrome (VAL-LB-011/012)', () => {
   }, 10_000)
 
   it('opening and photo transitions respect reduced motion', () => {
-    expect(LIGHTBOX_CSS).toMatch(/animation:\s*lightbox-fade 120ms/)
+    expect(LIGHTBOX_CSS).toMatch(/animation:\s*lightbox-fade var\(--dur-3\)/)
     expect(LIGHTBOX_CSS).toMatch(/@media \(prefers-reduced-motion: reduce\)/)
-    expect(LIGHTBOX_CSS).toMatch(/transition: opacity 180ms ease-out/)
-    expect(LIGHTBOX_CSS).toMatch(/\.lightbox-previous \{ transition: none; \}/)
+    expect(LIGHTBOX_CSS).toMatch(/\.lightbox-previous \{[^}]*transition: opacity var\(--dur-2\)/)
+    expect(LIGHTBOX_CSS).toMatch(/\.lightbox-previous \{\s*transition: none;\s*\}/)
   })
 })
 

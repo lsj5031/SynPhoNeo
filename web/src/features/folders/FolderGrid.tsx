@@ -18,7 +18,8 @@ import { Lightbox } from '../lightbox/Lightbox'
 import type { EngineHooks } from '../timeline/engine'
 import { SparseListEngine } from '../timeline/engine'
 import { GAP, HEADER, PAGE_SIZE } from '../timeline/layout'
-import { CellView, colsForWidth } from '../timeline/TimelineGrid'
+import { CellView } from '../timeline/TimelineGrid'
+import { metricsForWidth } from '../timeline/useGridViewport'
 import { visibleWindow } from '../timeline/visibleWindow'
 import './folderView.css'
 
@@ -131,7 +132,8 @@ export function FolderGrid({ createEngine }: FolderGridProps) {
   useLayoutEffect(() => {
     const el = scrollEl()
     if (el !== null) {
-      engine.setMetrics(colsForWidth(el.clientWidth, appStore.getState().density), appStore.getState().density)
+      const metrics = metricsForWidth(el.clientWidth, appStore.getState().density)
+      engine.setMetrics(metrics.cols, metrics.cell)
       engine.onScroll(el.scrollTop, el.clientHeight)
     }
     engine.setActive(appStore.getState().view === 'folder')

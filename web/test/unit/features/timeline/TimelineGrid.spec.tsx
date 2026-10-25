@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { SparseListEngine } from '../../../../src/features/timeline/engine'
 import { GAP, HEADER, computeLayout, PAGE_SIZE } from '../../../../src/features/timeline/layout'
 import { TimelineGrid, formatDuration } from '../../../../src/features/timeline/TimelineGrid'
+import { metricsForWidth } from '../../../../src/features/timeline/useGridViewport'
 import type { Asset, Bucket } from '../../../../src/api/types'
 import { appActions, appStore } from '../../../../src/app/store'
 import { boundaryBuckets, makeAssets } from './fixtures'
@@ -132,7 +133,8 @@ describe('TimelineGrid — load order (VAL-TL-001/002)', () => {
     })
     await waitFor(() => expect(document.querySelectorAll('.month-header').length).toBeGreaterThan(0))
     const content = document.querySelector('.timeline-content') as HTMLElement
-    const expected = computeLayout(boundaryBuckets, Math.floor(1200 / (160 + GAP)), 160, GAP, HEADER).totalHeight
+    const metrics = metricsForWidth(1200, 160)
+    const expected = computeLayout(boundaryBuckets, metrics.cols, metrics.cell, GAP, HEADER).totalHeight
     expect(content.style.height).toBe(`${expected}px`)
     // Viewport ±1 screen → placeholders visible, zero images yet (VAL-UI-007).
     expect(document.querySelectorAll('.grid-cell.is-placeholder').length).toBeGreaterThan(0)
@@ -205,8 +207,9 @@ describe('TimelineGrid — sections (VAL-TL-003/004/005)', () => {
       h.resolveBuckets([{ year: 2017, month: 1, count: 3 }])
     })
     await waitFor(() => expect(document.querySelectorAll('.grid-cell').length).toBe(3))
+    const cell = metricsForWidth(1200, 160).cell
     const cols = [...document.querySelectorAll('.grid-cell')].map((c) => (c as HTMLElement).style.left)
-    expect(cols).toEqual(['0px', `${160 + GAP}px`, `${2 * (160 + GAP)}px`])
+    expect(cols).toEqual(['0px', `${cell + GAP}px`, `${2 * (cell + GAP)}px`])
   })
 
   it('keyword pseudo-bucket (0/0 sentinel) renders no month header (API_MAP §5)', async () => {
@@ -354,8 +357,9 @@ describe('TimelineGrid — density and scroll mechanics', () => {
     await waitFor(() => expect(document.querySelectorAll('.month-header').length).toBeGreaterThan(0))
     setMetrics.mockClear()
     setState({ density: 240 })
-    // 1200 / (240 + 2) → floor(4.96) = 4
-    expect(setMetrics).toHaveBeenCalledWith(4, 240)
+    // 1200 / (240 + 2) → floor(4.96) = 4 columns, and the cells widen to fill
+    // the pane exactly (the density value is a target, not a fixed cell size).
+    expect(setMetrics).toHaveBeenCalledWith(4, metricsForWidth(1200, 240).cell)
   })
 
   it('coalesces scroll events into one rAF update and never builds an IntersectionObserver (VAL-TL-024)', async () => {
@@ -563,13 +567,16 @@ describe('TimelineGrid — grid CSS rules (geometry verified live via agent-brow
   // Strip /* */ comments so the forbidden-pattern sweep only sees real rules.
   const cssRules = GRID_CSS.replace(/\/\*[\s\S]*?\*\//g, '')
 
-  it('stylesheet: sticky 28px header, #222 placeholder, cover fit, no animations/transitions', () => {
+  it('stylesheet: sticky 28px header, token placeholder, cover fit, no per-cell motion', () => {
     expect(cssRules).toMatch(/\.month-header\s*{[^}]*position: sticky/)
     expect(cssRules).toMatch(/\.month-header\s*{[^}]*height: 28px/)
     expect(cssRules).toMatch(/\.grid-cell\s*{[^}]*background: var\(--placeholder\)/)
     expect(cssRules).toMatch(/\.grid-cell img\s*{[^}]*object-fit: cover/)
-    expect(cssRules).not.toMatch(/animation|transition|@keyframes/)
-    expect(cssRules).not.toMatch(/:hover/)
+    // Chrome may animate; cells may not move or scale. The single hover
+    // affordance is a 1px ring (opacity only) and a brightness filter.
+    expect(cssRules).not.toMatch(/animation|@keyframes/)
+    expect(cssRules).not.toMatch(/\.grid-cell[^{]*\{[^}]*transform/)
+    expect(cssRules).not.toMatch(/\.grid-cell:hover[^{]*\{[^}]*scale/)
     // No per-cell margins — the 2px gap comes from layout math (--gap token).
     expect(cssRules).not.toMatch(/margin/)
   })

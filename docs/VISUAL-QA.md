@@ -71,41 +71,50 @@ only an image) — the sweep flags them; eyeball the list.
 
 Evaluate in this order; each surface lists what to verify BEYOND the sweep.
 
-1. **Login page** — card centered on `--bg`; inputs 32px; submit ≥ 4.5:1 with
-   its 13px white text (it uses `--accent-strong`, NOT `--accent` — see
-   tokens.css for why the accent is a pair); the NAS address is display-only;
-   the 403 challenge expands the TOTP field inline (no page reload).
-2. **Top bar** — 48px fixed; view/space groups show `aria-pressed` state; the
-   active chip uses `--accent` text (≥ 4.5:1 on `--surface`); count slot
-   (`约 N 项`) updates after every filter/space change.
-3. **Filter chips + popovers** — chips 28px; a dimension with no facet data
+1. **Login page** — split composition: brand + promise + three facts left,
+   400px form card right (stacked ≤ 860). Inputs 44px; submit is `--accent`
+   with `--accent-ink` text (never white on mint); the NAS address is
+   display-only; the 403 challenge expands the TOTP field inline (no reload).
+2. **Top bar** — 96px, two rows (54 + 42): navigation and global controls on
+   row 1, the filter rail on row 2. View/space groups show `aria-pressed`;
+   the active space uses `--accent`; count slot (`约 N 项`) updates after
+   every filter/space change. ≤ 1000 the keyword box collapses to an icon;
+   ≤ 560 focusing it hides the navigation so the field fits.
+3. **Filter chips + popovers** — chips 30px (type switch 24px); a dimension with no facet data
    hides once facets resolve (D31 hides 相册 on this DSM build); popovers are
    320px with 40px rows, honest empty copy (暂无…), and Escape dismisses
    without losing a just-checked row (the 300ms debounce case).
-4. **Timeline grid** — month headers track scroll; virtualized cells render
-   within ±1 screen; broken thumbs show BrokenIcon (a designed 404, not a
-   crash); no horizontal overflow at any viewport ≥ 1024.
-5. **Folder view** — tree rows 28px tall; ONLY selectable rows (buttons) show
-   the pointer cursor; selecting a folder populates the grid; 含下级 works.
-6. **Lightbox** — arrows 44×64, close 36×36; a position counter 「n / m」 sits
-   left of 原图; the EXIF line is centered bottom, `i` toggles it; Escape
-   closes; arrows and the slideshow bar fade after 2s idle (the bar stays up during a
-   playback error or while keyboard focus is inside it; counter, 原图 and close stay visible).
-7. **Empty/error states** — a filtered-to-zero timeline shows 没有符合条件的照片
-   + 清空筛选; an EMPTY space (e.g. 共享 for an account without permission)
-   shows 这个空间没有照片 and NO 清空筛选 button; session expiry opens the
-   INLINE re-login dialog over the intact shell.
+4. **Timeline grid** — month headers (28px) track scroll; virtualized cells
+   render within ±1 screen; cells fill the pane width exactly (density is a
+   column target); the axis rail (56px) owns its column, so no photo is hidden
+   under it; broken thumbs show BrokenIcon; no horizontal overflow at any
+   viewport from 320 up.
+5. **Folder view** — tree rows 30px tall; ONLY selectable rows (buttons) show
+   the pointer cursor; the pane is capped at 46vw on phones; selecting a
+   folder populates the grid; 含下级 works.
+6. **Lightbox** — 46px round arrows, 36px close; a position counter 「n / m」
+   sits left of 原图; the EXIF line is a centered frosted pill, `i` toggles
+   it; Escape closes; arrows and the slideshow bar fade over 180ms after 2s
+   idle (the bar stays up during a playback error or while keyboard focus is
+   inside it; counter, 原图 and close stay visible).
+7. **Empty/error states** — empty states carry the framed-sun mark, not a bare
+   line; a filtered-to-zero timeline shows 没有符合条件的照片 + 清空筛选; an
+   EMPTY space shows 这个空间没有照片 and NO 清空筛选 button; session expiry
+   opens the INLINE re-login dialog over the (blurred, still discernible) shell.
 
 ## Screen-capture review (needs vision)
 
 The metric sweep misses purely visual defects. A vision-capable reviewer (or
 human) should additionally check per surface, from full-page screenshots:
 
-- alignment and spacing consistency against the 4px radius / 2px grid-gap tokens;
+- alignment and spacing consistency against the 6/10/14/20 radius scale and
+  the 2px grid gap;
 - that thumbnail crops are centered (object-fit cover) and never stretch;
-- dark-theme banding or haloing around accent-colored elements;
+- dark-theme banding or haloing around accent-colored elements (mint is the
+  only saturated chrome color; no gradient buttons);
 - the sm→xl lightbox swap does not visibly "pop" layout;
-- popover shadows stay subtle (`--shadow-popover`) and never clip at the viewport edge.
+- popover shadows stay subtle (`--shadow-popover`) and never clip at the
+  viewport edge (the popover is `min(320px, 100vw - 16px)`).
 
 A text-only agent session cannot see screenshots (the harness strips image
 inputs for non-multimodal models) — the metric sweep + this checklist is the
@@ -117,9 +126,26 @@ substitute, and the two genuinely overlap for everything except aesthetics.
 |---|---|---|
 | 1 | Lightbox had no position indicator | `.lightbox-count` 「n / m」 next to 原图 |
 | 2 | Empty state offered 清空筛选 even with no active filter | conditional copy: 这个空间没有照片 vs 没有符合条件的照片 + button |
-| 3 | Folder tree labels were 20px targets | rows are 28px, labels stretch full-row |
+| 3 | Folder tree labels were 20px targets | rows are 30px, labels stretch full-row |
 | 4 | Root 照片 row faked a pointer cursor | pointer only on selectable `button` labels |
 | 5 | Two blue contrast misses (submit 3.2:1, active chip 4.49:1) | accent split: `--accent` #6ea4ff on dark, `--accent-strong` #2f6bdb under white text |
 
 Regression pins live in `web/e2e/space-isolation.e2e.spec.ts` (counter, empty
 state, tree targets, cursor) — keep them green when touching tokens or chrome.
+
+## 2026-10 visual pass (implemented)
+
+- Warm-graphite + mint token set (`tokens.css`); mint is the only saturated
+  chrome colour. Accent fills always pair with `--accent-ink`, never white.
+- Two-row 96px header (navigation / filter rail) so the chip row can breathe
+  and stay usable on phones; dense chrome collapses by breakpoint rather than
+  overflowing.
+- Cells fit the pane width exactly; the time rail owns a reserved 56px column
+  instead of floating over the last photo column.
+- Login is a split editorial page with a stacked-photo monogram, a contact-
+  sheet lattice, 44px fields and an ink-on-mint submit.
+- Lightbox, popovers, toast, account menu and re-login dialog share one frosted
+  chrome material; motion is 120–280ms with a global
+  `prefers-reduced-motion` stop.
+- Empty states use a framed-sun mark; the folder tree and grid toolbars were
+  restyled to the same 30/40px rhythm.

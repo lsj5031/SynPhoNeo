@@ -9,6 +9,21 @@ export function colsForWidth(width: number, cell: number): number {
   return Math.max(1, Math.floor(width / (cell + GAP)))
 }
 
+/**
+ * Density is a TARGET, not a fixed cell size: the last column is widened so
+ * the grid ends flush with the pane instead of leaving a dead gutter on the
+ * right. The target still decides how many columns fit, so the browsing
+ * density stays predictable while the frame itself always looks resolved.
+ */
+export function fittedCell(width: number, target: number): number {
+  const cols = colsForWidth(width, target)
+  return Math.max(1, Math.floor((width + GAP) / cols) - GAP)
+}
+
+export function metricsForWidth(width: number, target: number): { cols: number; cell: number } {
+  return { cols: colsForWidth(width, target), cell: fittedCell(width, target) }
+}
+
 /** Shared scroll observation and two-phase density anchoring for both grids. */
 export function useGridViewport(
   engine: SparseListEngine,
@@ -82,7 +97,8 @@ export function useGridViewport(
   useLayoutEffect(() => {
     const el = scrollEl()
     if (el === null || viewport.width <= 0) return
-    engine.setMetrics(colsForWidth(viewport.width, density), density)
+    const metrics = metricsForWidth(viewport.width, density)
+    engine.setMetrics(metrics.cols, metrics.cell)
     bumpMetrics()
   }, [engine, density, viewport.width, scrollEl])
 

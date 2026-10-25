@@ -1,4 +1,6 @@
-/* Full-screen viewer with a short, reduced-motion-aware photo crossfade. */
+/* Full-screen viewer. Pure black surround so the photograph carries all the
+ * colour; chrome is a single frosted material that stays readable over both
+ * bright and dark frames. One motion: a short open fade. */
 
 .lightbox {
   position: fixed;
@@ -12,8 +14,8 @@
   border: 0;
   color: var(--text);
   z-index: 100; /* above the top bar (10) and popovers (20) */
-  background: #000;
-  animation: lightbox-fade 120ms ease-out;
+  background: #050506;
+  animation: lightbox-fade var(--dur-3) var(--ease-out);
 }
 
 @keyframes lightbox-fade {
@@ -22,12 +24,6 @@
   }
   to {
     opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lightbox {
-    animation: none;
   }
 }
 
@@ -46,138 +42,21 @@
   max-height: 100%;
   object-fit: contain;
   user-select: none;
+  filter: drop-shadow(0 30px 60px rgba(0, 0, 0, 0.55));
 }
 
-/* A video whose streaming source 404'd (VAL-LB-015): hide the empty media
-   element and show the muted broken indication — the overlay, navigation,
-   and 原图 link stay fully usable. */
+/* A video whose streaming source 404'd: hide the empty element, keep the
+   overlay, navigation and 原图 fully usable. */
 .lightbox-video.is-broken {
   display: none;
 }
 
 .lightbox-video {
-  max-height: calc(100% - 110px);
+  max-height: calc(100% - 150px);
+  border-radius: 2px;
 }
 
-/* The swap target stays out of layout until its load event (sm shows first). */
-.lightbox-img-sm[hidden],
-.lightbox-img-xl[hidden],
-.lightbox-exif[hidden] {
-  display: none;
-}
-
-.lightbox-broken {
-  position: absolute;
-  color: var(--muted);
-}
-
-/* Arrows — the ONLY chrome that hides on idle (2s), instantly (no transition). */
-.lightbox-arrows {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.lightbox-arrows.is-hidden {
-  opacity: 0;
-  visibility: hidden;
-}
-
-.lightbox-arrow {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: auto;
-  width: 48px;
-  height: 48px;
-  border: 0;
-  border-radius: 50%;
-  /* Resting chip so the arrows stay visible over bright or dark photos. */
-  background: #000b;
-  color: var(--text);
-  font-size: 26px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.lightbox-arrow:first-child {
-  left: 8px;
-}
-
-.lightbox-arrow:last-child {
-  right: 8px;
-}
-
-.lightbox-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: var(--radius);
-  background: #000b;
-  color: var(--text);
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.lightbox-arrow:hover,
-.lightbox-close:hover {
-  background: var(--surface);
-}
-
-/* 「原图」 bottom-right — original bytes in a new tab (photos AND videos). */
-.lightbox-original {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius);
-  background: #000b;
-  color: var(--text);
-  font-size: var(--font-size-aux);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-/* Position counter — "n / m", sits left of 原图 in the same chrome style. */
-.lightbox-count {
-  position: absolute;
-  right: 74px;
-  bottom: 12px;
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius);
-  background: #000b;
-  color: var(--text);
-  font-size: var(--font-size-aux);
-  user-select: none;
-}
-
-.lightbox-original:hover {
-  background: var(--surface);
-}
-
-/* Bottom EXIF line — 13px muted, default visible, `i` toggles (§7.6). */
-.lightbox-exif {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 14px;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--font-size-default);
-  user-select: none;
-}
-
-/* Layers share the same center; the outgoing image covers loading content. */
+/* Layers share the same centre; the outgoing image covers loading content. */
 .lightbox-img-sm,
 .lightbox-img-xl,
 .lightbox-previous {
@@ -192,50 +71,341 @@
 .lightbox-previous {
   pointer-events: none;
   opacity: 1;
-  transition: opacity 180ms ease-out;
+  transition: opacity var(--dur-2) var(--ease-out);
 }
 
-.lightbox-previous.is-fading { opacity: 0; }
-
-@media (prefers-reduced-motion: reduce) {
-  .lightbox-previous { transition: none; }
+.lightbox-previous.is-fading {
+  opacity: 0;
 }
+
+/* The swap target stays out of layout until its load event (sm shows first). */
+.lightbox-img-sm[hidden],
+.lightbox-img-xl[hidden],
+.lightbox-exif[hidden] {
+  display: none;
+}
+
+.lightbox-broken {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--faint);
+}
+
+/* ---------- Chrome material ---------- */
+
+.lightbox-arrow,
+.lightbox-close,
+.lightbox-count,
+.lightbox-original,
+.lightbox-playback {
+  border: 1px solid rgba(244, 242, 239, 0.14);
+  background: rgba(12, 12, 14, 0.66);
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.8);
+}
+
+/* Arrows — the only chrome that hides on idle, with a soft fade. */
+.lightbox-arrows {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-2) var(--ease-out),
+    visibility 0s linear 0s;
+}
+
+.lightbox-arrows.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-2) var(--ease-out),
+    visibility 0s linear var(--dur-2);
+}
+
+.lightbox-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  width: 46px;
+  height: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 28px;
+  font-weight: 300;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+
+.lightbox-arrow:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  transform: translateY(-50%) scale(1.05);
+}
+
+.lightbox-arrow:first-child {
+  left: 20px;
+}
+
+.lightbox-arrow:last-child {
+  right: 20px;
+}
+
+.lightbox-close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--text);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
+}
+
+.lightbox-close:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+/* ---------- Bottom chrome: count + original ---------- */
+
+.lightbox-count,
+.lightbox-original {
+  position: absolute;
+  bottom: 18px;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  text-decoration: none;
+  user-select: none;
+}
+
+.lightbox-count {
+  right: 98px;
+}
+
+.lightbox-original {
+  right: 18px;
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
+}
+
+.lightbox-original:hover {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: rgba(16, 16, 18, 0.9);
+}
+
+/* Bottom EXIF line — a single centred pill, default visible, `i` toggles it. */
+.lightbox-exif {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  max-width: min(56vw, 760px);
+  padding: 9px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: rgba(12, 12, 14, 0.55);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+/* ---------- Slideshow bar ---------- */
 
 .lightbox-playback {
   position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 56px;
+  top: 18px;
+  left: 18px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   width: fit-content;
-  max-width: calc(100% - 68px);
-  padding: 6px 10px;
-  border-radius: var(--radius);
-  background: #000b;
+  max-width: calc(100% - 140px);
+  padding: 6px;
+  border-radius: var(--radius-lg);
   color: var(--text);
+  transition: opacity var(--dur-2) var(--ease-out);
 }
-.lightbox-playback button, .lightbox-playback select {
-  height: 28px;
-  background: var(--surface);
+
+/* Opacity, not visibility: keyboard focus inside the bar must bring it back
+   (focus-within) — a visibility:hidden ancestor would drop that focus. */
+.lightbox-playback.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lightbox-playback.is-hidden:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.lightbox-playback button,
+.lightbox-playback select {
+  height: 32px;
+  padding: 0 11px;
+  background: rgba(255, 255, 255, 0.04);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0 10px;
-  font-size: var(--font-size-default);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
+}
+
+.lightbox-playback button:hover:not(:disabled),
+.lightbox-playback select:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--border);
+}
+
+.lightbox-playback button:first-child {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.lightbox-playback label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: var(--text-xs);
   cursor: pointer;
 }
-.lightbox-playback button:hover:not(:disabled) { background: var(--border); }
-.lightbox-playback label { display: flex; align-items: center; gap: 4px; }
-.lightbox-playback button:disabled { opacity: .5; }
-/* Idle chrome: hidden after 2s with no pointer activity, but kept reachable
-   by keyboard (focus-within reveals it) and never hidden during an error. */
-.lightbox-playback.is-hidden { opacity: 0; pointer-events: none; }
-.lightbox-playback.is-hidden:focus-within { opacity: 1; pointer-events: auto; }
 
-@media (max-width: 600px) {
-  .lightbox-exif { bottom: 50px; }
-  .lightbox-video { max-height: calc(100% - 180px); }
+.lightbox-playback label input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.lightbox-playback button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lightbox-playback [role='status'] {
+  padding: 0 8px;
+  color: var(--danger);
+  font-size: var(--text-xs);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .lightbox {
+    animation: none;
+  }
+
+  .lightbox-previous {
+    transition: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .lightbox-arrow {
+    width: 40px;
+    height: 40px;
+    font-size: 20px;
+  }
+
+  .lightbox-arrow:first-child {
+    left: 8px;
+  }
+
+  .lightbox-arrow:last-child {
+    right: 8px;
+  }
+
+  .lightbox-close {
+    top: 12px;
+    right: 12px;
+  }
+
+  .lightbox-playback {
+    top: 12px;
+    left: 12px;
+    max-width: calc(100% - 72px);
+  }
+
+  .lightbox-count,
+  .lightbox-original {
+    bottom: 12px;
+    height: 30px;
+  }
+
+  .lightbox-count {
+    right: 84px;
+  }
+
+  .lightbox-original {
+    right: 12px;
+  }
+
+  .lightbox-exif {
+    left: 12px;
+    right: 12px;
+    bottom: 52px;
+    transform: none;
+    max-width: none;
+    white-space: normal;
+    line-height: 1.55;
+    text-align: left;
+    border-radius: var(--radius);
+  }
+
+  .lightbox-video {
+    max-height: calc(100% - 180px);
+  }
 }

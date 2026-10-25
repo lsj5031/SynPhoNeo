@@ -1,6 +1,6 @@
-/* Timeline grid (PRD §6.1/§7.5): equal squares, gap 2px (--gap token),
-   placeholder #222 without shimmer, sticky 28px month headers.
-   Forbidden here: animations, transitions, hover overlays, hover zoom. */
+/* Timeline grid: equal squares, 2px gap (--gap token), sticky month headers.
+ * The grid itself stays animation-free — motion belongs to chrome, not to 20k
+ * photos. The one hover affordance is a hairline ring, no zoom. */
 
 .timeline-content {
   position: relative;
@@ -8,7 +8,7 @@
 }
 
 /* Absolutely-positioned month band; the sticky header pins to the scroll
-   container for exactly the section's height (sticks, then scrolls away). */
+   container for exactly the section's height. */
 .month-section {
   position: absolute;
   left: 0;
@@ -19,35 +19,90 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  /* 28px — PRD §6.2/§7.1 (layout.ts HEADER constant). */
   height: 28px;
   display: flex;
   align-items: center;
-  padding: 0 8px;
-  background: var(--bg);
+  gap: 9px;
+  padding: 0 16px;
+  background: rgba(10, 10, 11, 0.93);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
   color: var(--muted);
-  font-size: var(--font-size-aux);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
   user-select: none;
+}
+
+.month-header-label {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.month-header-count {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.month-header::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .grid-cell {
   position: absolute;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: var(--placeholder);
+  overflow: hidden;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .grid-cell.is-placeholder {
   cursor: default;
 }
 
-/* Item cells are click targets even before/broken thumbs (VAL-TL-017). */
+/* Hairline hover ring drawn above the image — no hover zoom, no overlay copy. */
+.grid-cell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(244, 242, 239, 0.45);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+
+.grid-cell:hover::after,
+.grid-cell:focus-visible::after {
+  opacity: 1;
+}
+
+.grid-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  z-index: 1;
+}
+
+/* Item cells are click targets even before/broken thumbs. */
 .grid-cell img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: filter var(--dur-2) var(--ease-out);
+}
+
+.grid-cell:hover img {
+  filter: brightness(1.05) saturate(1.02);
 }
 
 .cell-broken {
@@ -56,42 +111,56 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--muted);
+  color: var(--faint);
 }
 
-/* Video badge (PRD §7.5, VAL-TL-018): bottom-right 12px play icon + duration.
-   Pure overlay — no transitions, no hover rules (§7.5 discipline). */
+/* Video badge: a frosted capsule, mint play glyph, tabular duration. */
 .cell-video-badge {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
+  right: 6px;
+  bottom: 6px;
   display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 1px 4px;
-  border-radius: var(--radius);
-  background: rgba(0, 0, 0, 0.55);
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: rgba(6, 6, 7, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid rgba(244, 242, 239, 0.16);
   color: #fff;
-  font-size: 12px;
-  line-height: 1.2;
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 0.02em;
   pointer-events: none;
   user-select: none;
 }
 
 .cell-video-play {
-  font-size: 10px;
+  font-size: 8px;
+  color: var(--accent);
+  transform: translateY(-0.5px);
 }
 
-/* Live-photo corner dot (PRD §7.5): top-left small dot, photo-like opening.
-   Type-conditional only — D29: no type:'live' rows exist on this build. */
+/* Live-photo corner dot: white, ringed so it survives bright photos. */
 .cell-live-dot {
   position: absolute;
-  left: 4px;
-  top: 4px;
-  width: 8px;
-  height: 8px;
+  left: 6px;
+  top: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+  background: #fff;
+  box-shadow:
+    0 0 0 1.5px rgba(0, 0, 0, 0.35),
+    0 0 10px rgba(0, 0, 0, 0.4);
   pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .month-header {
+    padding: 0 12px;
+  }
 }

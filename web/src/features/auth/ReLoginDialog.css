@@ -1,8 +1,5 @@
-/* Inline re-login dialog (PRD §5.1 会话过期, §7.2 tokens): backdrop over the
-   intact main view (grid + lightbox stay visible behind it — VAL-UI-010).
-   z-index 200: above the lightbox (100), popovers (20) and top bar (10) —
-   VAL-LB-017 requires the dialog over an OPEN LIGHTBOX too. Shadow allowed
-   here (弹层, §7.2); no gradients. */
+/* Inline re-login dialog: a blurred scrim over the intact library, with the
+   same card as the login page (LoginForm owns .login-card). */
 
 .relogin-backdrop {
   position: fixed;
@@ -19,7 +16,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(4, 4, 5, 0.48);
+  backdrop-filter: blur(7px) saturate(115%);
+  -webkit-backdrop-filter: blur(7px) saturate(115%);
+  animation: relogin-in var(--dur-2) var(--ease-out);
 }
 
 .relogin-backdrop::backdrop {
@@ -27,6 +27,30 @@
 }
 
 .relogin-card {
-  width: 320px;
-  box-shadow: var(--shadow-popover);
+  width: min(380px, calc(100vw - 32px));
+}
+
+.relogin-card .login-card {
+  width: 100%;
+  animation: relogin-card-in var(--dur-3) var(--ease-out) both;
+}
+
+@keyframes relogin-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes relogin-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }

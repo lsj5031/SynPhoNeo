@@ -349,32 +349,34 @@ describe('degenerate inputs', () => {
 describe('axis stylesheet rules (geometry verified live via agent-browser)', () => {
   const css = AXIS_CSS.replace(/\/\*[\s\S]*?\*\//g, '')
 
-  it('collapsed 40px, expanded 72px, instant (no inertia/animation, VAL-AXIS-017)', () => {
-    expect(css).toMatch(/\.axis\s*{[^}]*width: 40px/)
-    expect(css).toMatch(/\.axis\.is-expanded\s*{[^}]*width: 72px/)
-    expect(css).not.toMatch(/animation|transition|@keyframes/)
+  it('collapsed rail widens to the expanded token with a short width transition', () => {
+    expect(css).toMatch(/\.axis\s*{[^}]*width: var\(--axis-width\)/)
+    expect(css).toMatch(/\.axis\.is-expanded\s*{[^}]*width: var\(--axis-width-expanded\)/)
+    expect(css).toMatch(/\.axis\s*{[^}]*transition: width var\(--dur-2\)/)
     expect(css).toMatch(/\.axis\.is-dragging\s*{[^}]*cursor: grabbing/)
     expect(css).toMatch(/\.axis\s*{[^}]*cursor: grab/)
   })
 
-  it('12px muted labels; current year in text color with a 2px accent bar (§7.4)', () => {
-    expect(css).toMatch(/\.axis-year\s*{[^}]*font-size: var\(--font-size-aux\)/)
-    expect(css).toMatch(/\.axis-year\s*{[^}]*color: var\(--muted\)/)
+  it('small faint labels; current year in text color with a 2px accent bar', () => {
+    expect(css).toMatch(/\.axis-year\s*{[^}]*font-size: var\(--text-xs\)/)
+    expect(css).toMatch(/\.axis-year\s*{[^}]*color: var\(--faint\)/)
     expect(css).toMatch(/\.axis-year\.is-current\s*{[^}]*color: var\(--text\)/)
     expect(css).toMatch(/\.axis-year\.is-current::before\s*{[^}]*width: 2px/)
     expect(css).toMatch(/\.axis-year\.is-current::before\s*{[^}]*background: var\(--accent\)/)
   })
 
-  it('24px hover band and a popover-layer floating label', () => {
-    expect(css).toMatch(/\.axis-band\s*{[^}]*height: 24px/)
+  it('26px hover band with a soft fade and a popover-layer floating label', () => {
+    expect(css).toMatch(/\.axis-band\s*{[^}]*height: 26px/)
+    expect(css).toMatch(/\.axis-band\s*{[^}]*animation: axis-band-in/)
     expect(css).toMatch(/\.axis-float\s*{[^}]*box-shadow: var\(--shadow-popover\)/)
   })
 
-  it('M3 ticks + density bars are static marks (VAL-AXIS-015/016, no animation)', () => {
-    expect(css).toMatch(/\.axis-tick\s*{[^}]*width: 6px/)
-    expect(css).toMatch(/\.axis-tick\s*{[^}]*height: 2px/)
-    expect(css).toMatch(/\.axis-density\s*{[^}]*height: 4px/)
-    expect(css).not.toMatch(/animation|transition|@keyframes/)
+  it('ticks + density bars are marks, not movers', () => {
+    expect(css).toMatch(/\.axis-tick\s*{[^}]*width: 5px/)
+    expect(css).toMatch(/\.axis-tick\s*{[^}]*height: 1\.5px/)
+    expect(css).toMatch(/\.axis-density\s*{[^}]*height: 3px/)
+    expect(css).toMatch(/\.axis-tick\s*{[^}]*pointer-events: none/)
+    expect(css).toMatch(/\.axis-density\s*{[^}]*pointer-events: none/)
   })
 })
 
