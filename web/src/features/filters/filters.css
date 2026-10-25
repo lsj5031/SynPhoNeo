@@ -459,10 +459,13 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+/* `color-scheme: dark` already hands Chrome a light glyph. The old
+   invert(0.75) turned that glyph nearly black against the field, leaving the
+   only affordance that a picker exists effectively invisible — keep the
+   native glyph and mute it with opacity instead. */
 .filter-date-field input::-webkit-calendar-picker-indicator {
   cursor: pointer;
-  filter: invert(0.75);
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 .filter-date-quick {

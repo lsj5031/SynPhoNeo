@@ -104,7 +104,10 @@
   background: var(--accent);
 }
 
+/* The glyph box is 20px wide; the transparent ::before below widens the hit
+   area to the 24px WCAG 2.2 minimum without moving the label by a pixel. */
 .folder-tree-expander {
+  position: relative;
   flex: none;
   align-self: stretch;
   width: 20px;
@@ -116,6 +119,12 @@
   font: inherit;
   font-size: 11px;
   cursor: pointer;
+}
+
+.folder-tree-expander::before {
+  content: '';
+  position: absolute;
+  inset: 0 -2px;
 }
 
 .folder-tree-expander:hover {
