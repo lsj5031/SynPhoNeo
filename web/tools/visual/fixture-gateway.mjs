@@ -102,6 +102,9 @@ for (const year of YEARS) {
 assets.sort((a, b) => b.takenAt - a.takenAt)
 buckets.reverse()
 
+/** An account with no shared content: empty facet lists, no ratings. */
+const sharedFacets = { person: [], camera: [], lens: [], tag: [], folder: [], hasRating: false }
+
 const facets = {
   person: [
     { id: 1, name: '林一', count: 1842, coverId: assets[3].id },
@@ -244,7 +247,12 @@ const server = http.createServer(async (req, res) => {
     return res.end()
   }
 
-  if (path === '/api/facets') return json(res, 200, facets)
+  // Shared with no content mirrors the isolated test account: empty facets
+  // hide every dimension except 日期 (VAL-EX-012) instead of offering empty
+  // popovers for data this space cannot have.
+  if (path === '/api/facets') {
+    return json(res, 200, url.searchParams.get('space') === 'shared' ? sharedFacets : facets)
+  }
 
   if (path === '/api/buckets' || path === '/api/count') {
     const body = await readBody(req)
