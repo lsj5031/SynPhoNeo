@@ -4,6 +4,40 @@ How to visually evaluate the app — as a human reviewer or a vision-capable
 agent driving a browser. Written after the 2026-09-12 UX pass (five findings,
 all fixed — see the bottom of this file for the method's limits).
 
+## Capture every surface (`pnpm shots`)
+
+A fixture-backed capture run needs no NAS and no DSM login:
+
+```sh
+cd web
+pnpm shots                       # → screenshots/<timestamp>/, boots fixtures + dev server
+pnpm shots --out shots/before    # a stable folder makes two runs diffable
+```
+
+It boots a deterministic gateway (`tools/visual/fixture-gateway.mjs`) and a Vite
+dev server, drives the app with Playwright + the system Chrome
+(`E2E_CHROME_PATH` overrides the binary) and writes 31 numbered PNGs with stable
+names — `01-login-1440` … `31-account-menu`. Pair the same names across two
+folders with any image differ; `index.html` in the output folder shows a whole
+run at a glance. Captures are git-ignored.
+
+Covered surfaces: login (default, phone, error copy, OTP field), the timeline at
+1920/1440/1024/390, scrolled with the axis expanded, each density, cell hover,
+every filter popover, active chips, keyword mode, both folder views, the
+lightbox (EXIF shown/hidden, idle chrome), the empty result with 清空筛选, the
+empty 共享 space, the 加载失败 toast and the inline re-login dialog.
+
+The fixture exposes only the states a real NAS cannot produce on demand (a bad
+login pose, an empty result set, a list failure, one 401). To shoot an
+already-running stack — e.g. a real library — pass `--base`:
+
+```sh
+pnpm shots --base http://localhost:3101
+```
+
+Fixture-only screenshots are skipped in that mode, since they depend on the
+fixture's control endpoints.
+
 ## Setup
 
 ```sh

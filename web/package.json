@@ -12,6 +12,7 @@
     "test": "vitest run --project unit",
     "test:e2e": "playwright test",
     "test:smoke": "node test/performance/built-app-smoke.mjs",
+    "shots": "node tools/visual/shoot.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

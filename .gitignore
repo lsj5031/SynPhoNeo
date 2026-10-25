@@ -5,6 +5,9 @@ node_modules/
 dist/
 build/
 
+# visual review captures (`pnpm shots`)
+screenshots/
+
 # test output
 coverage/
 test-results/
