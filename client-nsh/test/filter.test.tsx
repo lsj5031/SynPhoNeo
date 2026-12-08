@@ -1,0 +1,150 @@
+// The filter bar as a user meets it: a date range, a folder, a tag, a keyword, and
+// a clear that puts the whole timeline back. The stub filters for real (dsm.ts),
+// so a total that shrinks is a total the NAS computed from the same condition.
+import { expect, open, test } from "nsh/test";
+import compact from "./fixtures/timeline-buckets-compact.json";
+import { dsmRoutes, paramOf } from "./fixtures/dsm";
+
+const VIEWPORT = { width: 2600, height: 1400 };
+const PASSWORD = "fixture-password";
+
+function monthLabels(app: { texts: () => string[] }) {
+  return app.texts().filter((text) => /^\d{4} 年 \d+ 月$/.test(text) || text === "未知日期" || text === "搜索结果");
+}
+
+/** The compact fixture by default; `real` opens the captured 20,067 distribution. */
+async function signIn(real = false) {
+  const app = await open("../FixtureApp.tsx", {
+    network: real
+      ? dsmRoutes({ auth: "no-otp", total: 20067 })
+      : dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+  return app;
+}
+
+async function setDates(app: Awaited<ReturnType<typeof signIn>>, from: string, to: string) {
+  await app.type("id:date-from", from);
+  await app.submit("id:date-from");
+  await app.type("id:date-to", to);
+  await app.submit("id:date-to");
+}
+
+test("a date range narrows the library, its months and its axis", async () => {
+  const app = await signIn();
+  expect(app.texts()).toContain("120 / 240 张");
+
+  await setDates(app, "2023-03-01", "2023-03-31");
+  await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
+
+  // 2023-03 is the compact fixture's last month: 120 photos, IMG_00121 first.
+  await app.waitUntil(() => app.shows("label:IMG_00121.jpg"), { timeout: 10_000 });
+  expect(monthLabels(app)).toEqual(["2023 年 3 月"]);
+  // The axis is rebuilt from the filtered buckets: 2024 no longer exists.
+  expect(app.count("id:axis-2023")).toBe(1);
+  expect(app.count("id:axis-2024")).toBe(0);
+  // The condition went to the NAS, not to a local filter: the last count carries
+  // both ends of the range, the end as the last second of its day.
+  const counts = app.requests().filter((request) => (request.body ?? "").includes("count_with_filter"));
+  const sent = new URLSearchParams(counts[counts.length - 1]?.body ?? "").get("time");
+  expect(sent).toBe(
+    JSON.stringify([{ start_time: Math.floor(Date.UTC(2023, 2, 1) / 1000), end_time: Math.floor(Date.UTC(2023, 2, 31) / 1000) + 86_399 }]),
+  );
+
+  // Scrolling inside the filtered list keeps loading with the same condition.
+  await app.scroll("id:photo-grid", 1200);
+  expect(app.count("id:tile")).toBeGreaterThan(10);
+  expect(monthLabels(app)).toEqual(["2023 年 3 月"]);
+  const listBodies = app.requests().filter((request) => (request.body ?? "").includes("list_with_filter"));
+  expect(listBodies.length).toBeGreaterThan(0);
+  for (const request of listBodies) expect(request.body).toContain("time=");
+});
+
+test("a folder narrows to its own photos, and the bar says which", async () => {
+  const app = await signIn();
+
+  await app.press("id:folder-toggle");
+  await app.waitFor("id:folder-panel", { timeout: 10_000 });
+  await app.press("id:folder-chip-101");
+  // Every third fixture item is in folder 101: 80 of 240.
+  await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
+  expect(app.texts()).toContain("文件夹：家庭照片");
+  expect(app.shows("label:IMG_00001.jpg")).toBe(true);
+  expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "folder_filter")).toBe(JSON.stringify([101]));
+});
+
+test("a tag narrows to the photos that carry it", async () => {
+  const app = await signIn();
+
+  await app.press("id:tag-toggle");
+  await app.waitFor("id:tag-panel", { timeout: 10_000 });
+  await app.press("id:tag-chip-201");
+  // Every fifth fixture item carries the tag: 48 of 240.
+  await app.waitUntil(() => app.texts().includes("48 / 48 张"), { timeout: 10_000 });
+  expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "general_tag")).toBe(JSON.stringify([201]));
+});
+
+test("a date range and a folder stack (AND), and clearing puts everything back", async () => {
+  const app = await signIn();
+
+  await setDates(app, "2023-03-01", "2023-03-31");
+  await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
+  await app.press("id:folder-toggle");
+  await app.waitFor("id:folder-panel", { timeout: 10_000 });
+  await app.press("id:folder-chip-101");
+  // 2023-03's 120 items, every third one: 40.
+  await app.waitUntil(() => app.texts().includes("40 / 40 张"), { timeout: 10_000 });
+  const both = app.requests().filter((request) => (request.body ?? "").includes("count_with_filter"));
+  expect(both.length).toBeGreaterThan(0);
+  expect(both[both.length - 1]?.body).toContain("time=");
+  expect(both[both.length - 1]?.body).toContain("folder_filter=");
+
+  await app.press("id:filter-clear");
+  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
+  await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 10_000 });
+  expect(app.shows("label:IMG_00001.jpg")).toBe(true);
+  expect(app.count("id:axis-2024")).toBe(1);
+});
+
+test("a keyword says it is searching, then shows the hits (and no year axis)", async () => {
+  const app = await signIn();
+
+  await app.type("id:keyword-input", "IMG_0001");
+  // Immediately, before the 300 ms debounce and the NAS answer.
+  await app.waitFor("text:搜索中…", { timeout: 1000 });
+  // IMG_00010…IMG_00019: ten fixture photos.
+  await app.waitUntil(() => app.texts().includes("10 / 10 张"), { timeout: 20_000 });
+  expect(app.count("id:tile")).toBe(10);
+  expect(monthLabels(app)).toEqual(["搜索结果"]);
+  // Search results have no months, so no axis either.
+  expect(app.count("id:timeline-axis")).toBe(0);
+  const searches = app.requests().filter((request) => (request.body ?? "").includes("SYNO.Foto.Search.Search"));
+  const listItem = searches.find((request) => (request.body ?? "").includes("method=list_item"));
+  expect(listItem).not.toBe(undefined);
+  expect(new URLSearchParams(listItem?.body ?? "").get("keyword")).toBe("IMG_0001");
+  expect(searches.some((request) => (request.body ?? "").includes("method=count_item"))).toBe(true);
+
+  await app.press("id:filter-clear");
+  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
+  expect(app.count("id:axis-2024")).toBe(1);
+});
+
+test("the real 20,067 distribution filters to 2023-04 and back", async () => {
+  const app = await signIn(true);
+  await app.waitUntil(() => app.texts().includes("120 / 20,067 张"), { timeout: 10_000 });
+
+  // 2023-04 holds 322 photos in the captured distribution.
+  await setDates(app, "2023-04-01", "2023-04-30");
+  await app.waitUntil(() => app.texts().includes("120 / 322 张"), { timeout: 10_000 });
+  expect(monthLabels(app)).toEqual(["2023 年 4 月"]);
+  expect(app.count("id:axis-2023")).toBe(1);
+  expect(app.count("id:axis-2024")).toBe(0);
+
+  await app.press("id:filter-clear");
+  await app.waitUntil(() => app.texts().includes("120 / 20,067 张"), { timeout: 10_000 });
+  expect(monthLabels(app)).toEqual(["2026 年 8 月"]);
+});

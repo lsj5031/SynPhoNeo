@@ -121,3 +121,41 @@ nsh test test/timeline.test.tsx --trace    # 20,067 张的滚动、拖动、翻�
 结论：`SYNO.Foto.Browse.Item list` **没有**按月/按日聚合的参数，分页只能按 offset 硬拉；月份分布走
 `SYNO.Foto.Browse.Timeline get`，客户端按 `(year, month)` 去重后求和（`gateway/src/mapping/buckets.ts`
 的同一套做法），再据此算每个月的 `offset`。这就是时间线的数据模型，`docs/parity.md` 的两行也据此写。
+
+## 七、筛选与关键词搜索（2026-12-08）
+
+### 真机上的请求耗时（单次采样，走落盘的会话）
+
+| 请求 | 耗时 | 结果 |
+| --- | --- | --- |
+| `count_with_filter {}` | 3,780 ms（第一次）/ 653 ms（随后同条件） | 20,067 |
+| `count_with_filter time=[2023-01-01…01-31]` | 653 ms | 334 |
+| `Timeline get_with_filter time=[2023-01]` | 200 ms | 3 chunk / 28 天 / 合计 334（与 count 一致） |
+| `count_with_filter time + folder_filter` | 136 ms | 0（该文件夹没有 2023 年 1 月的照片，与关系成立） |
+| `Search.Search count_item keyword=IMG_2026` | 4,746 ms | 1,596 |
+| `Search.Search count_item keyword=IMG_20260828` | 2,957 ms | 13 |
+| `Search.Search list_item keyword=IMG_2026 limit=3` | 110 ms | 3 行，文件名都含关键词 |
+
+要点：
+
+- **筛选的代价在 NAS，不在客户端**：`count_with_filter` + `get_with_filter` 一次筛选是几百毫秒到几秒，
+  同一个参数第二次就快（NAS 侧缓存）。客户端只发两个请求，没有本地遍历两万条。
+- **关键词是另一条路，而且慢**：`Search.Search` 的 `count_item` 2.9–4.7 s，`list_item` 110 ms。
+  所以界面在输入的那一刻就写「搜索中…」，300 ms 后才真正发请求（烧键防抖），结果回来才显示数字。
+  真机上用户看到的是「搜索中…」持续 3–5 秒，这是 NAS 的速度，不是客户端卡住。
+- 相册维度在真机上被静默忽略（`album_id` 传了仍 20,067），所以没有为它做请求；见 `docs/api-probe.md`。
+
+### 打桩（无头）下的 commit
+
+`nsh test test/filter.test.tsx --trace`，六个用例（日期、文件夹、标签、组合、关键词、真机分布）：
+
+| 指标 | 数值 |
+| --- | --- |
+| commit 次数 | 98 |
+| 中位 | 0.46 ms |
+| p95 | 1.71 ms |
+| 最大 | 2.24 ms |
+| >16 ms 的 commit | 0 |
+| 冷启动首帧 eval / total | 3.66 ms / 5.10 ms（与第六节同一量级） |
+
+关键词在打桩网络上从键入到结果：**432 ms**（含 300 ms 防抖），「搜索中…」在键入的同一帧就出现。

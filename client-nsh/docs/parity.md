@@ -5,6 +5,18 @@
 - `已做并验证`：在**真 NAS** 上按验收标准走过一遍（2026-12-08 首次登录成功：登录、会话保持、首屏 120 张、
   总数四项已验证；时间线的数据面——`Browse.Timeline` 的月份分布和 offset 0 / 120 / 9,960 / 19,947 四页
   照片——当天也在真机上取过，但窗口里的 sticky 与拖动还没人工走过，所以那两行仍是 `已做未验证`）。
+  筛选与搜索的**参数与计数**也在真机上逐个复核过（`docs/api-probe.md`），但窗口里的筛选栏同样还没有人工点过，
+  所以那几行也是 `已做未验证`。
+
+「做不了」的维度不留在空白里，原因写在这里：
+
+- **相册**：这台 DSM 的 `list_with_filter` / `count_with_filter` 静默忽略 `album_id`（传了仍返回 20,067），
+  `Browse.Album list_item` 与 `Browse.NormalAlbum list_item` 都返回错误 103。没有可信的取法，也就不做界面——
+  宁可说」不支持」，也不返回未过滤的全库。
+- **评分**：`rating=[1..5]` 确实过滤（全库只有 5 张），但 `list` 返回的行里没有 `rating` 字段，无法满足
+  「结果里每张都满足条件」的核对要求，所以这一轮不做。
+- **人物**：维度存在（不存在的 id 会报 `120 person_policy`），但 `Browse.Person list` 返回空，本库没有人物数据。
+- **客户端本地筛选**：不做。两万条全拉下来在客户端筛既慢又与 NAS 的 count / 分页对不上。
 - `已做未验证`：代码在，验收标准能自动跑，但跑的是打桩的 NAS（`test/fixtures/`）。
 - `未做`。
 - `不打算做`（PRD §3「不做」里的）。
@@ -23,8 +35,12 @@
 | 虚拟滚动（长列表只建可见行） | `web/src/features/timeline/pageCache.ts` + 视口 ±1 屏 | 已做未验证 | 20,067 张的分布滚到底再回顶不出现空白段、不跳位（`test/timeline.test.tsx`）；任意时刻只建视口 ±3 行的格子，不随总数增长 |
 | 顶部视图切换（时间线 / 文件夹） | `web/src/app/TopBar.tsx` 的 `ViewSwitch` | 未做 | 点「文件夹」后网格换成文件夹网格，再点「时间线」回到原滚动位置 |
 | 文件夹视图（左树 + 右网格） | `web/src/features/folders/FolderTree.tsx`、`FolderGrid.tsx`、`FolderView.tsx` | 未做 | 展开三层只发 3 次 `Browse.Folder list`（重复展开不再发）；切文件夹后首屏 120 张 ≤1.5s |
-| 筛选（日期/相册/人物/相机/镜头/标签/评分/文件夹） | `web/src/features/filters/ChipBar.tsx`、`DimensionPopovers.tsx`、`conditions.ts` | 未做 | 选一个相机 chip 后总数等于该 chip 的 `item_count`；清空后回到 20,000；同一维度多选是 OR、跨维度是 AND |
-| 关键词搜索 | `web/src/app/TopBar.tsx` 的 `KeywordBox`，走 `Search.Search` | 未做 | 输入关键词后只发 `SYNO.Foto.Search.Search`，其他 chip 置灰；清空后回到时间线 |
+| 筛选：日期区间 | `web/src/features/filters/DimensionPopovers.tsx` 的日期面板，`officialFilter.ts` 编成 `time=[{start_time,end_time}]` | 已做未验证 | 填 2023-04-01…2023-04-30 后总数变成 322（真机 count 同条件）；月份条只剩 2023 年 4 月、时间轴只剩 2023；清空回到 20,067（`test/filter.test.tsx`、`test/filter-model.test.tsx`） |
+| 筛选：文件夹（递归） | `ChipBar.tsx` 的文件夹 chip，`folder_filter=[id]` | 已做未验证 | 选 `/2017` 后总数 = 300（真机同值），列表请求带 `folder_filter`；子文件夹里的照片也算在内（`test/filter.test.tsx`） |
+| 筛选：标签 | `ChipBar.tsx` 的标签 chip，`general_tag=[id]` | 已做未验证 | 选一个标签后总数变成带该标签的张数，请求带 `general_tag`；本 NAS 没有标签数据，所以这一条只在打桩数据上验证（`test/filter.test.tsx`） |
+| 筛选：相册 | `ChipBar.tsx` 的相册 chip，`album_id=[id]` | 不做（原因见下） | — |
+| 筛选：人物 / 相机 / 镜头 / 评分 / 类型 | 各自的 chip，`person` / `camera` / `lens` / `rating` / `item_type` | 未做 | 真机上 `camera` 可用（佳能 4,057 张），`person` 与 `rating` 本库无可用数据；参数已记在 `docs/api-probe.md`，下一轮可直接接 |
+| 关键词搜索 | `web/src/app/TopBar.tsx` 的 `KeywordBox`，走 `Search.Search`（D3：独占，丢掉其他条件） | 已做未验证 | 输入即显示「搜索中…」，结果只发 `SYNO.Foto.Search.Search` 的 `count_item` / `list_item`；结果没有月份，时间轴隐藏；清空回到原时间线（`test/filter.test.tsx`） |
 | 顶部「约 N 项」 | `web/src/app/TopBar.tsx` 的 `CountSlot` | 已做并验证 | 首屏加载后显示「120 / 20,000 张」；筛选后数字等于筛选条件下的 count（`test/browse.test.tsx`） |
 | 灯箱：xl 大图 + 左右切 + Esc | `web/src/features/lightbox/Lightbox.tsx`，±2 预载 | 已做未验证 | 点开一张显示 `xl`；`→` 后标题变「2 / 120 · IMG_00002.jpg」，`←` 回到第一张，Esc 关闭且网格仍在（`test/browse.test.tsx`） |
 | 灯箱 EXIF 一行 | `web/src/features/lightbox/exifLine.ts` + `gateway/src/routes/exif.ts` | 未做 | 打开后显示「时间 · 相机 · 镜头 · 光圈 · 快门 · ISO」；缺字段跳过且不出现占位符 |

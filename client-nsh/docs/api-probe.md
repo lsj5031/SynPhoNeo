@@ -1,0 +1,93 @@
+# 真机摸底：筛选与搜索（2026-12-08）
+
+对象：本仓库用的那台 DSM（`nas.config.json` 里配的地址），用应用自己落盘的会话直接发请求，
+不经过密码与验证码，也不打印地址、账号、sid、did 的任何一位。所有数字都是**真机**上的单次采样，
+不是压测；NAS 忙闲差别很大（同一个 `count` 两次分别 134 ms 和 3,780 ms）。
+
+复现方式：会话文件在 `%APPDATA%\com.example.synphoneo`，用它发 `entry.cgi` 的 POST
+（参数见下表）。探测脚本是临时的，没有进仓库。
+
+## 1. `SYNO.API.Info` 里有什么
+
+`query=all` 一共 73 个 `SYNO.Foto*` API，其中 `SYNO.FotoTeam.*` 是共享空间那一组，个人空间用到的是：
+
+| 用途 | API | 版本 |
+| --- | --- | --- |
+| 时间线桶 | `SYNO.Foto.Browse.Timeline` | 6 |
+| 照片列表/计数 | `SYNO.Foto.Browse.Item` | 7 |
+| 文件夹 | `SYNO.Foto.Browse.Folder` | 2 |
+| 相册 | `SYNO.Foto.Browse.Album` / `Browse.NormalAlbum` / `Browse.ConditionAlbum` | 5 / 4 / 4 |
+| 人物 | `SYNO.Foto.Browse.Person` | 3 |
+| 标签 | `SYNO.Foto.Browse.GeneralTag` | 2 |
+| 相机/镜头/光圈等维度 | `SYNO.Foto.Search.Filter` | 4 |
+| 关键词搜索 | `SYNO.Foto.Search.Search` | 7 |
+| 缩略图 | `SYNO.Foto.Thumbnail` | 2 |
+
+`SYNO.Foto.Search.Filter` 和 `SYNO.Foto.Search.Search` **都存在**（这一点先前的假设是「可能没有」，实测有）。
+`Search.Filter list` 返回的键：`aperture, camera, exposure_time_group, favorite, flash,
+focal_length_group, folder_filter, general_tag, geocoding, iso, item_type, lens, person, rating, time`——
+这就是各维度下拉选项的来源；本库里 `camera` 有 5 个（佳能/索尼/尼康/富士/Pixel），
+`general_tag` 与 `person` 都是空数组。
+
+## 2. 每个维度：存在与否、参数名、是否真的过滤
+
+判据：同一个会话里先取 `count_with_filter {}` = **20,067**，再加上该参数看 count 是否变化，
+并用 `list_with_filter` 取前几行反查行里的字段。
+
+| 维度 | 参数名 | 存在 | 真的过滤？ | 证据（真机） |
+| --- | --- | --- | --- | --- |
+| 日期区间 | `time=[{"start_time":秒,"end_time":秒}]` | 是 | **是** | 2023-01-01…01-31 → 334；只给 `start_time`（≥2026-01-01）→ 1,608（= 2026 年 1,608 张）；只给 `end_time`（≤2020-12-31）→ 5,419（= 2017…2020 的 300+3,007+906+1,206）。返回行的 `time` 全在区间内 |
+| 日期（另一种写法） | `time_start` / `time_end` 两个标量 | 是（不报错） | **否** | 传 2023-01 的秒数仍返回 20,067 → 静默忽略。正确写法只有上面的 `time=[…]` |
+| 文件夹 | `folder_filter=[id]`（递归） | 是 | **是** | 顶层 `/2017`（id 10370）→ 300；返回行的 `folder_id` 是 10371…10382（它的 12 个月子文件夹）→ 递归 |
+| 文件夹（只算本级） | 标量 `folder_id=id` + 普通 `count`/`list` | 是 | 是（只算本级） | 同一个 `/2017` → **0**（它自己没直接照片）。客户端这一轮不做「含下级」开关 |
+| 相册 | `album_id=[id]` | 参数被接受 | **否** | 唯一一个相册 → 仍然是 20,067（静默忽略）；`Browse.Album list_item` / `Browse.NormalAlbum list_item` 都返回错误 103。**相册维度做不了** |
+| 标签 | `general_tag=[id]` | 是 | **无法验证** | `Browse.GeneralTag list` 返回空数组（本库没有标签）；传一个不存在的 id 得到错误 `120 general_tag_policy`——说明 NAS 认得这个参数、只是库里没数据 |
+| 人物 | `person=[id]` | 是 | **无法验证** | `Browse.Person list` 空；不存在的 id → `120 person_policy`。没有「未命名人物」以外的数据 |
+| 相机 | `camera=[id]` | 是 | **是** | `camera=[180]`（Canon EOS R6）→ 4,057 |
+| 评分 | `rating=[1..5]` | 是 | **是**（但没用） | → 5（全库只有 5 张带评分）；而 `list_with_filter` 返回的行里**没有 `rating` 字段**，客户端无法逐张核对，所以这一轮不做 |
+| 类型 | `item_type=[0]` / `[1]` | 是 | **是** | 照片 20,004、视频 63 |
+| 关键词 | `SYNO.Foto.Search.Search` 的 `count_item` / `list_item` + `keyword=` | 是 | **是** | `keyword=IMG_2026` → 1,596；`keyword=IMG_20260828` → 13，返回的 3 个文件名都含这串；不存在的词 → 0 |
+
+配套的方法名（`Browse.Item` 与 `Browse.Timeline` 都有带过滤的变体）：
+
+| 不带过滤 | 带过滤 |
+| --- | --- |
+| `count` / `list` | `count_with_filter` / `list_with_filter` |
+| `get` | `get_with_filter` |
+
+`Timeline get_with_filter` 会按条件重算桶：`time=[2023-01]` → 3 个 chunk / 28 天 / 合计 **334**，
+与 `count_with_filter` 同条件完全一致。所以「筛选后时间线与时间轴跟着重算」有服务端支持，
+不是客户端在本地筛。
+
+## 3. 组合
+
+`time` + `folder_filter` 同时传是**与**关系：`/2017` + 2023-01 → 0（该文件夹里没有 2023 年的照片），
+`list_with_filter` 也返回 0 行。参数之间没有互相覆盖的迹象。
+
+## 4. 关键词模式的代价
+
+`SYNO.Foto.Search.Search` 只有 `count_item` / `list_item`，没有按月分桶的接口，而且很慢：
+
+| 请求 | 耗时 |
+| --- | --- |
+| `count_item keyword=IMG_2026`（1,596 条） | 4,746 ms |
+| `count_item keyword=IMG_20260828`（13 条） | 2,957 ms |
+| `count_item keyword=ZZZZZ-not-a-photo`（0 条） | 3,752 ms |
+| `list_item keyword=IMG_2026 limit=3` | 110 ms |
+
+所以关键词模式下界面必须**先给「搜索中…」**，不能假装 300 ms 内必有结果。另外 Web 版的约定是
+关键词独占地走搜索、丢掉其他条件（`gateway/src/officialFilter.ts` 的 D3），本轮沿用：有词的时候
+日期/文件夹/标签不参与。
+
+## 5. 这一轮的取舍
+
+做：**日期区间**、**文件夹（递归）**、**标签（有数据才显示）**、**关键词搜索**。
+
+不做，以及为什么：
+
+- **相册**：`album_id` 被静默忽略、没有相册条目接口（错误 103）。宁可报「不支持」也不返回未过滤的全库。
+- **评分**：只有 5 张、且行里没有 `rating` 字段，无法满足「结果里每张都满足条件」的核对要求。
+- **人物**：维度存在，但本库没有任何人物数据，做出来只会是空下拉。
+- **相机 / 镜头 / 光圈 / ISO**：真机上确实能过滤（相机 4,057 张），但不在本轮最小版本内；
+  参数与 `Search.Filter` 的取法都记在上面，下一轮可以直接接。
+- **客户端本地过滤**：不做到。两万条全拉下来在客户端筛既慢又不一致（分页、排序都会对不上服务端的 count）。

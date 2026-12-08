@@ -3,7 +3,17 @@
 // viewport. Layout math lives in timeline.ts; this file is the view and paging.
 
 import { computed, effect, Image, keymap, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
+import {
+  dayStart,
+  hasConditions,
+  isKeywordMode,
+  NO_FILTER,
+  type FolderNode,
+  type PhotoFilter,
+  type TagNode,
+} from "./filter";
 import { formatCount, messageOf, startedAt } from "./shared";
 import { SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem } from "./synology";
 import {
@@ -82,6 +92,17 @@ export function Library(props: {
   const sticky = signal("");
   const axisPreview = signal("");
   const viewer = signal<number | null>(null);
+  const filter = signal<PhotoFilter>(NO_FILTER);
+  const keywordDraft = signal("");
+  const fromDraft = signal("");
+  const toDraft = signal("");
+  /** A keyword request is on the wire (the NAS takes 2–5 s for one). */
+  const searching = signal(false);
+  const folders = signal<FolderNode[]>([]);
+  const tags = signal<TagNode[]>([]);
+  const panel = signal<"none" | "folder" | "tags">("none");
+  const keywordMode = computed(() => isKeywordMode(filter()));
+  let keywordTimer: ReturnType<typeof setTimeout> | undefined;
   const gridWidth = signal(1200);
   const firstThumbAt = signal(0);
   // The grid is its own virtual list: these three say which rows exist right now.
@@ -133,6 +154,7 @@ export function Library(props: {
   });
   const open = computed(() => viewer() !== null);
   const countLabel = computed(() => {
+    if (searching()) return "搜索中…";
     if (total() === 0) return "载入中…";
     const loaded = loadedCount();
     if (loaded === 0) return `${formatCount(total())} 张`;
@@ -153,6 +175,13 @@ export function Library(props: {
     return Math.max(0, contentHeight() - ((starts()[last.index] ?? 0) + height));
   });
 
+  const folderLabel = computed(() => {
+    const id = filter().folderId;
+    if (id === undefined) return "文件夹";
+    const found = folders().find((folder) => folder.id === id);
+    return found === undefined ? `文件夹：${id}` : `文件夹：${found.name}`;
+  });
+
   function rowHeight(row: TimelineRow): number {
     return row.kind === "header" ? HEADER_HEIGHT : tileSize();
   }
@@ -168,6 +197,7 @@ export function Library(props: {
 
   /** Loads the pages covering items `from`…`to`, one request in flight per page. */
   function ensureItems(from: number, to: number) {
+    const keyword = keywordMode() ? filter().keyword.trim() : "";
     const first = pageOf(Math.max(0, from));
     const last = pageOf(Math.min(Math.max(0, total() - 1), Math.max(from, to)));
     for (let page = first; page <= last; page++) {
@@ -175,7 +205,10 @@ export function Library(props: {
       pendingPages.add(page);
       void (async () => {
         try {
-          const items = await props.client().page(page * pageSize(), pageSize());
+          const items =
+            keyword === ""
+              ? await props.client().page(page * pageSize(), pageSize(), filter())
+              : await props.client().searchPage(page * pageSize(), pageSize(), keyword);
           pages.update((current) => ({ ...current, [page]: items }));
           if (page === 0) {
             console.log(`[perf] first-page ${Date.now() - startedAt}ms rows=${items.length} total=${total()}`);
@@ -295,19 +328,37 @@ export function Library(props: {
     return item === undefined ? "" : thumbUrl(base(), sid(), item, item.ready.xl ? "xl" : "m");
   });
 
-  async function load() {
+  /** The whole timeline for one filter; a keyword is its own (slow) path. */
+  async function reload(next: PhotoFilter) {
     loading.set(true);
     errorText.set("");
+    filter.set(next);
+    pages.set({});
+    sticky.set("");
+    windowStart.set(0);
+    scrollRef?.scrollTo({ y: 0, animated: false });
     try {
       const client = props.client();
-      const [count, buckets] = await Promise.all([client.count(), client.buckets()]);
-      total.set(count);
-      const dated = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
-      const unknown = Math.max(0, count - dated);
-      console.log(
-        `[perf] timeline ${Date.now() - startedAt}ms total=${count} months=${buckets.length} undated=${unknown}`,
-      );
-      applySections(buckets, unknown);
+      if (isKeywordMode(next)) {
+        // Search.Search has no month buckets and takes seconds: say so first.
+        searching.set(true);
+        const count = await client.searchCount(next.keyword);
+        total.set(count);
+        sections.set([
+          { key: "search", year: 0, month: 0, count, label: "搜索结果", offset: 0, unknown: false },
+        ]);
+        sticky.set("搜索结果");
+        console.log(`[filter] keyword → ${count} 条 · ${Date.now() - startedAt}ms`);
+      } else {
+        const [count, buckets] = await Promise.all([client.count(next), client.buckets(next)]);
+        total.set(count);
+        const dated = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+        const unknown = Math.max(0, count - dated);
+        console.log(
+          `[perf] timeline ${Date.now() - startedAt}ms total=${count} months=${buckets.length} undated=${unknown}`,
+        );
+        applySections(buckets, unknown);
+      }
       ensureItems(0, pageSize() - 1);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
@@ -317,8 +368,51 @@ export function Library(props: {
       errorText.set(messageOf(error));
       console.error(`[synphoneo] 时间线加载失败: ${messageOf(error)}`);
     } finally {
+      searching.set(false);
       loading.set(false);
     }
+  }
+
+  /** Applies the two date boxes; anything that is not `YYYY-MM-DD` is ignored. */
+  function applyDates() {
+    const from = dayStart(fromDraft());
+    const to = dayStart(toDraft());
+    void reload({
+      ...filter(),
+      from: from === null ? undefined : from,
+      to: to === null ? undefined : to,
+    });
+  }
+
+  /** Typing waits 300 ms, then the search goes out (the input stays responsive). */
+  function onKeywordChange(text: string) {
+    keywordDraft.set(text);
+    // Say "searching" as soon as a word is typed: the request itself waits out the
+    // debounce and the NAS takes seconds to answer one.
+    searching.set(text.trim() !== "");
+    if (keywordTimer !== undefined) clearTimeout(keywordTimer);
+    keywordTimer = setTimeout(() => {
+      keywordTimer = undefined;
+      void reload({ ...filter(), keyword: keywordDraft() });
+    }, 300);
+  }
+
+  function clearFilter() {
+    keywordDraft.set("");
+    fromDraft.set("");
+    toDraft.set("");
+    panel.set("none");
+    void reload(NO_FILTER);
+  }
+
+  function toggleFolder(id: number) {
+    void reload({ ...filter(), folderId: filter().folderId === id ? undefined : id });
+  }
+
+  function toggleTag(id: number) {
+    const current = filter().tagIds;
+    const next = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id];
+    void reload({ ...filter(), tagIds: next });
   }
 
   /** Sections only; the rows are built in the one effect that knows the columns. */
@@ -340,8 +434,26 @@ export function Library(props: {
     viewer.set(null);
     firstThumbAt.set(0);
     windowStart.set(0);
-    void load();
+    filter.set(NO_FILTER);
+    keywordDraft.set("");
+    fromDraft.set("");
+    toDraft.set("");
+    void loadPickerOptions();
+    void reload(NO_FILTER);
   });
+
+  /** Folder and tag names for the bar; both are cheap and only needed once. */
+  async function loadPickerOptions() {
+    try {
+      const client = props.client();
+      const [folderList, tagList] = await Promise.all([client.folders(), client.tags()]);
+      folders.set(folderList);
+      tags.set(tagList);
+    } catch (error) {
+      // A library without folders or tags is fine; the bar simply shows none.
+      console.log(`[filter] pickers unavailable: ${messageOf(error)}`);
+    }
+  }
 
   // The rows are built here and nowhere else: a new row array after mount makes the
   // list keep the index it was showing, which lands on a different row when the
@@ -394,14 +506,108 @@ export function Library(props: {
           size="sm"
           variant="secondary"
           onPress={() => {
-            pages.set({});
-            sticky.set("");
-            void load();
+            void reload(filter());
           }}
         >
           刷新
         </Button>
       </View>
+
+      <View
+        testID="filter-bar"
+        class="border-b border-border"
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}
+      >
+        <Input
+          testID="keyword-input"
+          value={keywordDraft()}
+          placeholder="搜索文件名"
+          submitBehavior="submit"
+          onChange={(event) => onKeywordChange(event.value)}
+          onSubmit={() => void reload({ ...filter(), keyword: keywordDraft() })}
+          style={{ width: 180 }}
+        />
+        <Input
+          testID="date-from"
+          value={fromDraft()}
+          placeholder="起始 2023-01-01"
+          submitBehavior="submit"
+          onChange={(event) => fromDraft.set(event.value)}
+          onSubmit={applyDates}
+          style={{ width: 150 }}
+        />
+        <Input
+          testID="date-to"
+          value={toDraft()}
+          placeholder="结束 2023-12-31"
+          submitBehavior="submit"
+          onChange={(event) => toDraft.set(event.value)}
+          onSubmit={applyDates}
+          style={{ width: 150 }}
+        />
+        <Button
+          testID="folder-toggle"
+          size="sm"
+          variant="secondary"
+          onPress={() => panel.set(panel() === "folder" ? "none" : "folder")}
+        >
+          {folderLabel()}
+        </Button>
+        <If when={tags().length > 0}>
+          <Button
+            testID="tag-toggle"
+            size="sm"
+            variant="secondary"
+            onPress={() => panel.set(panel() === "tags" ? "none" : "tags")}
+          >
+            {filter().tagIds.length > 0 ? `标签 (${filter().tagIds.length})` : "标签"}
+          </Button>
+        </If>
+        <View style={{ flex: 1 }} />
+        <If when={hasConditions(filter())}>
+          <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
+            清空
+          </Button>
+        </If>
+      </View>
+
+      <If when={panel() === "folder"}>
+        <View
+          testID="folder-panel"
+          class="border-b border-border"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6 }}
+        >
+          {folders().map((folder) => (
+            <Button
+              testID={`folder-chip-${folder.id}`}
+              size="sm"
+              variant={filter().folderId === folder.id ? "default" : "secondary"}
+              onPress={() => toggleFolder(folder.id)}
+            >
+              {folder.name}
+            </Button>
+          ))}
+        </View>
+      </If>
+
+      <If when={panel() === "tags"}>
+        <View
+          testID="tag-panel"
+          class="border-b border-border"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6 }}
+        >
+          {tags().map((tag) => (
+            <Button
+              testID={`tag-chip-${tag.id}`}
+              size="sm"
+              variant={filter().tagIds.includes(tag.id) ? "default" : "secondary"}
+              onPress={() => toggleTag(tag.id)}
+            >
+              {tag.name}
+            </Button>
+          ))}
+        </View>
+      </If>
 
       <View style={{ flex: 1, flexDirection: "row" }}>
         <View
@@ -485,12 +691,13 @@ export function Library(props: {
           <If when={total() === 0 && !loading() && errorText() === ""}>
             <View style={{ position: "absolute", top: 80, left: 0, right: 0, alignItems: "center" }}>
               <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-                这个库里没有照片
+                {hasConditions(filter()) ? "没有符合筛选条件的照片" : "这个库里没有照片"}
               </Text>
             </View>
           </If>
         </View>
 
+        <If when={!keywordMode()}>
         <View
           testID="timeline-axis"
           style={{ width: 56, borderLeftWidth: 1, paddingVertical: 4 }}
@@ -528,6 +735,7 @@ export function Library(props: {
             </View>
           ))}
         </View>
+        </If>
       </View>
 
       <If when={axisPreview() !== ""}>

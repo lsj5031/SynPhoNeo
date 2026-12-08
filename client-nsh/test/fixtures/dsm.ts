@@ -1,12 +1,18 @@
 // DSM stubs for the acceptance pipeline: one entry per endpoint the client uses,
 // answered from test/fixtures/*.json. The shapes there follow the real NAS
-// responses (API_MAP.md / PRD §8.3); the values are fixtures — no real address,
-// account, sid or did lives in this directory.
+// responses (API_MAP.md / PRD §8.3, refreshed by docs/api-probe.md); the values are
+// fixtures — no real address, account, sid or did lives in this directory.
 //
 // `open(entry, { network })` is NSH's stub layer for fetch (see
-// https://nsh.dev/docs/testing-and-trace, "Stubbing the network"); `app.fake()`
-// is for native modules, not for HTTP, so the network option is what a DSM call
-// is stubbed with.
+// https://nsh.dev/docs/testing-and-trace, "Stubbing the network"); `app.fake()` is
+// for native modules, not for HTTP, so the network option is what a DSM call is
+// stubbed with.
+//
+// The filter parameters here are the real ones (docs/api-probe.md): `time` as
+// `[{"start_time","end_time"}]`, `folder_filter` and `general_tag` as JSON arrays,
+// and a keyword on `SYNO.Foto.Search.Search`. Items get their taken time from the
+// same month buckets the timeline reports, so a date filter and the month sections
+// agree the way they do on the NAS.
 
 import authSuccess from "./auth-success.json";
 import REAL_BUCKETS from "./timeline-buckets.json";
@@ -27,6 +33,16 @@ export const ENDPOINT = `POST ${FIXTURE_ORIGIN}/webapi/entry.cgi*`;
 /** The code the stub accepts, and the one a test types. */
 export const OTP_CODE = "123456";
 export const WRONG_OTP_CODE = "000000";
+
+/** The three folders the stub reports; every third item is in one of them. */
+export const FOLDERS = [
+  { id: 101, name: "家庭照片" },
+  { id: 102, name: "旅行" },
+  { id: 103, name: "截图" },
+] as const;
+
+/** The one general tag the stub reports; every fifth item carries it. */
+export const TAG = { id: 201, name: "家人" } as const;
 
 export type AuthScenario =
   /** No code yet → 403, then the code is required. */
@@ -52,33 +68,37 @@ export interface StubOptions {
   expire?: boolean;
 }
 
-/** `Browse.Timeline get`: day entries inside page chunks, as the real NAS sends them. */
-function timelineBody(buckets: readonly { year: number; month: number; count: number }[]) {
-  const days = buckets.map((bucket) => ({
-    year: bucket.year,
-    month: bucket.month,
-    day: 1,
-    item_count: bucket.count,
-  }));
-  return { success: true, data: { section: [{ limit: days.length, list: days }] } };
-}
+type Bucket = { year: number; month: number; count: number };
 
 interface StubRequest {
   body?: string | null;
 }
 
+/** Every item's taken time, derived from the month buckets (descending months). */
+function itemTimes(buckets: readonly Bucket[], total: number): number[] {
+  const times: number[] = [];
+  for (const bucket of buckets) {
+    for (let i = 0; i < bucket.count && times.length < total; i++) {
+      times.push(Math.floor(Date.UTC(bucket.year, bucket.month - 1, 1 + (i % 27), 12) / 1000));
+    }
+  }
+  while (times.length < total) times.push(times[times.length - 1] ?? 1_700_000_000);
+  return times;
+}
+
 /** One Browse.Item row, in the shape of test/fixtures/browse-item-list.json. */
-function itemRow(index: number) {
+function itemRow(index: number, time: number) {
   const unit = 900000 + index;
   return {
     id: 800000 + index,
     filename: `IMG_${String(index + 1).padStart(5, "0")}.jpg`,
     type: "photo",
-    time: 1_700_000_000 - index * 3600,
+    time,
+    folder_id: FOLDERS[index % FOLDERS.length].id,
     additional: {
       thumbnail: {
         unit_id: unit,
-        cache_key: `${unit}_${1_700_000_000 - index * 3600}`,
+        cache_key: `${unit}_${time}`,
         sm: "ready",
         m: "ready",
         xl: "ready",
@@ -91,9 +111,97 @@ function itemRow(index: number) {
 
 /** A page of the list; ids and times follow the fixture row's shape. */
 export function itemPage(offset: number, limit: number, total: number) {
+  const times = itemTimes(REAL_BUCKETS.months, total);
   const list = [];
-  for (let i = offset; i < Math.min(total, offset + limit); i++) list.push(itemRow(i));
+  for (let i = offset; i < Math.min(total, offset + limit); i++) list.push(itemRow(i, times[i]));
   return list;
+}
+
+interface StubFilter {
+  from?: number;
+  to?: number;
+  folderId?: number;
+  tagIds: number[];
+  keyword: string;
+}
+
+function parseJsonArray(value: string | null): unknown[] {
+  if (value === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseFilter(params: URLSearchParams): StubFilter {
+  const range = parseJsonArray(params.get("time"))[0] as
+    | { start_time?: unknown; end_time?: unknown }
+    | undefined;
+  const folder = parseJsonArray(params.get("folder_filter"))[0];
+  const tags = parseJsonArray(params.get("general_tag")).filter(
+    (entry): entry is number => typeof entry === "number",
+  );
+  return {
+    from: typeof range?.start_time === "number" ? range.start_time : undefined,
+    to: typeof range?.end_time === "number" ? range.end_time : undefined,
+    folderId: typeof folder === "number" ? folder : undefined,
+    tagIds: tags,
+    keyword: (params.get("keyword") ?? "").trim().toLowerCase(),
+  };
+}
+
+function matches(index: number, time: number, filter: StubFilter): boolean {
+  if (filter.from !== undefined && time < filter.from) return false;
+  if (filter.to !== undefined && time > filter.to) return false;
+  if (filter.folderId !== undefined && FOLDERS[index % FOLDERS.length].id !== filter.folderId) return false;
+  if (filter.tagIds.length > 0) {
+    const tagId = index % 5 === 0 ? TAG.id : null;
+    if (tagId === null || !filter.tagIds.includes(tagId)) return false;
+  }
+  if (filter.keyword !== "") {
+    const name = `img_${String(index + 1).padStart(5, "0")}.jpg`;
+    if (!name.includes(filter.keyword)) return false;
+  }
+  return true;
+}
+
+/** The item indices this request covers, in library order. */
+function matching(times: readonly number[], filter: StubFilter): number[] {
+  const out: number[] = [];
+  for (let index = 0; index < times.length; index++) {
+    if (matches(index, times[index], filter)) out.push(index);
+  }
+  return out;
+}
+
+/** A filtered timeline: the months the matching items fall into, with their counts. */
+function filteredTimeline(times: readonly number[], indices: readonly number[]) {
+  const months = new Map<string, { year: number; month: number; count: number }>();
+  for (const index of indices) {
+    const date = new Date(times[index] * 1000);
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth() + 1;
+    const key = `${year}-${month}`;
+    const known = months.get(key);
+    if (known === undefined) months.set(key, { year, month, count: 1 });
+    else known.count += 1;
+  }
+  const ordered = [...months.values()].sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month));
+  const days = ordered.map((month) => ({ ...month, day: 1, item_count: month.count }));
+  return { success: true, data: { section: [{ limit: days.length, list: days }] } };
+}
+
+/** `Browse.Timeline get`: day entries inside page chunks, as the real NAS sends them. */
+function timelineBody(buckets: readonly Bucket[]) {
+  const days = buckets.map((bucket) => ({
+    year: bucket.year,
+    month: bucket.month,
+    day: 1,
+    item_count: bucket.count,
+  }));
+  return { success: true, data: { section: [{ limit: days.length, list: days }] } };
 }
 
 function body() {
@@ -101,12 +209,14 @@ function body() {
 }
 
 /**
- * The four endpoints the client talks to. A handler may answer by request, so a
- * test can drive the multi-step flows (403 → code → sid) without a real NAS.
+ * Every endpoint the client talks to. A handler may answer by request, so a test
+ * can drive the multi-step flows (403 → code → sid) without a real NAS.
  */
 export function dsmRoutes(options: StubOptions = {}) {
   const scenario = options.auth ?? "otp";
   const total = options.total ?? 20_000;
+  const buckets = options.buckets ?? REAL_BUCKETS.months;
+  const times = itemTimes(buckets, total);
 
   return {
     [ENDPOINT]: (request: StubRequest) => {
@@ -135,22 +245,97 @@ export function dsmRoutes(options: StubOptions = {}) {
       }
       if (options.expire === true) return { body: sessionExpired };
 
-      if (api === "SYNO.Foto.Browse.Timeline") {
-        return { body: timelineBody(options.buckets ?? REAL_BUCKETS.months) };
+      if (api === "SYNO.Foto.Browse.Folder" && method === "list") {
+        return {
+          body: {
+            success: true,
+            data: {
+              list: FOLDERS.map((folder) => ({
+                id: folder.id,
+                name: folder.name,
+                item_count: times.filter((_, index) => index % FOLDERS.length === FOLDERS.indexOf(folder)).length,
+              })),
+            },
+          },
+        };
       }
 
-      if (api === "SYNO.Foto.Browse.Item" && method === "count") {
-        return { body: { success: true, data: { ...browseCount.data, count: total } } };
+      if (api === "SYNO.Foto.Browse.GeneralTag" && method === "list") {
+        return { body: { success: true, data: { list: [{ id: TAG.id, name: TAG.name }] } } };
       }
-      if (api === "SYNO.Foto.Browse.Item" && method === "list") {
-        const offset = Number(params.get("offset") ?? 0);
-        const limit = Number(params.get("limit") ?? 120);
-        return { body: { success: true, data: { list: itemPage(offset, limit, total) } } };
+
+      if (api === "SYNO.Foto.Search.Filter" && method === "list") {
+        return {
+          body: {
+            success: true,
+            data: {
+              general_tag: [{ id: TAG.id, name: TAG.name }],
+              person: [],
+              camera: [],
+              lens: [],
+              rating: [],
+            },
+          },
+        };
+      }
+
+      if (api === "SYNO.Foto.Search.Search") {
+        const filter = parseFilter(params);
+        const found = matching(times, { ...filter, from: undefined, to: undefined, folderId: undefined, tagIds: [] });
+        if (method === "count_item") return { body: { success: true, data: { count: found.length } } };
+        if (method === "list_item") {
+          const offset = Number(params.get("offset") ?? 0);
+          const limit = Number(params.get("limit") ?? 120);
+          const page = found.slice(offset, offset + limit).map((index) => itemRow(index, times[index]));
+          return { body: { success: true, data: { list: page } } };
+        }
+        return { body: auth403 };
+      }
+
+      if (api === "SYNO.Foto.Browse.Timeline") {
+        const filter = parseFilter(params);
+        const narrowed =
+          filter.from !== undefined ||
+          filter.to !== undefined ||
+          filter.folderId !== undefined ||
+          filter.tagIds.length > 0;
+        if (!narrowed) return { body: timelineBody(buckets) };
+        const found = matching(times, { ...filter, keyword: "" });
+        return { body: filteredTimeline(times, found) };
+      }
+
+      if (api === "SYNO.Foto.Browse.Item") {
+        const filter = parseFilter(params);
+        const narrowed =
+          filter.from !== undefined ||
+          filter.to !== undefined ||
+          filter.folderId !== undefined ||
+          filter.tagIds.length > 0;
+        const found = matching(times, { ...filter, keyword: "" });
+        if (method === "count" || method === "count_with_filter") {
+          return {
+            body: { success: true, data: { ...browseCount.data, count: narrowed ? found.length : total } },
+          };
+        }
+        if (method === "list" || method === "list_with_filter") {
+          const offset = Number(params.get("offset") ?? 0);
+          const limit = Number(params.get("limit") ?? 120);
+          const indices = narrowed ? found.slice(offset, offset + limit) : rangeOf(offset, limit, total);
+          return {
+            body: { success: true, data: { list: indices.map((index) => itemRow(index, times[index])) } },
+          };
+        }
       }
 
       return { body: auth403 };
     },
   };
+}
+
+function rangeOf(offset: number, limit: number, total: number): number[] {
+  const out: number[] = [];
+  for (let index = offset; index < Math.min(total, offset + limit); index++) out.push(index);
+  return out;
 }
 
 /** The list requests the app made, as the offsets it asked for. */
@@ -164,6 +349,13 @@ export function listOffsets(requests: { body?: string | null }[]): number[] {
 /** The login requests the app made (not the heartbeat, not the list). */
 export function loginRequests(requests: { body?: string | null }[]) {
   return requests.filter((request) => (request.body ?? "").includes("SYNO.API.Auth"));
+}
+
+/** The param a request carried, if any (for asserting what the bar sent). */
+export function paramOf(requests: { body?: string | null }[], api: string, name: string): string | undefined {
+  const request = requests.find((entry) => (entry.body ?? "").includes(api) && (entry.body ?? "").includes(`${name}=`));
+  if (request === undefined) return undefined;
+  return new URLSearchParams(request.body ?? "").get(name) ?? undefined;
 }
 
 export const AUTH_ERROR_FIXTURES = { auth400, auth401, auth402, auth403, auth404, auth406 };

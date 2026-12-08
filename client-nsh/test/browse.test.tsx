@@ -21,7 +21,9 @@ test("first page of 120, then the viewer's arrows and Escape", async () => {
   expect(listOffsets(app.requests())).toEqual([0]);
 
   // The list request carries the parameters the Web version sends.
-  const list = app.requests().find((request) => (request.body ?? "").includes("method=list"));
+  const list = app.requests().find(
+    (request) => (request.body ?? "").includes("SYNO.Foto.Browse.Item") && (request.body ?? "").includes("method=list"),
+  );
   expect(list?.body).toContain("sort_by=takentime");
   expect(list?.body).toContain("sort_direction=desc");
   expect(list?.body).toContain("limit=120");

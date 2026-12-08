@@ -4,6 +4,13 @@
 // Only the transport (fetch instead of the pooled DSM client) and the session store differ.
 
 import type { NasConfig } from "./config";
+import {
+  filterParams,
+  NO_FILTER,
+  type FolderNode,
+  type PhotoFilter,
+  type TagNode,
+} from "./filter";
 
 const ENTRY = "/webapi/entry.cgi";
 const AUTH_API = "SYNO.API.Auth";
@@ -11,6 +18,9 @@ const AUTH_API = "SYNO.API.Auth";
 const AUTH_VERSION = 6;
 const ITEM_VERSION = 7;
 const TIMELINE_VERSION = 6;
+const SEARCH_VERSION = 7;
+const FOLDER_VERSION = 2;
+const TAG_VERSION = 2;
 const THUMB_VERSION = 2;
 const USER_INFO_VERSION = 1;
 const DEVICE_NAME = "SynPhoNeo";
@@ -265,10 +275,13 @@ export class SynologyPhotos {
    * page chunks (`data.section[].list[]`), so they are flattened, deduped by day
    * and summed per month — the gateway's mapping (gateway/src/mapping/buckets.ts).
    */
-  async buckets(): Promise<MonthBucket[]> {
-    const data = (await this.request("SYNO.Foto.Browse.Timeline", TIMELINE_VERSION, "get", {
+  async buckets(filter: PhotoFilter = NO_FILTER): Promise<MonthBucket[]> {
+    const extra = filterParams(filter);
+    const method = Object.keys(extra).length > 0 ? "get_with_filter" : "get";
+    const data = (await this.request("SYNO.Foto.Browse.Timeline", TIMELINE_VERSION, method, {
       offset: "0",
       limit: "10000",
+      ...extra,
     })) as { section?: unknown } | null;
 
     const sections = (data ?? {}).section;
@@ -296,25 +309,88 @@ export class SynologyPhotos {
     return [...months.values()].sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month));
   }
 
-  async count(): Promise<number> {
-    const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, "count", {})) as
+  async count(filter: PhotoFilter = NO_FILTER): Promise<number> {
+    const extra = filterParams(filter);
+    const method = Object.keys(extra).length > 0 ? "count_with_filter" : "count";
+    const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, method, extra)) as
       | { count?: unknown }
       | null;
     return asNumber((data ?? {}).count) ?? 0;
   }
 
-  async page(offset: number, limit: number): Promise<PhotoItem[]> {
-    const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, "list", {
+  async page(offset: number, limit: number, filter: PhotoFilter = NO_FILTER): Promise<PhotoItem[]> {
+    const extra = filterParams(filter);
+    const method = Object.keys(extra).length > 0 ? "list_with_filter" : "list";
+    const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, method, {
       offset: String(offset),
       limit: String(limit),
       sort_by: "takentime",
       sort_direction: "desc",
       additional: JSON.stringify(PAGE_ADDITIONAL),
+      ...extra,
     })) as { list?: unknown } | null;
 
     const list = (data ?? {}).list;
     if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的列表格式不对");
     return list.map(mapRow);
+  }
+
+  /** Keyword mode is a different API, and it is slow (2–5 s on the real NAS). */
+  async searchCount(keyword: string): Promise<number> {
+    const data = (await this.request("SYNO.Foto.Search.Search", SEARCH_VERSION, "count_item", {
+      keyword: keyword.trim(),
+    })) as { count?: unknown } | null;
+    return asNumber((data ?? {}).count) ?? 0;
+  }
+
+  async searchPage(offset: number, limit: number, keyword: string): Promise<PhotoItem[]> {
+    const data = (await this.request("SYNO.Foto.Search.Search", SEARCH_VERSION, "list_item", {
+      keyword: keyword.trim(),
+      offset: String(offset),
+      limit: String(limit),
+      additional: JSON.stringify(PAGE_ADDITIONAL),
+    })) as { list?: unknown } | null;
+
+    const list = (data ?? {}).list;
+    if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的搜索结果格式不对");
+    return list.map(mapRow);
+  }
+
+  /** Top-level folders, for the folder filter (the NAS reads a filter recursively). */
+  async folders(parentId = 0): Promise<FolderNode[]> {
+    const data = (await this.request("SYNO.Foto.Browse.Folder", FOLDER_VERSION, "list", {
+      id: String(parentId),
+      offset: "0",
+      limit: "200",
+    })) as { list?: unknown } | null;
+
+    const list = (data ?? {}).list;
+    if (!Array.isArray(list)) return [];
+    const nodes: FolderNode[] = [];
+    for (const entry of list as { id?: unknown; name?: unknown; item_count?: unknown }[]) {
+      const id = asNumber(entry?.id);
+      if (id === undefined) continue;
+      nodes.push({ id, name: asString(entry?.name), itemCount: asNumber(entry?.item_count) ?? 0 });
+    }
+    return nodes;
+  }
+
+  /** General tags, for the tag filter. Empty on a library nobody tagged. */
+  async tags(): Promise<TagNode[]> {
+    const data = (await this.request("SYNO.Foto.Browse.GeneralTag", TAG_VERSION, "list", {
+      offset: "0",
+      limit: "100",
+    })) as { list?: unknown } | null;
+
+    const list = (data ?? {}).list;
+    if (!Array.isArray(list)) return [];
+    const tags: TagNode[] = [];
+    for (const entry of list as { id?: unknown; name?: unknown }[]) {
+      const id = asNumber(entry?.id);
+      if (id === undefined) continue;
+      tags.push({ id, name: asString(entry?.name) });
+    }
+    return tags;
   }
 
   /** One JSON call. 119 and Auth codes are mapped exactly as `errorForNasCode` maps them. */

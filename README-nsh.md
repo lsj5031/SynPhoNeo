@@ -119,6 +119,12 @@ cp nas.config.example.json nas.config.json
 `list` **没有**按月/按日聚合的参数，所以月份分布走 `Browse.Timeline`，客户端自己按月求和。数字见
 `docs/perf.md` 第六节。
 
+筛选与搜索的维度也在这台真机上逐个试过（`client-nsh/docs/api-probe.md` 是完整记录）：日期区间
+（2023-01 → 334）、文件夹递归（`/2017` → 300）、相机（佳能 → 4,057）、评分、类型都**真的过滤**；
+`time_start`/`time_end` 两个标量写法被静默忽略；相册的 `album_id` 也被静默忽略且没有相册条目接口
+（错误 103）——所以相册维度做不了；标签与人物维度存在但本库没有数据；关键词走
+`SYNO.Foto.Search.Search`，能用但慢（count 2.9–4.7 s）。
+
 还没验证的：`did` 真正免掉验证码这一步需要再输一次密码才能观察（配方里带 did 的登录依然要 `passwd`，
 `did` 只免 OTP），所以留作待验证；时间线的 sticky 条与拖动、灯箱、错误重试也还没在真机窗口里人工走过
 （自动测试跑的是打桩数据）。
@@ -143,6 +149,7 @@ cp nas.config.example.json nas.config.json
 ## 文档
 
 - [`docs/parity.md`](client-nsh/docs/parity.md)：和 Web 版逐项对齐，含可判定的验收标准。
+- [`docs/api-probe.md`](client-nsh/docs/api-probe.md)：真机上的筛选/搜索维度探测（参数名、是否真过滤、为什么做不了）。
 - [`docs/perf.md`](client-nsh/docs/perf.md)：`--trace` 量出来的性能基线（标明打桩还是真机）。
 - [`docs/real-nas-smoke.md`](client-nsh/docs/real-nas-smoke.md)：真 NAS 冒烟清单与判成功标准。
 - [`docs/references.md`](client-nsh/docs/references.md)：参考实现与许可分档。
@@ -202,11 +209,14 @@ cp nas.config.example.json nas.config.json
 - 列表 + 缩略图网格：`SYNO.Foto.Browse.Item` 分页（默认 120/页），自己写的虚拟滚动只建视口 ±3 行的
   格子，滚动到哪就取哪一页，不会一次拉几万张（20,067 张滚到底再回顶不空白、不跳位，见
   `test/timeline.test.tsx`）。
+- 筛选与搜索：顶部一条筛选栏，日期区间、文件夹、标签可以叠（真机上是 AND，count 与时间线的桶一起重算），
+  再加一个关键词框（独占，单独走 `Search.Search`，输入即显示“搜索中…”）。相册不做，理由在
+  `docs/api-probe.md` 第五节。
 - 全屏查看：点任意一张铺满窗口，`←`/`→` 切换（并预取相邻一张的 xl 缩略图），`Esc` 退出。
 - 深浅色：跟随系统（`colorScheme()` 读到 `light`，shadcn-nsh 主题层据此切 light/dark 调色板）。
 
-没做的（按约定不在这一段范围内）：上传、相册管理、搜索/筛选、视频播放、文件夹视图、
-共享空间切换。都还是只读。
+没做的（按约定不在这一段范围内）：上传、相册管理（筛选相册也不行，见 `docs/api-probe.md`）、视频播放、
+文件夹视图、共享空间切换、人物/相机/镜头/评分/类型筛选。都还是只读。
 
 ## 下次该做什么
 
