@@ -106,6 +106,16 @@ export const FACET_TYPES = [
   { id: 1, name: "video", count: 20 },
 ] as const;
 
+/**
+ * The albums `Browse.Album list` reports, in the probed shape (docs/api-probe.md §11):
+ * a name, the NAS's own `item_count`, and a cover thumbnail with its own unit id.
+ */
+export const ALBUMS = [
+  { id: 8, name: "Big Fur and Little Fur", itemCount: 199, coverUnitId: 236872 },
+  { id: 7, name: "v", itemCount: 8, coverUnitId: 236873 },
+  { id: 1, name: "Z5 selected", itemCount: 779, coverUnitId: 236874 },
+] as const;
+
 /** Which items are videos: by default every 12th from index 6, or exactly N spread out. */
 function videoPlan(total: number, count?: number): ReadonlySet<number> {
   const set = new Set<number>();
@@ -506,6 +516,32 @@ export function dsmRoutes(options: StubOptions = {}) {
 
       if (api === "SYNO.Foto.Browse.GeneralTag" && method === "list") {
         return { body: { success: true, data: { list: [{ id: TAG.id, name: TAG.name }] } } };
+      }
+
+      if (api === "SYNO.Foto.Browse.Album" && method === "list") {
+        return {
+          body: {
+            success: true,
+            data: {
+              list: ALBUMS.map((album) => ({
+                id: album.id,
+                name: album.name,
+                item_count: album.itemCount,
+                type: "normal",
+                shared: false,
+                additional: {
+                  thumbnail: {
+                    unit_id: album.coverUnitId,
+                    cache_key: `${album.coverUnitId}_cover`,
+                    sm: "ready",
+                    m: "ready",
+                    xl: "ready",
+                  },
+                },
+              })),
+            },
+          },
+        };
       }
 
       if (api === "SYNO.Foto.Search.Filter" && method === "list") {

@@ -401,3 +401,67 @@ open('SynPhoNeo.exe','rb').read() → subsystem = 2   # 2 = IMAGE_SUBSYSTEM_WIND
 ```
 
 （1282×890 是 1280×860 的内容区加窗口边框。）下次启动从这里恢复。
+
+## 13. 相册：列表有，相册里的照片没有（2026-12-09 复探）
+
+上一轮（§2 表格）只测了 `album_id` 作为**筛选参数**被忽略，结论写成「相册维度做不了」。这一轮把相册本身
+当对象又探了一次，结论更细：**相册能列出来，列不出里面有什么**。
+
+### 13.1 列表
+
+`SYNO.Foto.Browse.Album` v5 `list`，参数 `offset=0&limit=100&additional=["thumbnail"]` →
+`success: true`，`data.list` 里 **3 个相册**（本账号）。每行的字段：
+
+```
+additional, cant_migrate_condition, condition, create_time, end_time, freeze_album,
+id, item_count, name, owner_user_id, passphrase, shared, sort_by, sort_direction,
+start_time, temporary_shared, type, version
+```
+
+- `item_count` 是 NAS 自己数好的（199 / 8 / 779），不需要客户端再 `count`。
+- `type` 这三个都是 `"normal"`；条件相册在本库没有，`ConditionAlbum get` 回 `{list: []}`。
+- `additional.thumbnail` = `{cache_key, m, preview, sm, unit_id, xl}`，和照片的缩略图字段同形
+  （`preview` 在这三个上是 `"broken"`，不影响 `m` / `xl`）。
+- 行里带 `passphrase`（共享相册的密码）——**客户端不读、不存、不显示这个字段**。
+
+### 13.2 相册封面
+
+封面走**照片同一个缩略图接口**，`type=unit` 而不是 `type=album`：
+
+| URL 形状 | 结果 |
+| --- | --- |
+| `SYNO.Foto.Thumbnail get &id=<cover unit_id>&cache_key=…&type=unit&size=m` | **HTTP 200 `image/jpeg`**，65,355 B，2,035 ms（冷） |
+| 同上 `size=xl` | HTTP 200 `image/jpeg`，956,492 B，119 ms |
+| 同上 `type=album`（两种 size） | **HTTP 404 `text/html`** —— 这个拼写在这台 DSM 上不存在 |
+
+### 13.3 相册内的照片：没有方法
+
+对 v1…v5 逐个试，返回值只有两类：成功但是元数据、或者「方法不存在」：
+
+| 调用 | v1–v5 结果 |
+| --- | --- |
+| `Browse.Album list_item` | **103 接口方法不存在**（每个版本都是） |
+| `Browse.NormalAlbum list_item` | **103** |
+| `Browse.ConditionAlbum list_item` | **103** |
+| `Browse.Album get` | 成功，`data.list` 里就是 13.1 的那一行（没有 item 列表） |
+| `Browse.NormalAlbum get` | 同上 |
+| `Browse.ConditionAlbum get` | 成功，`{list: []}` |
+
+再试把相册当筛选条件（`Browse.Item count_with_filter`，全库 **87,733**）：
+
+| 参数 | count | 判定 |
+| --- | --- | --- |
+| `album_filter=[8]` | 87,733 | 静默忽略 |
+| `album=[8]` | 87,733 | 静默忽略 |
+| `id=[8]` | 87,733 | 静默忽略（`id` 在这条路径上是照片 id，不是相册 id） |
+| `album_id=[8]` | 请求 20 s 超时，未再试 | 前三种足以判定忽略；`Browse.Timeline` 的 `get_with_filter` 也同样忽略 |
+
+`SYNO.API.Info query=all` 里与相册有关的只有 `Browse.Album`(5)、`Browse.NormalAlbum`(4)、
+`Browse.ConditionAlbum`(4)，**没有任何 item 级的相册接口**。
+
+### 13.4 结论
+
+- 相册视图：**能做**——名字、张数、封面都是真数据（`album-<id>` / `album-cover-<id>`）。
+- 点进相册看照片：**做不了**——没有「列相册内容」的方法，筛选参数也被忽略。客户端因此不画假网格，
+  明说原因，并给一个「在 NAS 网页版里打开」的出路。
+- 要真做相册内浏览，只能等 DSM 侧出现对应方法，或者改由网关去抓网页版接口（不在这一轮范围）。

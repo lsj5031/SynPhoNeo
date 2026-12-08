@@ -255,6 +255,25 @@ export function sectionAtRatio(
   return yearSections[0];
 }
 
+/**
+ * How far one line of a mouse wheel scrolls the grid, in points.
+ *
+ * The platform already does the hard part: a touchpad's `PixelDelta` is points and
+ * scrolls as it is, and a mouse notch's `LineDelta` is multiplied by this number (on
+ * Windows a notch is three lines). What it cannot know is how tall a row of this grid
+ * is — its own default of 16 pt a line is 48 pt a notch, about a tenth of a window at
+ * 200% scaling, which is the "crawling" the wheel had.
+ *
+ * One notch here is one row, or a third of the viewport when a row is shorter than
+ * that — so a notch always moves a visible amount, and the same amount in rows at any
+ * display scaling, because both numbers are in points and the row is built from them.
+ */
+export function wheelLineHeight(tile: number, viewport: number): number {
+  const row = Math.max(1, tile + 8);
+  const notch = Math.max(row, viewport / 3);
+  return Math.round(Math.min(400, Math.max(12, notch / 3)));
+}
+
 /** The row of a section's first photo, for the axis to scroll to. */
 export function firstPhotoRowOfSection(
   rows: readonly TimelineRow[],

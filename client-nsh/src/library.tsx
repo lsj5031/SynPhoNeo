@@ -69,8 +69,20 @@ import {
   type RememberStore,
 } from "./remember";
 import { datedOf, identityOf, mergeFrom, structureFrom, type MonthStore, type MonthStructure } from "./months";
+import {
+  cameraKey,
+  collapseGroups,
+  FACET_COLLAPSE,
+  filterFacets,
+  groupedFacets,
+  lensKey,
+  sortFacets,
+  typeKey,
+  type FacetSort,
+  type FacetStore,
+} from "./facets";
 import { formatCount, messageOf, startedAt } from "./shared";
-import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem, type ThumbSize } from "./synology";
+import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, albumCoverUrl, type AlbumNode, type PhotoItem, type ThumbSize } from "./synology";
 import type { ThumbService } from "./thumbs";
 import {
   bucketsOfItems,
@@ -82,6 +94,7 @@ import {
   rowStarts,
   sectionAtRatio,
   yearSpans,
+  wheelLineHeight,
   type TimelineRow,
   type TimelineSection,
 } from "./timeline";
@@ -94,6 +107,8 @@ const STICKY_HEIGHT = 30;
 const HEADER_HEIGHT = 34;
 /** Rows kept loaded beyond the viewport, above and below. */
 const OVERSCAN_ROWS = 3;
+/** How far the lightbox zooms in, in multiples of the photo shown whole. */
+const MAX_ZOOM = 5;
 
 /** A length as the grid badge and the player show it: `7:03`, `1:02:03`. */
 function durationText(seconds: number): string {
@@ -183,6 +198,8 @@ export function Library(props: {
   thumbs?: ThumbService;
   /** The month structure the last run wrote, so a cold start does not count again. */
   months?: MonthStore;
+  /** The camera / lens / type options and counts the last run wrote. */
+  facets?: FacetStore;
 }) {
   const sections = signal<TimelineSection[]>([]);
   const rows = signal<TimelineRow[]>([]);
@@ -204,6 +221,25 @@ export function Library(props: {
   const searching = signal(false);
   const tags = signal<TagNode[]>([]);
   const panel = signal<"none" | "folder" | "tags" | "camera" | "lens" | "type">("none");
+  /** 时间线 or 相册: the two things the middle of the window can be. */
+  const view = signal<"timeline" | "albums">("timeline");
+  const albums = signal<AlbumNode[]>([]);
+  const albumsLoading = signal(false);
+  const albumsLoaded = signal(false);
+  const albumError = signal("");
+  /** The album whose detail is open; this DSM cannot list what is inside one. */
+  const albumOpen = signal<number | null>(null);
+  const albumWebError = signal("");
+  /** The lightbox's zoom: 1 shows the photo whole, up to MAX_ZOOM. */
+  const viewerZoom = signal(1);
+  /** Why the `<Image>` itself refused the source (no cache, a dead URL). */
+  const viewerImageError = signal("");
+  /** How the facet panel orders and searches; the counts still decide the groups. */
+  const facetSort = signal<FacetSort>("count");
+  const facetQuery = signal("");
+  const facetExpanded = signal(false);
+  /** When the facet snapshot on screen was written, 0 when there is none. */
+  const facetCachedAt = signal(0);
   // The camera / lens / type facets; options carry no counts, so each one is
   // counted once per session (`facetCounts`) with its own count_with_filter.
   const cameras = signal<FacetNode[]>([]);
@@ -256,6 +292,13 @@ export function Library(props: {
   const countingFacets = new Set<string>();
   /** The tree seeds itself once per session, not once per open. */
   let treeSeeded = false;
+  /** The facet snapshot is read once per session, not once per panel open. */
+  let facetSeeded = false;
+  /** The photo the zoom belongs to, so stepping resets it once. */
+  let zoomFor: number | null = null;
+  /** When this photo opened, and the one whose `xl` arrival was already logged. */
+  let viewerOpenedAt = 0;
+  let viewerCounted: number | null = null;
   const gridWidth = signal(1200);
   const firstThumbAt = signal(0);
   // The grid is its own virtual list: these three say which rows exist right now.
@@ -337,26 +380,65 @@ export function Library(props: {
   });
   const treeRowsNow = computed(() => visibleTreeRows(treeChildren(), treeExpanded()));
 
-  /** Count cache keys: a lens is counted inside the camera that was chosen. */
-  function cameraKey(id: number): string {
-    return `camera:${id}`;
-  }
-  function lensKey(id: number, cameraId?: number): string {
-    return `lens:${id}@${cameraId ?? 0}`;
-  }
-  function typeKey(id: number): string {
-    return `type:${id}`;
-  }
-  function facetCountText(key: string): string {
-    const value = facetCounts()[key];
-    return value === undefined ? "…" : formatCount(value);
-  }
   /** The NAS names the type facet `photo` / `video`; the bar says what people say. */
   function typeName(node: FacetNode): string {
     if (node.id === 0) return "照片";
     if (node.id === 1) return "视频";
     return node.name;
   }
+  function facetCountText(key: string): string {
+    const value = facetCounts()[key];
+    return value === undefined ? "…" : formatCount(value);
+  }
+
+  /**
+   * The open facet panel's options: the chosen one kept out (it is drawn pinned above),
+   * the rest searched, sorted, grouped by brand and collapsed to eight.
+   */
+  const facetPanel = computed(() => {
+    const kind = panel();
+    const chosen =
+      kind === "camera" ? filter().cameraId : kind === "lens" ? filter().lensId : filter().itemType;
+    const nodes = kind === "camera" ? cameras() : kind === "lens" ? lenses() : kind === "type" ? types() : [];
+    const counts = facetCounts();
+    const keyOf =
+      kind === "lens"
+        ? (node: FacetNode) => lensKey(node.id, filter().cameraId)
+        : kind === "camera"
+          ? (node: FacetNode) => cameraKey(node.id)
+          : (node: FacetNode) => typeKey(node.id);
+    const searched = filterFacets(nodes, facetQuery());
+    const rest = searched.filter((node) => node.id !== chosen);
+    const groups =
+      kind === "type" || kind === "none"
+        ? [{ title: "", items: sortFacets(rest, counts, keyOf, facetSort()) }]
+        : groupedFacets(rest, counts, keyOf, facetSort());
+    const limited = collapseGroups(groups, FACET_COLLAPSE, facetExpanded());
+    return {
+      kind,
+      keyOf,
+      groups: limited.groups,
+      hidden: limited.hidden,
+      chosen: searched.find((node) => node.id === chosen),
+      empty: nodes.length === 0,
+    };
+  });
+
+  /** «上次 3 分钟前»: how old the facet snapshot on screen is. */
+  const facetAgeText = computed(() => {
+    const at = facetCachedAt();
+    if (at === 0) return "";
+    const minutes = Math.round((Date.now() - at) / 60_000);
+    if (minutes < 1) return "刚刚";
+    if (minutes < 60) return `${minutes} 分钟前`;
+    return `${Math.round(minutes / 60)} 小时前`;
+  });
+
+  /** The album whose detail is open, when it still exists. */
+  const openAlbum = computed(() => {
+    const id = albumOpen();
+    return id === null ? undefined : albums().find((album) => album.id === id);
+  });
 
   /** One chip per active condition; each clears only its own. */
   const chips = computed(() => {
@@ -556,18 +638,58 @@ export function Library(props: {
     const count = formatCount(loadedCount());
     return item === undefined ? `${index + 1} / ${count}` : `${index + 1} / ${count} · ${item.filename}`;
   });
-  const viewerSrc = computed(() => {
-    const index = viewer();
-    if (index === null) return "";
-    const item = itemAt(index);
-    return item === undefined ? "" : thumbSrc(item, item.ready.xl ? "xl" : "m");
-  });
   const viewerItem = computed(() => {
     const index = viewer();
     return index === null ? undefined : itemAt(index);
   });
   /** Only a video row plays here; a live photo still opens as its still. */
   const viewerIsVideo = computed(() => viewerItem()?.type === "video");
+
+  /**
+   * The big thumbnail, from the cache. This is the picture the lightbox draws — and
+   * the reason it used to draw nothing: `ThumbService.url()` answers "" for a size
+   * nobody asked for, and no code ever asked for `xl`. The viewer now does (below).
+   */
+  const viewerXl = computed(() => {
+    const item = viewerItem();
+    const source = props.thumbs;
+    if (item === undefined || source === undefined) return "";
+    thumbTick();
+    return source.url(item, "xl");
+  });
+  /** The grid's own tile, shown scaled up until the big one is here: never a black gap. */
+  const viewerThumb = computed(() => {
+    const item = viewerItem();
+    const source = props.thumbs;
+    if (item === undefined || source === undefined) return "";
+    thumbTick();
+    return source.url(item, "m");
+  });
+  const viewerSrc = computed(() => {
+    const item = viewerItem();
+    if (item === undefined) return "";
+    // No cache at all (a fixture, or the cache off): the NAS's own URL, as before.
+    if (props.thumbs === undefined) return thumbUrl(base(), sid(), item, item.ready.xl ? "xl" : "m");
+    const big = viewerXl();
+    return big !== "" ? big : viewerThumb();
+  });
+  /** The photo is on screen at its real size (false while the small one stands in). */
+  const viewerSharp = computed(() => viewerXl() !== "" || props.thumbs === undefined);
+  /** What went wrong, in the NAS's or the platform's own words. */
+  const viewerNotice = computed(() => {
+    const item = viewerItem();
+    if (item === undefined || viewerIsVideo()) return "";
+    if (viewerSrc() !== "") return "";
+    const source = props.thumbs;
+    if (viewerImageError() !== "") return `取不到这张图：${viewerImageError()}`;
+    if (source === undefined) return "";
+    thumbTick();
+    if (source.state(item, "xl") !== "failed") return "";
+    const why = source.failure(item, "xl");
+    return why === "" ? "取不到这张图（原生缩略图接口没有返回内容）" : `取不到这张图：${why}`;
+  });
+  /** Nothing to draw yet, and nothing to report: a placeholder, not a black area. */
+  const viewerSpinner = computed(() => !viewerIsVideo() && viewerSrc() === "" && viewerNotice() === "");
 
   /**
    * A tile's source: from the cache when the service has it, else the NAS URL
@@ -760,8 +882,10 @@ export function Library(props: {
     const store = props.remember;
     if (store === undefined) return;
     const all = rows();
-    if (all.length === 0) return;
-    const anchor = itemAtRow(all, sections(), windowStart());
+    // With no rows yet (a filter still on the wire, or one that matched nothing) the
+    // anchor is the top — but the filter itself is exactly what must survive a restart,
+    // so this is not a reason to write nothing.
+    const anchor = all.length === 0 ? { year: 0, month: 0, itemIndex: 0 } : itemAtRow(all, sections(), windowStart());
     void store.save({
       version: 1,
       density: density(),
@@ -807,6 +931,53 @@ export function Library(props: {
     videoLength.set(item === undefined || item.type !== "video" ? 0 : lengthOf(item));
   });
 
+  // The picture the viewer opens: the big thumbnail asked for first, the two beside it
+  // at the back of the queue, so a step either way is already here when it is needed.
+  effect(() => {
+    const index = viewer();
+    if (index === null) return;
+    const item = itemAt(index);
+    if (item === undefined) return;
+    ensureItems(index - 2, index + 2);
+    const source = props.thumbs;
+    if (source === undefined) return;
+    source.want([item], "xl", 0);
+    const near: PhotoItem[] = [];
+    for (const at of [index + 1, index - 1]) {
+      const other = itemAt(at);
+      if (other !== undefined) near.push(other);
+    }
+    if (near.length > 0) source.want(near, "xl", 1);
+  });
+
+  // A newly opened photo starts at 1:1 and without the last one's error.
+  effect(() => {
+    const index = viewer();
+    if (index === zoomFor) return;
+    zoomFor = index;
+    viewerOpenedAt = Date.now();
+    viewerZoom.set(1);
+    viewerImageError.set("");
+  });
+
+  // How long the big thumbnail took: `cached` when the cache already had it (a step
+  // back to a photo already seen), the milliseconds otherwise. docs/perf.md quotes it.
+  effect(() => {
+    const index = viewer();
+    if (index === null || viewerXl() === "") return;
+    if (viewerCounted === index) return;
+    viewerCounted = index;
+    const elapsed = Date.now() - viewerOpenedAt;
+    console.log(`[perf] viewer-xl ${elapsed}ms cached=${elapsed < 30} index=${index}`);
+  });
+
+  // A panel opens on its default order and an empty search.
+  effect(() => {
+    panel();
+    facetQuery.set("");
+    facetExpanded.set(false);
+  });
+
   function togglePlay() {
     const item = viewerItem();
     if (item === undefined || item.type !== "video") return;
@@ -835,6 +1006,26 @@ export function Library(props: {
     } catch (error) {
       originalError.set(`打不开原图：${messageOf(error)}`);
     }
+  }
+
+  /** The zoom the lightbox wants: 1 shows the whole photo, MAX_ZOOM the most it goes. */
+  function setZoom(value: number) {
+    const clamped = Math.min(MAX_ZOOM, Math.max(1, value));
+    viewerZoom.set(Math.round(clamped * 100) / 100);
+  }
+
+  /**
+   * A wheel over the photo zooms it — a notch (or a touchpad's own delta) is one step;
+   * the pointer's position is not needed because the scroll view keeps it centered.
+   */
+  function zoomByWheel(event: { delta: { y: number }; deltaMode: "points" | "lines" }) {
+    const step = event.deltaMode === "lines" ? event.delta.y * 0.12 : event.delta.y * 0.002;
+    setZoom(viewerZoom() * (1 - step));
+  }
+
+  /** Double click: back to 1:1 when zoomed, to 2× when not. */
+  function toggleZoom() {
+    setZoom(viewerZoom() > 1.05 ? 1 : 2);
   }
 
   function clearFilter() {
@@ -1055,6 +1246,19 @@ export function Library(props: {
     treeRootError.set("");
     counting.clear();
     treeSeeded = false;
+    facetSeeded = false;
+    view.set("timeline");
+    albums.set([]);
+    albumsLoaded.set(false);
+    albumError.set("");
+    albumOpen.set(null);
+    albumWebError.set("");
+    facetCachedAt.set(0);
+    facetSort.set("count");
+    facetQuery.set("");
+    facetExpanded.set(false);
+    viewerZoom.set(1);
+    viewerImageError.set("");
     folderPath.set("");
     cameras.set([]);
     lenses.set([]);
@@ -1112,8 +1316,12 @@ export function Library(props: {
     }
   }
 
-  /** The camera / lens / type options; with a camera, the NAS narrows the lenses. */
+  /**
+   * The camera / lens / type options, painted from the last run's snapshot first and
+   * then asked of the NAS. With a camera, the NAS narrows the lenses itself.
+   */
   async function loadFacets(cameraId?: number) {
+    if (cameraId === undefined) await seedFacets();
     try {
       const result = await props.client().facets(cameraId);
       if (cameraId === undefined) {
@@ -1166,6 +1374,84 @@ export function Library(props: {
       }
     };
     await Promise.all([worker(), worker(), worker()]);
+    void saveFacets();
+  }
+
+  /**
+   * The snapshot the last run wrote: the panel is complete before the first request.
+   * A cache from another NAS, an older schema or a damaged file reads as none, and
+   * the panel simply waits for the NAS instead.
+   */
+  async function seedFacets() {
+    const store = props.facets;
+    if (store === undefined || facetSeeded) return;
+    facetSeeded = true;
+    try {
+      const snapshot = await store.load(identityOf(base(), props.client().account));
+      if (snapshot === null) return;
+      cameras.set(snapshot.cameras);
+      lenses.set(snapshot.lenses);
+      types.set(snapshot.types);
+      facetCounts.set({ ...snapshot.counts });
+      facetCachedAt.set(snapshot.createdAt);
+      console.log(
+        `[perf] facets-cache ${Date.now() - startedAt}ms cameras=${snapshot.cameras.length} lenses=${snapshot.lenses.length} counts=${Object.keys(snapshot.counts).length} age=${Math.round((Date.now() - snapshot.createdAt) / 60000)}m`,
+      );
+    } catch (error) {
+      console.log(`[perf] facets-cache unusable: ${messageOf(error)}`);
+    }
+  }
+
+  /** Writes the options and the counts for the next start; a disk that refuses is not an error. */
+  async function saveFacets() {
+    const store = props.facets;
+    if (store === undefined) return;
+    try {
+      const createdAt = Date.now();
+      await store.save({
+        version: 1,
+        identity: identityOf(base(), props.client().account),
+        createdAt,
+        cameras: cameras(),
+        lenses: lenses(),
+        types: types(),
+        counts: { ...facetCounts() },
+      });
+      facetCachedAt.set(createdAt);
+    } catch (error) {
+      console.error(`[facets] save failed: ${messageOf(error)}`);
+    }
+  }
+
+  /** The album list: asked once per session, and only when the 相册 view is opened. */
+  async function loadAlbums() {
+    if (albumsLoaded() || albumsLoading()) return;
+    albumsLoading.set(true);
+    albumError.set("");
+    try {
+      albums.set(await props.client().albums());
+      albumsLoaded.set(true);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        props.onSessionExpired();
+        return;
+      }
+      albumError.set(messageOf(error));
+      console.error(`[albums] ${messageOf(error)}`);
+    } finally {
+      albumsLoading.set(false);
+    }
+  }
+
+  /** The way into an album this build cannot list: the NAS's own web UI. */
+  async function openAlbumWeb() {
+    albumWebError.set("");
+    try {
+      const result = await openUrl(`${base()}/photo/`);
+      if (!result.opened) albumWebError.set("打不开 NAS 网页版：系统里没有能打开它的应用");
+    } catch (error) {
+      albumWebError.set(`打不开 NAS 网页版：${messageOf(error)}`);
+    }
   }
 
   /** Camera / lens / type: one choice each, a second press clears it. */
@@ -1379,18 +1665,42 @@ export function Library(props: {
           onSubmit={applyDates}
           style={{ width: 150, fontFamily: FONT_SANS, fontSize: 13 }}
         />
-        <Button
-          testID="folder-toggle"
-          size="sm"
-          variant={panel() === "folder" ? "default" : "secondary"}
-          onPress={() => {
-            const open = panel() !== "folder";
-            panel.set(open ? "folder" : "none");
-            if (open) void seedTree();
-          }}
-        >
-          文件夹
-        </Button>
+        <View testID="view-switch" style={{ flexDirection: "row", gap: 2 }}>
+          <Button
+            testID="view-timeline"
+            size="sm"
+            variant={view() === "timeline" ? "default" : "secondary"}
+            onPress={() => view.set("timeline")}
+          >
+            时间线
+          </Button>
+          <Button
+            testID="view-albums"
+            size="sm"
+            variant={view() === "albums" ? "default" : "secondary"}
+            onPress={() => {
+              view.set("albums");
+              void loadAlbums();
+            }}
+          >
+            相册
+          </Button>
+          <Button
+            testID="folder-toggle"
+            size="sm"
+            variant={panel() === "folder" ? "default" : "secondary"}
+            onPress={() => {
+              const open = panel() !== "folder";
+              panel.set(open ? "folder" : "none");
+              if (open) {
+                view.set("timeline");
+                void seedTree();
+              }
+            }}
+          >
+            文件夹
+          </Button>
+        </View>
         <Button
           testID="camera-toggle"
           size="sm"
@@ -1463,62 +1773,111 @@ export function Library(props: {
               {facetError()}
             </Text>
           </If>
-          <If when={panel() === "camera"}>
-            {cameras().map((camera) => (
-              <Button
-                testID={`camera-option-${camera.id}`}
-                size="sm"
-                variant={filter().cameraId === camera.id ? "default" : "secondary"}
-                onPress={() => selectCamera(camera.id)}
-              >
-                <Text testID={`camera-option-text-${camera.id}`} style={type("body")}>
-                  {`${camera.name} · ${facetCountText(cameraKey(camera.id))}`}
-                </Text>
-              </Button>
-            ))}
-            <If when={cameras().length === 0 && facetError() === ""}>
-              <Text class="text-muted-foreground" style={type("muted")}>
-                没有相机信息
+          {/* Search and order first: the row that makes a long list usable. */}
+          <View style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Input
+              testID="facet-search"
+              value={facetQuery()}
+              placeholder={panel() === "camera" ? "搜索相机" : panel() === "lens" ? "搜索镜头" : "搜索类型"}
+              onChange={(event) => facetQuery.set(event.value)}
+              style={{ width: 200, fontFamily: FONT_SANS, fontSize: 13 }}
+            />
+            <Button
+              testID="facet-sort-count"
+              size="sm"
+              variant={facetSort() === "count" ? "default" : "secondary"}
+              onPress={() => facetSort.set("count")}
+            >
+              按张数
+            </Button>
+            <Button
+              testID="facet-sort-name"
+              size="sm"
+              variant={facetSort() === "name" ? "default" : "secondary"}
+              onPress={() => facetSort.set("name")}
+            >
+              按名称
+            </Button>
+            <View style={{ flex: 1 }} />
+            <If when={facetAgeText() !== ""}>
+              <Text testID="facet-cache-age" class="text-muted-foreground" style={type("muted")}>
+                清单 {facetAgeText()}
               </Text>
             </If>
+          </View>
+
+          {/* The chosen one never falls behind 更多: it stays on top. */}
+          <If when={facetPanel().chosen !== undefined}>
+            <View testID="facet-picked" style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text class="text-muted-foreground" style={type("muted")}>
+                已选
+              </Text>
+              <Button
+                testID={`${panel()}-option-${facetPanel().chosen!.id}`}
+                size="sm"
+                variant="default"
+                onPress={() =>
+                  panel() === "camera"
+                    ? selectCamera(facetPanel().chosen!.id)
+                    : panel() === "lens"
+                      ? selectLens(facetPanel().chosen!.id)
+                      : selectType(facetPanel().chosen!.id)
+                }
+              >
+                <Text testID={`${panel()}-option-text-${facetPanel().chosen!.id}`} style={type("body")}>
+                  {`${facetPanel().chosen!.name} · ${facetCountText(facetPanel().keyOf(facetPanel().chosen!))}`}
+                </Text>
+              </Button>
+            </View>
           </If>
-          <If when={panel() === "lens"}>
-            {lenses().map((lens) => (
-              <Button
-                testID={`lens-option-${lens.id}`}
-                size="sm"
-                variant={filter().lensId === lens.id ? "default" : "secondary"}
-                onPress={() => selectLens(lens.id)}
-              >
-                <Text testID={`lens-option-text-${lens.id}`} style={type("body")}>
-                  {`${lens.name} · ${facetCountText(lensKey(lens.id, filter().cameraId))}`}
+
+          {facetPanel().groups.map((group) => (
+            <View style={{ width: "100%", gap: 6 }}>
+              <If when={group.title !== ""}>
+                <Text class="text-muted-foreground" style={type("muted", { fontWeight: 600 })}>
+                  {group.title}
                 </Text>
-              </Button>
-            ))}
-            <If when={lenses().length === 0 && facetError() === ""}>
-              <Text class="text-muted-foreground" style={type("muted")}>
-                {filter().cameraId === undefined ? "没有镜头信息" : "这台相机没有镜头信息"}
-              </Text>
-            </If>
+              </If>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {group.items.map((option) => (
+                  <Button
+                    testID={`${panel()}-option-${option.id}`}
+                    size="sm"
+                    variant="secondary"
+                    onPress={() =>
+                      panel() === "camera" ? selectCamera(option.id) : panel() === "lens" ? selectLens(option.id) : selectType(option.id)
+                    }
+                  >
+                    <Text testID={`${panel()}-option-text-${option.id}`} style={type("body")}>
+                      {`${panel() === "type" ? typeName(option) : option.name} · ${facetCountText(facetPanel().keyOf(option))}`}
+                    </Text>
+                  </Button>
+                ))}
+              </View>
+            </View>
+          ))}
+
+          <If when={facetPanel().hidden > 0}>
+            <Button testID="facet-more" size="sm" variant="secondary" onPress={() => facetExpanded.set(true)}>
+              {`更多（+${facetPanel().hidden}）`}
+            </Button>
           </If>
-          <If when={panel() === "type"}>
-            {types().map((kind) => (
-              <Button
-                testID={`type-option-${kind.id}`}
-                size="sm"
-                variant={filter().itemType === kind.id ? "default" : "secondary"}
-                onPress={() => selectType(kind.id)}
-              >
-                <Text testID={`type-option-text-${kind.id}`} style={type("body")}>
-                  {`${typeName(kind)} · ${facetCountText(typeKey(kind.id))}`}
-                </Text>
-              </Button>
-            ))}
-            <If when={types().length === 0 && facetError() === ""}>
-              <Text class="text-muted-foreground" style={type("muted")}>
-                没有类型信息
-              </Text>
-            </If>
+          <If when={facetExpanded()}>
+            <Button testID="facet-less" size="sm" variant="secondary" onPress={() => facetExpanded.set(false)}>
+              收起
+            </Button>
+          </If>
+
+          <If when={facetPanel().empty && facetError() === ""}>
+            <Text class="text-muted-foreground" style={type("muted")}>
+              {panel() === "camera"
+                ? "没有相机信息"
+                : panel() === "lens"
+                  ? filter().cameraId === undefined
+                    ? "没有镜头信息"
+                    : "这台相机没有镜头信息"
+                  : "没有类型信息"}
+            </Text>
           </If>
         </View>
       </If>
@@ -1642,9 +2001,87 @@ export function Library(props: {
             if (width > 0 && width !== gridWidth()) gridWidth.set(width);
           }}
         >
+          {/* 相册: the albums this DSM reports. It has a list, no way into one. */}
+          <If when={view() === "albums"}>
+            <If when={albumError() !== ""}>
+              <Text testID="album-error" class="text-destructive" style={type("body", { padding: PAD })}>
+                相册读不到：{albumError()}
+              </Text>
+            </If>
+
+            <If when={albumOpen() === null}>
+              <Scroll testID="album-grid" style={{ flex: 1 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, padding: PAD }}>
+                  {albums().map((album) => (
+                    <Pressable
+                      testID={`album-${album.id}`}
+                      label={album.name}
+                      onPress={() => albumOpen.set(album.id)}
+                      style={{ width: 196, gap: 6, padding: 6, borderRadius: 8 }}
+                    >
+                      <Image
+                        testID={`album-cover-${album.id}`}
+                        src={albumCoverUrl(base(), sid(), album, "m")}
+                        fadeDuration={120}
+                        style={{ width: 184, height: 184, borderRadius: 6, objectFit: "cover" }}
+                      />
+                      <Text testID={`album-name-${album.id}`} class="text-foreground" style={type("body", { fontWeight: 600 })}>
+                        {album.name}
+                      </Text>
+                      <Text class="text-muted-foreground" style={type("muted")}>
+                        {formatCount(album.itemCount)} 张
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </Scroll>
+              <If when={albumsLoading() && albums().length === 0}>
+                <Text testID="album-loading" class="text-muted-foreground" style={type("body", { padding: PAD })}>
+                  载入相册…
+                </Text>
+              </If>
+              <If when={!albumsLoading() && albums().length === 0 && albumError() === ""}>
+                <Text testID="album-empty" class="text-muted-foreground" style={type("body", { padding: PAD })}>
+                  这个 NAS 上没有相册
+                </Text>
+              </If>
+            </If>
+
+            <If when={albumOpen() !== null}>
+              <Scroll testID="album-detail" style={{ flex: 1 }}>
+                <View style={{ padding: PAD, gap: 10 }}>
+                  <Button testID="album-back" size="sm" variant="secondary" onPress={() => albumOpen.set(null)}>
+                    ← 所有相册
+                  </Button>
+                  <Text testID="album-title" class="text-foreground" style={type("title")}>
+                    {openAlbum()?.name ?? ""}
+                  </Text>
+                  <Text class="text-muted-foreground" style={type("body")}>
+                    {`${formatCount(openAlbum()?.itemCount ?? 0)} 张`}
+                  </Text>
+                  {/* Said plainly: this build of Photos has no method for an album's
+                      items (docs/api-probe.md §11), so there is no grid to open. */}
+                  <Text testID="album-note" class="text-muted-foreground" style={type("body")}>
+                    这台 DSM 不提供「列出相册内照片」的接口（Album list_item 返回 103，Browse.Item 忽略 album_id），所以这里只能列出相册本身。相册里的照片请在 NAS 的网页版里看。
+                  </Text>
+                  <Button testID="album-web" size="sm" variant="secondary" onPress={() => void openAlbumWeb()}>
+                    在 NAS 网页版里打开
+                  </Button>
+                  <If when={albumWebError() !== ""}>
+                    <Text testID="album-web-error" class="text-destructive" style={type("body")}>
+                      {albumWebError()}
+                    </Text>
+                  </If>
+                </View>
+              </Scroll>
+            </If>
+          </If>
+
+          <If when={view() === "timeline"}>
           <Scroll
             testID="photo-grid"
             style={{ flex: 1 }}
+            wheelLineHeight={wheelLineHeight(tileSize(), viewHeight())}
             onScroll={onScroll}
             ref={(node) => {
               scrollRef = node;
@@ -1731,9 +2168,10 @@ export function Library(props: {
               </If>
             </View>
           </If>
+          </If>
         </View>
 
-        <If when={!keywordMode()}>
+        <If when={!keywordMode() && view() === "timeline"}>
         <View
           testID="timeline-axis"
           style={{ width: 56, borderLeftWidth: 1, paddingVertical: 4 }}
@@ -1800,11 +2238,84 @@ export function Library(props: {
 
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 8 }}>
             <If when={!viewerIsVideo()}>
-              <Image
-                src={viewerSrc()}
-                fadeDuration={140}
-                style={{ width: "100%", height: "100%", objectFit: "contain" }}
-              />
+              {/* Zoom and pan are the scroll view's own: the wheel or a pinch changes
+                  the scale, a drag moves the photo once it is bigger than the window,
+                  a double click goes back to 1:1. */}
+              <Scroll
+                testID="viewer-zoom"
+                style={{ flex: 1, width: "100%" }}
+                zoomable
+                minimumZoomScale={1}
+                maximumZoomScale={MAX_ZOOM}
+                zoomScale={viewerZoom()}
+                centerContent
+                scrollbar={false}
+              >
+                <View
+                  testID="viewer-surface"
+                  style={{ width: "100%", height: "100%", alignItems: "center", justifyContent: "center" }}
+                  onWheel={(event) => zoomByWheel(event)}
+                  onPress={(event) => {
+                    if (event.clickCount === 2) toggleZoom();
+                  }}
+                >
+                  <If when={viewerSrc() !== ""}>
+                    <Image
+                      testID="viewer-image"
+                      src={viewerSrc()}
+                      fadeDuration={140}
+                      onError={(event) => viewerImageError.set(event.message)}
+                      style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                    />
+                  </If>
+                  {/* Never a black rectangle: say it is loading, or why it cannot. */}
+                  <If when={viewerSpinner()}>
+                    <View testID="viewer-loading" style={{ position: "absolute", alignItems: "center", gap: 6 }}>
+                      <Text class="text-on-media" style={type("body")}>
+                        载入中…
+                      </Text>
+                      <Text class="text-on-media" style={type("muted")}>
+                        正在取大图
+                      </Text>
+                    </View>
+                  </If>
+                  <If when={viewerNotice() !== ""}>
+                    <View
+                      testID="viewer-error"
+                      style={{ position: "absolute", alignItems: "center", gap: 8, padding: 16 }}
+                    >
+                      <Text class="text-on-media" style={type("body")}>
+                        {viewerNotice()}
+                      </Text>
+                      <Button
+                        testID="viewer-open-original"
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => void openOriginal()}
+                      >
+                        打开原图
+                      </Button>
+                    </View>
+                  </If>
+                  <If when={viewerSharp() === false && viewerSrc() !== "" && viewerNotice() === ""}>
+                    <View
+                      testID="viewer-sharpening"
+                      style={{
+                        position: "absolute",
+                        bottom: 8,
+                        paddingHorizontal: 8,
+                        paddingVertical: 3,
+                        borderRadius: 4,
+                        backgroundColor: "rgba(0, 0, 0, 0.55)",
+                      }}
+                    >
+                      <Text class="text-on-media" style={type("muted")}>
+                        大图载入中…
+                      </Text>
+                    </View>
+                  </If>
+                </View>
+              </Scroll>
             </If>
             {/* The platform's own player (AVPlayer / MediaPlayer) on the NAS's
                 original with its `_sid`: it streams with range requests (§11). */}
@@ -1950,7 +2461,7 @@ export function Library(props: {
           >
             <IconButton label="上一张" icon={ChevronLeft} tone="onMedia" onPress={() => step(-1)} />
             <Text class="text-on-media" style={type("body")}>
-              左右键切换 · Esc 退出
+              左右键切换 · Esc 退出 · 滚轮缩放 · 双击 1:1
             </Text>
             <IconButton label="下一张" icon={ChevronRight} tone="onMedia" onPress={() => step(1)} />
           </View>

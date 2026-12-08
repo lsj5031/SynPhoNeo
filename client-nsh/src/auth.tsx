@@ -18,6 +18,7 @@ import {
 import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
+import { FACETS_PATH, FacetStore } from "./facets";
 import { RememberStore } from "./remember";
 import { sharedThumbs, type ThumbService } from "./thumbs";
 import { ThumbCache } from "./thumbcache";
@@ -49,6 +50,8 @@ export function AuthGate(props: {
   thumbs?: ThumbService;
   /** The month structure between runs; a fixture injects its own over an injected disk. */
   months?: MonthStore;
+  /** The camera / lens / type snapshot; the test harness hands in none. */
+  facets?: FacetStore;
   /** Where a switched address and account are written; a fixture keeps it in memory. */
   save?: (config: NasConfig) => Promise<void>;
   /** The DSM password store; a fixture supplies an in-memory one. */
@@ -75,6 +78,7 @@ export function AuthGate(props: {
   );
   // Same rule for the months: no data directory (the test runtime), no file.
   const months = props.months ?? (MONTHS_PATH === "" ? undefined : new MonthStore());
+  const facets = props.facets ?? (FACETS_PATH === "" ? undefined : new FacetStore());
   const client = signal<SynologyPhotos | null>(null);
   const phase = signal<Phase>("checking");
   const notice = signal("");
@@ -824,6 +828,7 @@ export function AuthGate(props: {
             onSwitchAccount={() => void switchAccount("")}
             thumbs={thumbs()}
             months={months}
+            facets={facets}
           />
           {/* A session that could not be renewed: a bar, not a page. The grid and its
               cached thumbnails stay browsable; the button opens the prefilled form. */}

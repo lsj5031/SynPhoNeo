@@ -23,6 +23,7 @@ const SEARCH_VERSION = 7;
 const FOLDER_VERSION = 2;
 const FILTER_VERSION = 4;
 const TAG_VERSION = 2;
+const ALBUM_VERSION = 5;
 const DOWNLOAD_VERSION = 2;
 const THUMB_VERSION = 2;
 const USER_INFO_VERSION = 1;
@@ -37,6 +38,21 @@ const USER_AGENT = "SynPhoNeo-Native";
 export const PAGE_ADDITIONAL = ["thumbnail", "resolution", "orientation", "video_meta"];
 
 export type ThumbSize = "sm" | "m" | "xl";
+
+/**
+ * One album, as `Browse.Album list` reports it (probed 2026-12-08, docs/api-probe.md
+ * §11): a name, its item count, and a cover thumbnail addressed exactly like a
+ * photo's — a unit id and a cache key, served by `SYNO.Foto.Thumbnail get`.
+ */
+export interface AlbumNode {
+  id: number;
+  name: string;
+  /** What the album holds; the NAS counts it itself. */
+  itemCount: number;
+  /** The cover's thumbnail unit id; undefined when the album has no cover yet. */
+  coverUnitId?: number;
+  coverCacheKey?: string;
+}
 
 export interface PhotoItem {
   id: number;
@@ -130,6 +146,31 @@ export function originalUrl(base: string, sid: string, item: PhotoItem): string 
     `version=${DOWNLOAD_VERSION}`,
     "method=download",
     `unit_id=${encodeURIComponent(JSON.stringify([item.unitId]))}`,
+    `_sid=${encodeURIComponent(sid)}`,
+  ].join("&");
+  return `${base}${ENTRY}?${query}`;
+}
+
+/**
+ * An album's cover: the same thumbnail endpoint as a photo's, with the cover's own
+ * unit id (`type=unit`, probed: HTTP 200 `image/jpeg`; `type=album` is a 404 on this
+ * DSM, so the spelling matters).
+ */
+export function albumCoverUrl(
+  base: string,
+  sid: string,
+  album: AlbumNode,
+  size: ThumbSize = "m",
+): string {
+  if (album.coverUnitId === undefined) return "";
+  const query = [
+    "api=SYNO.Foto.Thumbnail",
+    `version=${THUMB_VERSION}`,
+    "method=get",
+    `id=${album.coverUnitId}`,
+    `cache_key=${encodeURIComponent(album.coverCacheKey ?? "")}`,
+    "type=unit",
+    `size=${size}`,
     `_sid=${encodeURIComponent(sid)}`,
   ].join("&");
   return `${base}${ENTRY}?${query}`;
@@ -490,6 +531,43 @@ export class SynologyPhotos {
       lenses: read(data?.lens),
       types: read(data?.item_type),
     };
+  }
+
+  /**
+   * The albums `Browse.Album list` reports. Probed 2026-12-08 (docs/api-probe.md §11):
+   * the list is there — name, `item_count` and a cover thumbnail — but **no method
+   * lists what is inside an album** on this DSM build (`list_item` answers 103, and
+   * `Browse.Item` silently ignores `album_id` / `album` / `album_filter`), so an album
+   * is a label and a cover here, not a way into its photos.
+   */
+  async albums(): Promise<AlbumNode[]> {
+    const data = (await this.request("SYNO.Foto.Browse.Album", ALBUM_VERSION, "list", {
+      offset: "0",
+      limit: "200",
+      additional: JSON.stringify(["thumbnail"]),
+    })) as { list?: unknown } | null;
+
+    const list = (data ?? {}).list;
+    if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的相册列表格式不对");
+    const out: AlbumNode[] = [];
+    for (const entry of list as {
+      id?: unknown;
+      name?: unknown;
+      item_count?: unknown;
+      additional?: { thumbnail?: { unit_id?: unknown; cache_key?: unknown } } | null;
+    }[]) {
+      const id = asNumber(entry?.id);
+      if (id === undefined) continue;
+      const thumb = entry?.additional?.thumbnail;
+      out.push({
+        id,
+        name: asString(entry?.name),
+        itemCount: asNumber(entry?.item_count) ?? 0,
+        coverUnitId: asNumber(thumb?.unit_id),
+        coverCacheKey: asString(thumb?.cache_key) || undefined,
+      });
+    }
+    return out;
   }
 
   /** General tags, for the tag filter. Empty on a library nobody tagged. */

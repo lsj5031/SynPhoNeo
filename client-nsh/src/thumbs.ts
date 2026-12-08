@@ -38,6 +38,13 @@ export function sharedThumbs(config: { url: string; cacheBytes?: number }, sid: 
 /** How a thumbnail's bytes arrive. Production fetches; a test may decode a stub. */
 export type ThumbLoad = (item: PhotoItem, size: ThumbSize) => Promise<Uint8Array>;
 
+/**
+ * Where one thumbnail is: here (`ready`), on the wire (`loading`), refused
+ * (`failed`, with why), or not asked for yet (`idle`). The fullscreen viewer says
+ * which of these it is instead of drawing an empty box.
+ */
+export type ThumbState = "ready" | "loading" | "failed" | "idle";
+
 export interface ThumbSource {
   url(item: PhotoItem, size: ThumbSize): string;
   /**
@@ -91,7 +98,9 @@ export class ThumbService implements ThumbSource {
   private readonly urls = new Map<string, string>();
   private readonly inflight = new Map<string, Promise<void>>();
   private readonly failed = new Map<string, number>();
-  private readonly protectedKeys = new Set<string>();
+  private   readonly protectedKeys = new Set<string>();
+  /** Why a request failed, by key: the viewer shows it instead of a black frame. */
+  private readonly failures = new Map<string, string>();
   /** Waiting requests, in the order they will go: visible first, then prefetch. */
   private readonly queue = new Map<string, { item: PhotoItem; size: ThumbSize; priority: 0 | 1 }>();
   private active = 0;
@@ -111,6 +120,27 @@ export class ThumbService implements ThumbSource {
   /** The tile's source, or "" while it is not in memory yet. Never blocks. */
   url(item: PhotoItem, size: ThumbSize): string {
     return this.urls.get(thumbKey(item, size)) ?? "";
+  }
+
+  /** Where this thumbnail is; the lightbox draws a spinner, then an error, from it. */
+  state(item: PhotoItem, size: ThumbSize): ThumbState {
+    const key = thumbKey(item, size);
+    if (this.urls.has(key)) return "ready";
+    if (this.failures.has(key)) return "failed";
+    if (this.inflight.has(key) || this.queue.has(key)) return "loading";
+    return "idle";
+  }
+
+  /** Why the last attempt failed ("" when it did not): the OS's or DSM's own words. */
+  failure(item: PhotoItem, size: ThumbSize): string {
+    return this.failures.get(thumbKey(item, size)) ?? "";
+  }
+
+  /** Drops a failure so the next `want` tries again (a retry button). */
+  retry(item: PhotoItem, size: ThumbSize): void {
+    const key = thumbKey(item, size);
+    this.failures.delete(key);
+    this.failed.delete(key);
   }
 
   protect(items: PhotoItem[], size: ThumbSize): void {
@@ -164,9 +194,10 @@ export class ThumbService implements ThumbSource {
       this.active += 1;
       if (this.active > this.peakActive) this.peakActive = this.active;
       const load = this.ensure(entry.item, entry.size, key)
-        .catch(() => {
+        .catch((error: unknown) => {
           // A tile that will not load stays a placeholder; it is retried later.
           this.failed.set(key, this.options.now?.() ?? Date.now());
+          this.failures.set(key, error instanceof Error ? error.message : String(error));
         })
         .finally(() => {
           this.active -= 1;
@@ -219,6 +250,7 @@ export class ThumbService implements ThumbSource {
     this.urls.clear();
     this.inflight.clear();
     this.failed.clear();
+    this.failures.clear();
     this.queue.clear();
     const removed = await this.options.cache.clear();
     this.notify?.();

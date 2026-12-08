@@ -482,3 +482,77 @@ grep '\[perf\]' $PROF/warm1.txt   # ② 热：months-cache → first-page，后�
 `test/keepalive.test.tsx` 7 条（5/10/20/40 阶梯与封顶、降级并写回 ceiling、1/2/5/15 退避、恢复后只补一次、
 睡眠只探一次、stop 取消）；`test/relogin.test.tsx` 2 条（静默续期一次、失败只提示不循环且网格还在）；
 `test/vault.test.tsx` 7 条与 `test/credentials.test.tsx` 3 条见 `docs/credentials.md`。
+
+## 十三、灯箱与滚轮（2026-12-09）
+
+真机验收时两个数字上的问题：灯箱一片黑，时间线滚轮「像在爬」。都是先量、再改。
+
+### 13.1 灯箱：请求是通的，画出来的东西没有
+
+`%APPDATA%\com.example.synphoneo\logs\app.log` 里，那一次打开灯箱**没有任何 HTTP 失败**：请求都成功了，
+所以不是鉴权、不是端点。原因在取图这一层：
+
+```
+const viewerSrc = computed(() => thumbSrc(item, item.ready.xl ? "xl" : "m"));
+// thumbSrc → ThumbService.url(item, size) → this.urls.get(thumbKey(item, size)) ?? ""
+```
+
+`ThumbService` 只在 `want()` 之后才把字节发布成 object URL；而整个客户端**从来没有对 `"xl"` 调用过
+`want()`**（网格只要 `"m"`，`step()` 也只预取 `"m"`）。于是 `url(item, "xl")` 永远返回 `""`，
+`<Image src="">` 什么都不画，背景的 `bg-media` 就是那块黑。元信息、尺寸、`打开原图` 全都正常，因为它们
+不经过这条路径 —— 和截图一致。测试也没抓到：几个 fixture 不传 `thumbs`，`thumbSrc` 直接回 NAS URL，
+天然绕开了这段。
+
+修完之后真机上 `xl` 的代价（同一台 NAS，同一会话，解码后的大小）：
+
+| 照片 | `m` | `xl` |
+| --- | --- | --- |
+| 3840×2561 | 54,920 B / 78 ms | 551,897 B / 102 ms |
+| 3805×2538 | 49,749 B / 181 ms | 487,196 B / 82 ms |
+| 1080×720 | 34,889 B / 63 ms | 137,922 B / 63 ms |
+
+也就是说一张全屏图是 0.1–0.6 MB、**82–181 ms**。现在打开一张、左右切一张都走缓存：
+
+```
+[perf] viewer-xl 8ms cached=true index=0        ← 缓存命中（再看一次、或从相邻预取里拿）
+[perf] viewer-xl 123ms cached=false index=1     ← 第一次看，现取
+[perf] viewer-xl 156ms cached=false index=9
+```
+
+（上面三行来自打桩 NAS 的回归测试；`cached=true` 的判定是「30 ms 内就有」——命中缓存时不发请求，
+只剩一帧。）真机上命中缓存的切换只多一次 object URL 查找，不受这张表的影响；没有命中的那一张也不是黑屏，
+先画网格已有的 `m` 再换成 `xl`，角上写「大图载入中…」。
+
+### 13.2 滚轮：一个 notch 从 48 pt 变成一行
+
+平台那层没有问题：触摸板的 `PixelDelta` 直接当点用，鼠标的 `LineDelta` 乘 `wheelLineHeight`（Windows 上
+一个 notch = 3 行）。问题在这个乘数没人给：默认 16 pt/行 → **48 pt/notch**。
+
+200% 缩放下窗口是 430 pt 高，48 pt 只有 **11%** 屏；100% 下 700 pt 窗口也只有 7%。看起来就是「爬」。
+
+`<Scroll>` 现在拿到的是算出来的行高（`src/timeline.ts` 的 `wheelLineHeight`）：
+
+```
+一行 = tile + 8
+一个 notch = max(一行, 视口 / 3)
+wheelLineHeight = 一个 notch / 3          （3 行 = 1 notch）
+```
+
+| 缩放 | 窗口高 | tile | 一行 | notch 位移 | 占屏 |
+| --- | --- | --- | --- | --- | --- |
+| 100% | 700 pt | 168 pt | 176 pt | **234 pt** | 33.4% |
+| 200% | 430 pt | 100 pt | 108 pt | **144 pt** | 33.5% |
+
+两种缩放下同一个 notch 覆盖的屏占比相差 0.3%，并且都至少是一整行图片——「一次 notch 约 1/3 屏、且按行推进」
+就是这两条。没有加惯性/动画（`smoothWheel` 保持关闭，否则 `wheelLineHeight` 会被忽略）。
+
+**没做到的验证**：这两个数字是平台文档的默认值（Windows notch = 3 行、默认 16 pt/行）加公式算出来的，
+不是拿秒表在 100% / 200% 两个真实的缩放档上量的——这台机器只有一个缩放档，改系统缩放会动到用户的桌面。
+`test/scroll.test.tsx` 把「同一 notch 的屏占比差 < 20%」「至少一行」当断言钉住。
+
+### 13.3 断言
+
+`test/lightbox-image.test.tsx` 4 条（打开即取 `xl` 且画出来、切一张时相邻已预取、连切 10 张每张都有内容、
+`xl` 取不到时用网格的 `m` 顶上并标「大图载入中…」）；`test/scroll.test.tsx` 3 条（一行 / 一屏三分之一、
+100% 与 200% 的屏占比、极小与极大窗口的边界）；`test/albums.test.tsx` 2 条；`test/facets-cache.test.tsx` 6 条。
+`nsh test .` → **140 tests: 140 passed**。
