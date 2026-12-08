@@ -557,7 +557,20 @@ wheelLineHeight = 一个 notch / 3          （3 行 = 1 notch）
 100% 与 200% 的屏占比、极小与极大窗口的边界）；`test/albums.test.tsx` 2 条；`test/facets-cache.test.tsx` 6 条；
 `test/facets-panel.test.tsx` 2 条（`count_with_filter` 全部 500 时面板依然有数——只能来自磁盘；搜索、排序、
 选中置顶与 chip 清除）。
-`bash scripts/accept.sh` → `nsh check` 干净 + **142 tests: 142 passed 两遍** + junit。
+`bash scripts/accept.sh` → `nsh check` 干净 + **154 tests: 154 passed 两遍** + junit。
 
 **另一条没被自动化证明的**：灯箱的滚轮缩放、拖拽平移、双击回 1:1 用的是平台 `<Scroll zoomable>`，
 测试环境没有滚轮/双击的注入接口，所以这三项只有代码与真窗口截图（照片确实画出来了），手势本身要手验。
+
+## 十四、九条 UI 规范这一轮的验证
+
+- 规格：`specs/synphoneo-ui.md`（九条，每条「现状 / 违反 / 改成 / 怎么验」）。
+- 新增测试 12 条：`test/keyboard.test.tsx`（3：方向键+Enter+Esc 逐层；`/`、`Ctrl+K`、`?`；`+ − 0` 缩放）、
+  `test/undo.test.tsx`（2：清筛选撤销、切账号撤销）、`test/jump.test.tsx`（3：月份跳转、标题语境、设置收纳）、
+  `test/context.test.tsx`（4：view.json v2 还原、切视图保滚动、筛选先出结果后补总数、空搜索三段文案）。
+  合计 **154**。
+- 真窗口截图（`docs/screenshots/ui-01..09.png`）由临时用例在 Windows 目标上拍：
+  `nsh test test/_shots.test.tsx --target windows`（用例拍完即删，命令留档）。
+  九张分别覆盖：网格与工具栏、筛选面板叠放、筛选后的标题、撤销提示、设置、命令面板、快捷键、灯箱信息、空态。
+- 覆盖层 zIndex：工具栏区 30 → 面板 40 → 灯箱 50 → 命令/设置/帮助 60 → 提示条 70（截图 08 可见工具栏不再
+  透过灯箱）。

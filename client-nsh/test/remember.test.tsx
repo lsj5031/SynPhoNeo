@@ -12,7 +12,7 @@ function monthLabels(app: { texts: () => string[] }) {
 /** What the app last wrote to the view file (the fixture shows its own writes). */
 function savedView(app: { texts: () => string[] }): Record<string, unknown> | null {
   for (const text of app.texts()) {
-    if (!text.startsWith('{"version":1')) continue;
+    if (!text.startsWith('{"version":')) continue;
     try {
       return JSON.parse(text) as Record<string, unknown>;
     } catch {

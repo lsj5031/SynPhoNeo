@@ -10,7 +10,10 @@ import { memoryTextDisk } from "./memory-text-disk";
 
 const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
 
-export function mountRemember(seed: RememberedView) {
+/** A file the last version of the app wrote: version 1 has no view or facet order. */
+export type SeededView = RememberedView | (Omit<RememberedView, "version" | "view" | "facetSort"> & { version: 1 });
+
+export function mountRemember(seed: SeededView) {
   const session = new SessionStore("/fixture/session", "/fixture/session.key", memoryDisk());
   const viewed = memoryTextDisk();
   // Every write the app makes lands here, so a test can read what it remembers.
@@ -30,7 +33,8 @@ export function mountRemember(seed: RememberedView) {
           lastAccess: now,
           didAt: now,
         });
-        await store.save(seed);
+        // A version 1 seed is written as it was: loading it is the migration's job.
+        await store.save(seed as RememberedView);
         // The seed is not "what the app remembered": only its own writes count.
         saved.set("");
         ready.set(true);

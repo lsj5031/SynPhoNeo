@@ -23,6 +23,10 @@ test("退出 clears the session, returns to the login and asks for nothing more"
   await app.press("id:switch-account");
   await app.waitFor("id:password-input", { timeout: 20_000 });
 
+  // Signing out is undoable for five seconds (rule 6), so the NAS is told when that
+  // window closes rather than the instant the form appears (undo.test.tsx cancels it).
+  await app.wait(5_600);
+
   // The NAS was told, and the file the app resumes from is gone (did included).
   const requests = app.requests();
   expect(requests.some((request) => (request.body ?? "").includes("SYNO.API.Auth") && (request.body ?? "").includes("method=logout"))).toBe(true);

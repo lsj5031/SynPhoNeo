@@ -82,9 +82,12 @@ test("清缓存 empties the disk and the grid fetches again", async () => {
   await app.waitUntil(() => (cacheState(app).entries ?? 0) >= 5, { timeout: 20_000 });
   const before = thumbRequests(app.requests()).length;
 
-  await app.press("id:cache-clear");
-  await app.waitFor("id:cache-notice", { timeout: 20_000 });
-  expect(app.texts().some((text) => text.includes("缓存已清"))).toBe(true);
+  // Clearing the cache moved into 设置 (rule 2): it is not a daily action.
+  await app.press("id:settings-open");
+  await app.waitFor("id:setting-cache-clear", { timeout: 20_000 });
+  await app.press("id:setting-cache-clear");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已清空缩略图缓存")), { timeout: 20_000 });
+  await app.press("id:settings-close");
   // The screen asks for its tiles again rather than showing empty boxes…
   await app.waitUntil(() => thumbRequests(app.requests()).length > before, { timeout: 20_000 });
   // …and what comes back is cached, so the cache is not left empty.

@@ -18,6 +18,7 @@ import {
 import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
+import { showToast, ToastHost, TOAST_MS } from "./notice";
 import { FACETS_PATH, FacetStore } from "./facets";
 import { RememberStore } from "./remember";
 import { sharedThumbs, type ThumbService } from "./thumbs";
@@ -108,6 +109,8 @@ export function AuthGate(props: {
   let keepAlive: KeepAlive | null = null;
   /** One login request at a time: Enter can reach both the field and the button. */
   let busy = false;
+  /** The NAS logout a sign-out schedules for the end of its undo window. */
+  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   /** One silent re-login at a time, however many requests notice the session died. */
   let recovering: Promise<void> | null = null;
 
@@ -247,14 +250,25 @@ export function AuthGate(props: {
     busy = true;
     switching.set(true);
     const current = client();
+    /** What this screen was, kept only long enough for 撤销 (rule 6). */
+    const keep = message === "" ? saved : null;
     stopHeartbeat();
     phase.set("checking");
     if (current !== null) {
-      try {
-        await current.logout();
-      } catch {
-        // The local session goes regardless: a NAS that is unreachable now must
-        // not keep the app signed in.
+      if (keep === null) {
+        try {
+          await current.logout();
+        } catch {
+          // The local session goes regardless: a NAS that is unreachable now must
+          // not keep the app signed in.
+        }
+      } else {
+        // The NAS session stays alive for the undo window and is ended when the toast
+        // goes: that is what makes 撤销 a real undo instead of a second login.
+        leaveTimer = setTimeout(() => {
+          leaveTimer = undefined;
+          void current.logout().catch(() => undefined);
+        }, TOAST_MS);
       }
     }
     saved = null;
@@ -279,6 +293,25 @@ export function AuthGate(props: {
     switching.set(false);
     busy = false;
     phase.set("switch");
+    if (keep !== null) {
+      showToast("已退出登录 · 5 秒内可撤销", { undo: () => void undoSwitch(keep) });
+    }
+  }
+
+  /** 撤销 on a sign-out: the session this screen had is put back, nothing else changes. */
+  async function undoSwitch(keep: StoredSession) {
+    if (leaveTimer !== undefined) {
+      clearTimeout(leaveTimer);
+      leaveTimer = undefined;
+    }
+    saved = keep;
+    await store.save(keep);
+    client.set(new SynologyPhotos(active(), { sid: keep.sid, did: keep.did }));
+    errorText.set("");
+    notice.set("");
+    phase.set("ready");
+    epoch.update((n) => n + 1);
+    startHeartbeat();
   }
 
   /**
@@ -289,6 +322,8 @@ export function AuthGate(props: {
    */
   async function submitSwitch() {
     if (busy) return;
+    // A switch that is still inside its undo window: do the part 撤销 would have
+    // cancelled before this form adopts a new account.
     errorText.set("");
     let parsed: NasConfig;
     try {
@@ -531,6 +566,7 @@ export function AuthGate(props: {
 
   return (
     <View class="flex-1 bg-background">
+
       <If when={phase() === "checking"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <Text class="text-muted-foreground" style={type("body")}>
@@ -858,6 +894,12 @@ export function AuthGate(props: {
             </View>
           </If>
         </View>
+      </If>
+      {/* The form screens need the host too, so 撤销 outlives the switch; it is the
+          last child so nothing of the form is drawn over it (the library draws its
+          own while it is the one on screen). */}
+      <If when={phase() !== "ready"}>
+        <ToastHost />
       </If>
     </View>
   );

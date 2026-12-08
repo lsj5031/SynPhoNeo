@@ -1,0 +1,118 @@
+// Rules 3, 5, 7 and 8: a restart comes back to the view and the order, switching
+// views keeps each one's place, a filter shows before the NAS counts, and an empty
+// list says why and what next.
+import { expect, open, test } from "nsh/test";
+import compact from "./fixtures/timeline-buckets-compact.json";
+import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
+
+const VIEWPORT = { width: 1280, height: 860 };
+
+/** The first photo the grid has drawn, in document order. */
+function firstTile(app: { accessibility: (selector: string) => unknown }): string {
+  const out: string[] = [];
+  const walk = (node: unknown) => {
+    if (node === null || typeof node !== "object") return;
+    const record = node as { label?: unknown; children?: unknown };
+    if (typeof record.label === "string" && /^IMG_\d+\.jpg$/.test(record.label)) out.push(record.label);
+    if (Array.isArray(record.children)) for (const child of record.children) walk(child);
+  };
+  walk(app.accessibility("id:photo-grid"));
+  return out[0] ?? "";
+}
+
+test("a version 2 view file comes back to the albums, ordered by name", async () => {
+  const app = await open("../FixtureRememberSort.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    ...VIEWPORT,
+  });
+
+  // The album view, not the timeline, is what this start shows.
+  await app.waitUntil(() => app.shows("id:album-grid") || app.shows("id:album-empty"), { timeout: 20_000 });
+  expect(app.shows("id:view-albums")).toBe(true);
+
+  // And the app writes the fields back, so a third start keeps them.
+  await app.waitUntil(() => {
+    const line = app.texts().find((text) => text.startsWith('{"version":'));
+    if (line === undefined) return false;
+    const saved = JSON.parse(line) as Record<string, unknown>;
+    return saved.version === 2 && saved.view === "albums" && saved.facetSort === "name";
+  }, { timeout: 20_000 });
+});
+
+test("switching to the albums and back keeps the timeline's scroll", async () => {
+  const app = await open("../FixtureFacets.tsx", {
+    network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
+    ...VIEWPORT,
+  });
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+
+  await app.scroll("id:photo-grid", 900);
+  await app.wait(400);
+  const label = firstTile(app);
+  expect(label).not.toBe("IMG_00001.jpg");
+  const before = app.layout(`label:${label}`);
+  expect(before).not.toBe(null);
+
+  await app.press("id:view-albums");
+  await app.waitUntil(() => app.shows("id:album-grid") || app.shows("id:album-empty"), { timeout: 15_000 });
+  await app.press("id:view-timeline");
+  await app.waitFor(`label:${label}`, { timeout: 10_000 });
+
+  // The grid was never rebuilt: the photo it was showing is still where it was.
+  const after = app.layout(`label:${label}`);
+  expect(after).not.toBe(null);
+  if (before !== null && after !== null) expect(after.y).toBe(before.y);
+});
+
+test("a chosen camera shows at once; the count catches up behind it", async () => {
+  const routes = dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total });
+  const entry = routes[ENDPOINT];
+  const slow = {
+    ...routes,
+    // The count and the months are the NAS's slow part: hold them back.
+    [ENDPOINT]: async (request: { url: string; body?: string | null }) => {
+      const body = request.body ?? "";
+      if (body.includes("method=count") || body.includes("month_present")) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+      return entry(request);
+    },
+  };
+
+  const app = await open("../FixtureFacets.tsx", { network: slow, ...VIEWPORT });
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+
+  await app.press("id:camera-toggle");
+  await app.waitFor("id:camera-option-180", { timeout: 10_000 });
+  await app.press("id:camera-option-180");
+
+  // Well inside the 3 s the count takes: the chip and the title are already the
+  // camera's, because the action landed here first and asked later.
+  await app.waitUntil(() => app.shows("id:chip-camera"), { timeout: 1500 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Canon EOS R6")), { timeout: 1500 });
+
+  // Then the number arrives and agrees.
+  await app.waitUntil(() => app.texts().some((text) => text.includes("60 / 60 张")), { timeout: 20_000 });
+});
+
+test("an empty search says what was searched and offers the way out", async () => {
+  const app = await open("../FixtureFacets.tsx", {
+    network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
+    ...VIEWPORT,
+  });
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+
+  await app.type("id:keyword-input", "no-such-name");
+  await app.submit("id:keyword-input");
+
+  await app.waitFor("id:empty-hint", { timeout: 20_000 });
+  // Not a bare 0: the word, why it matched nothing, and one next step.
+  expect(app.texts().some((text) => text.includes("没有找到「no-such-name」"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("搜索只看 NAS 给的文件名"))).toBe(true);
+  expect(app.shows("id:empty-clear")).toBe(true);
+
+  // The same button ends the search, with undo behind it.
+  await app.press("id:empty-clear");
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已清空筛选")), { timeout: 10_000 });
+});

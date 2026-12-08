@@ -23,9 +23,19 @@ export function isDensity(value: unknown): value is Density {
   return value === "small" || value === "medium" || value === "large";
 }
 
+export type RememberedSort = "count" | "name";
+export type RememberedMode = "timeline" | "albums";
+
 export interface RememberedView {
-  /** Bumped when the shape changes; an older file is ignored. */
-  version: 1;
+  /**
+   * The schema. `1` had density, filter and the top photo only; `2` adds the view
+   * and the facet order. A `1` file still loads and reads as `2` with the defaults.
+   */
+  version: 2;
+  /** Which middle the window came back to (rule 8). */
+  view: RememberedMode;
+  /** The order the camera/lens/type panel came back to (rule 8). */
+  facetSort: RememberedSort;
   density: Density;
   filter: {
     from?: number;
@@ -94,10 +104,11 @@ function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function looksValid(value: unknown): value is RememberedView {
+function looksValid(value: unknown): boolean {
   if (value === null || typeof value !== "object") return false;
   const view = value as Record<string, unknown>;
-  if (view.version !== 1 || !isDensity(view.density)) return false;
+  if (view.version !== 1 && view.version !== 2) return false;
+  if (!isDensity(view.density)) return false;
   if (!finite(view.year) || !finite(view.month) || !finite(view.itemIndex)) return false;
   const filter = view.filter;
   if (filter === null || typeof filter !== "object") return false;
@@ -128,7 +139,16 @@ export class RememberStore {
     if (raw === null) return null;
     try {
       const parsed: unknown = JSON.parse(raw);
-      return looksValid(parsed) ? parsed : null;
+      if (!looksValid(parsed)) return null;
+      const view = parsed as Record<string, unknown>;
+      // A version 1 file predates the view and the facet order: its defaults are the
+      // ones it was written with, so nothing it knew is lost.
+      return {
+        ...(view as unknown as RememberedView),
+        version: 2,
+        view: view.view === "albums" ? "albums" : "timeline",
+        facetSort: view.facetSort === "name" ? "name" : "count",
+      };
     } catch {
       return null;
     }

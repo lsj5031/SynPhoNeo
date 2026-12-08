@@ -163,7 +163,7 @@ test("a restart comes back to the same folder, and remembers a new one", async (
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
   await app.waitUntil(() => {
     for (const text of app.texts()) {
-      if (!text.startsWith('{"version":1')) continue;
+      if (!text.startsWith('{"version":')) continue;
       try {
         const view = JSON.parse(text) as { filter?: { folderId?: number; folderName?: string } };
         return view.filter?.folderId === 102 && view.filter?.folderName === "/2026/旅行";

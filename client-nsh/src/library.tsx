@@ -16,7 +16,7 @@ import {
   type ScrollRef,
   type VideoRef,
 } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Tooltip } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
@@ -26,19 +26,25 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClearCacheIcon,
   DensityLarge,
   DensityMedium,
   DensitySmall,
   Glyph,
+  HelpIcon,
   IconButton,
+  InfoIcon,
   Pause,
   Play,
   Search,
+  SettingsIcon,
   VolumeOff,
   VolumeOn,
   X,
 } from "./icons";
+import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
+import { parseMonth, jumpLabel } from "./jump";
+import { Notice, showToast, ToastHost } from "./notice";
+import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
 import {
   dayLabel,
@@ -63,11 +69,13 @@ import {
 import {
   DENSITY_TILE,
   itemAtRow,
+  REMEMBER_PATH,
   restoreRow,
   type Density,
   type RememberedView,
   type RememberStore,
 } from "./remember";
+import { HEARTBEAT_LOG_PATH } from "./session";
 import { datedOf, identityOf, mergeFrom, structureFrom, type MonthStore, type MonthStructure } from "./months";
 import {
   cameraKey,
@@ -121,6 +129,13 @@ function durationText(seconds: number): string {
     : `${minutes}:${rest}`;
 }
 
+/** A byte count as a person reads it. */
+function bytesText(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${Math.max(0, Math.round(bytes))} B`;
+}
+
 /** A video's length in seconds, from the row's `video_meta.duration` (ms). */
 function lengthOf(item: PhotoItem): number {
   return item.durationMs === undefined ? 0 : item.durationMs / 1000;
@@ -132,6 +147,8 @@ function Tile(props: {
   index: number;
   /** The tile's image source: an object URL from the cache, or "" while loading. */
   src: string;
+  /** The keyboard's photo: a ring, so the arrows' target is never a guess (rule 4). */
+  selected?: boolean;
   onOpen: (index: number) => void;
   onFirstImage: () => void;
 }) {
@@ -160,6 +177,21 @@ function Tile(props: {
       </If>
       <If when={props.src === ""}>
         <View testID="tile-loading" style={{ flex: 1, height: "100%", opacity: 0.35 }} class="bg-muted" />
+      </If>
+      <If when={props.selected === true}>
+        <View
+          testID="tile-focus-ring"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            borderWidth: 2,
+            borderColor: colors.accent,
+            borderRadius: 6,
+          }}
+        />
       </If>
       {/* Photos have no badge: only a video row carries a length. */}
       <If when={item.type === "video"}>
@@ -267,9 +299,16 @@ export function Library(props: {
   const videoLength = signal(0);
   const videoVolume = signal(0.8);
   const videoError = signal("");
-  const cacheNotice = signal("");
   /** Bumped by the cache when a tile's bytes arrive, so the grid redraws. */
   const thumbTick = signal(0);
+  /** The cache line in the settings sheet (rule 2), kept fresh by the tile ticks. */
+  const cacheText = computed(() => {
+    const source = props.thumbs;
+    if (source === undefined) return "这个版本没有缩略图缓存";
+    thumbTick();
+    const stats = source.stats();
+    return `${bytesText(stats.bytes)} · ${formatCount(stats.entries)} 张`;
+  });
   const keywordMode = computed(() => isKeywordMode(filter()));
   let keywordTimer: ReturnType<typeof setTimeout> | undefined;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -296,6 +335,8 @@ export function Library(props: {
   let facetSeeded = false;
   /** The photo the zoom belongs to, so stepping resets it once. */
   let zoomFor: number | null = null;
+  /** Whether the lightbox was open on the last pass: the entrance runs once per open. */
+  let wasOpen = false;
   /** When this photo opened, and the one whose `xl` arrival was already logged. */
   let viewerOpenedAt = 0;
   let viewerCounted: number | null = null;
@@ -304,6 +345,28 @@ export function Library(props: {
   // The grid is its own virtual list: these three say which rows exist right now.
   const viewHeight = signal(0);
   const windowStart = signal(0);
+  /** The keyboard's photo in the grid (rule 4); -1 until the first rows exist. */
+  const selected = signal(-1);
+  /** The grid's scroll offset, so the lightbox can open out of the tile that was pressed. */
+  const scrollY = signal(0);
+  /** The three overlays, each closed by Esc in this order (rule 4). */
+  const paletteOpen = signal(false);
+  const settingsOpen = signal(false);
+  const helpOpen = signal(false);
+  /** The lightbox's 信息 panel: the EXIF and the path are collapsed by default (rule 2). */
+  const infoOpen = signal(false);
+  /** What was typed into the month jump box. */
+  const monthDraft = signal("");
+  /** The search box has the keyboard: `/` goes there, and the field says so. */
+  const searchFocused = signal(false);
+  /** The filter bar's height, so a panel opens right under it without taking layout. */
+  const barHeight = signal(0);
+  /** Tiles on screen when the cache was cleared, for the "再取一次" after it. */
+  let cacheClearedAt = 0;
+  /** The search input, for `/`. */
+  let keywordInput: { focus(): void } | null = null;
+  /** True for the one frame after the lightbox opens: the media is still at the tile. */
+  const viewerEntering = signal(false);
 
   let scrollRef: ScrollRef | null = null;
   const pendingPages = new Set<number>();
@@ -498,6 +561,118 @@ export function Library(props: {
     return list;
   });
 
+  /**
+   * What is on screen, in the words of whoever asked (rule 9): the camera, the lens,
+   * the folder or the search, then how many. "Canon EOS R6 · 1,204 张".
+   */
+  const contextTitle = computed(() => {
+    const current = filter();
+    const parts: string[] = [];
+    const camera = cameras().find((entry) => entry.id === current.cameraId);
+    if (camera !== undefined) parts.push(camera.name);
+    const lens = lenses().find((entry) => entry.id === current.lensId);
+    if (lens !== undefined) parts.push(lens.name);
+    if (current.itemType !== undefined) {
+      const type = types().find((entry) => entry.id === current.itemType);
+      parts.push(type === undefined ? (current.itemType === 0 ? "照片" : "视频") : typeName(type));
+    }
+    if (current.folderId !== undefined) parts.push(folderPath() === "" ? "文件夹" : folderPath());
+    if (isKeywordMode(current)) parts.push(`“${current.keyword.trim()}”`);
+    else if (current.tagIds.length > 0) parts.push(`标签 ${current.tagIds.length} 个`);
+    else if (parts.length === 0 && (current.from !== undefined || current.to !== undefined)) parts.push("按日期");
+    const subject = parts.length === 0 ? "全部照片" : parts.join(" · ");
+    if (total() === 0 && !loading()) return subject;
+    return `${subject} · ${formatCount(total())} 张`;
+  });
+
+  /** The one notice an edge state says (rule 7): what, why, and the next step. */
+  const emptyNotice = computed(() => {
+    const current = filter();
+    if (isKeywordMode(current)) {
+      return {
+        title: `没有找到「${current.keyword.trim()}」`,
+        detail: "搜索只看 NAS 给的文件名，要连字符也得对上。换个词，或者清空搜索回到全部照片。",
+        tone: "empty" as const,
+      };
+    }
+    if (current.folderId !== undefined && !hasNonFolderCondition()) {
+      return {
+        title: "这个文件夹是空的",
+        detail: `“${folderPath() === "" ? "选中的文件夹" : folderPath()}”里还没有照片；旁边的文件夹可能有。`,
+        tone: "empty" as const,
+      };
+    }
+    if (hasConditions(current)) {
+      return {
+        title: "没有符合条件的照片",
+        detail: `当前条件：${chips().map((chip) => chip.label).join("、")}。放宽一个，或者清空所有条件。`,
+        tone: "empty" as const,
+      };
+    }
+    return {
+      title: "这个库里还没有照片",
+      detail: "用 NAS 的网页版或手机上的 Synology Photos 传一些照片，再按刷新。",
+      tone: "empty" as const,
+    };
+  });
+
+  /**
+   * Where the lightbox grows from: the tile's middle, in viewport coordinates, so the
+   * photo visibly comes out of the cell that was pressed (rule 3).
+   */
+  const viewerOrigin = computed(() => {
+    const index = viewer();
+    if (index === null) return null;
+    const all = rows();
+    const rowIndex = all.findIndex((row) => row.kind === "photos" && index >= row.from && index < row.from + row.count);
+    if (rowIndex < 0) return null;
+    const row = all[rowIndex];
+    if (row.kind !== "photos") return null;
+    const column = index - row.from;
+    const x = PAD + column * (tileSize() + GAP) + tileSize() / 2;
+    const y = (starts()[rowIndex] ?? 0) - scrollY() + tileSize() / 2;
+    const width = gridWidth();
+    const height = viewHeight() > 0 ? viewHeight() : 700;
+    return {
+      x: (x - width / 2) / Math.max(1, width),
+      y: (y - height / 2) / Math.max(1, height),
+      scale: Math.max(0.04, Math.min(0.6, tileSize() / Math.max(width, height))),
+    };
+  });
+
+  /** Everything Ctrl+K can run, built from the same state the buttons read. */
+  const commands = computed<Command[]>(() => {
+    const list: Command[] = [];
+    for (const section of sections().slice(0, 24)) {
+      list.push({
+        id: `jump-${section.key}`,
+        title: `跳到 ${section.label}`,
+        hint: `${section.year}-${String(section.month).padStart(2, "0")} · ${formatCount(section.count)} 张`,
+        run: () => jumpToSection(section.key),
+      });
+    }
+    list.push({ id: "view-timeline", title: "视图：时间线", run: () => view.set("timeline") });
+    list.push({
+      id: "view-albums",
+      title: "视图：相册",
+      run: () => {
+        view.set("albums");
+        void loadAlbums();
+      },
+    });
+    list.push({ id: "density-small", title: "缩略图：小", run: () => setDensity("small") });
+    list.push({ id: "density-medium", title: "缩略图：中", run: () => setDensity("medium") });
+    list.push({ id: "density-large", title: "缩略图：大", run: () => setDensity("large") });
+    list.push({ id: "filter-camera", title: "按相机筛选", run: () => panel.set("camera") });
+    list.push({ id: "filter-lens", title: "按镜头筛选", run: () => panel.set("lens") });
+    list.push({ id: "filter-clear", title: "清空所有筛选", run: () => clearFilter() });
+    list.push({ id: "open-selected", title: "打开选中的照片", hint: "Enter", run: () => openSelected() });
+    list.push({ id: "reconnect", title: "重连 NAS", run: () => void refreshNow() });
+    list.push({ id: "settings", title: "设置（缓存、路径）", run: () => settingsOpen.set(true) });
+    list.push({ id: "help", title: "快捷键清单", run: () => helpOpen.set(true) });
+    return list;
+  });
+
   function rowHeight(row: TimelineRow): number {
     return row.kind === "header" ? HEADER_HEIGHT : tileSize();
   }
@@ -568,6 +743,7 @@ export function Library(props: {
     const all = rows();
     if (all.length === 0) return;
     if (event.size.height > 0 && event.size.height !== viewHeight()) viewHeight.set(event.size.height);
+    scrollY.set(event.offset.y);
     const row = rowAtOffset(starts(), event.offset.y);
     if (row !== windowStart()) {
       windowStart.set(row);
@@ -579,6 +755,96 @@ export function Library(props: {
     const perRow = tileSize() + 8;
     const ahead = Math.ceil(event.size.height / perRow);
     touchRow(Math.min(all.length - 1, row + ahead), false);
+  }
+
+  /** The row whose photos include `index`, or -1. */
+  function rowOfIndex(index: number): number {
+    return rows().findIndex((row) => row.kind === "photos" && index >= row.from && index < row.from + row.count);
+  }
+
+  /** Moves the keyboard's photo, and scrolls only when it left the window (rule 4). */
+  function selectIndex(index: number) {
+    if (total() === 0) return;
+    const clamped = Math.max(0, Math.min(total() - 1, index));
+    selected.set(clamped);
+    ensureItems(clamped - 1, clamped + 1);
+    const rowIndex = rowOfIndex(clamped);
+    if (rowIndex < 0) return;
+    const top = starts()[rowIndex] ?? 0;
+    const viewport = viewHeight() > 0 ? viewHeight() : tileSize() * 5;
+    if (top < scrollY() || top + tileSize() > scrollY() + viewport) {
+      scrollRef?.scrollTo({ y: Math.max(0, top - 4), animated: false });
+      windowStart.set(rowIndex);
+      touchRow(rowIndex);
+    }
+  }
+
+  /** Arrows move by one photo; Page keys by a screen, keeping the column. */
+  function moveSelection(delta: number, rowDelta: number) {
+    if (total() === 0) return;
+    const from = selected() < 0 ? 0 : selected();
+    if (rowDelta === 0) {
+      selectIndex(from + delta);
+      return;
+    }
+    const all = rows();
+    if (all.length === 0) return;
+    const rowIndex = Math.max(0, rowOfIndex(from));
+    const row = all[rowIndex];
+    const column = row.kind === "photos" ? from - row.from : 0;
+    let target = Math.max(0, Math.min(all.length - 1, rowIndex + rowDelta));
+    while (target > 0 && target < all.length - 1 && all[target].kind !== "photos") target += rowDelta > 0 ? 1 : -1;
+    const next = all[target];
+    if (next.kind !== "photos") return;
+    selectIndex(next.from + Math.min(column, next.count - 1));
+  }
+
+  function openSelected() {
+    const index = selected();
+    if (index < 0 || index >= total()) return;
+    viewer.set(index);
+  }
+
+  /** How many rows a PageUp/PageDown crosses. */
+  function rowsPerScreen(): number {
+    return Math.max(1, Math.floor((viewHeight() > 0 ? viewHeight() : 700) / (tileSize() + GAP)));
+  }
+
+  /** Takes the timeline to a month's first photo, sticky bar and all. */
+  function jumpToSection(key: string) {
+    const all = rows();
+    const sectionIndex = sections().findIndex((section) => section.key === key);
+    if (sectionIndex < 0 || all.length === 0) return;
+    const section = sections()[sectionIndex];
+    const target = firstPhotoRowOfSection(all, sectionIndex);
+    sticky.set(section.label);
+    windowStart.set(target);
+    touchRow(target);
+    scrollRef?.scrollTo({ y: starts()[target] ?? 0, animated: false });
+    selected.set(Math.max(0, section.offset));
+    scheduleSave();
+  }
+
+  /** `2026-11` typed anywhere: the month, or a plain sentence why not (rule 9). */
+  function jumpToMonth(text: string): boolean {
+    const jump = parseMonth(text);
+    if (jump === null) {
+      showToast("月份写成 2026-11 或 2026 就行");
+      return false;
+    }
+    const list = sections();
+    const section =
+      jump.month === 0
+        ? list.find((entry) => entry.year === jump.year)
+        : list.find((entry) => entry.year === jump.year && entry.month === jump.month);
+    if (section === undefined) {
+      showToast(`这里没有 ${jumpLabel(jump)} 的照片`);
+      return false;
+    }
+    jumpToSection(section.key);
+    monthDraft.set("");
+    showToast(`已跳到 ${jumpLabel(jump)}`);
+    return true;
   }
 
   function step(delta: number) {
@@ -736,12 +1002,16 @@ export function Library(props: {
     const source = props.thumbs;
     if (source === undefined) return;
     const removed = await source.clear();
-    cacheNotice.set(`缓存已清（${removed} 张）`);
     thumbTick.update((n) => n + 1);
-    // The screen's tiles went with the cache: fetch them again rather than
-    // leaving empty boxes until the user scrolls.
+    cacheClearedAt = Date.now();
+    // The screen's tiles went with the cache: fetch them again rather than leaving
+    // empty boxes until the user scrolls. Bytes cannot be un-deleted, so the toast
+    // does not promise an undo it cannot keep — it offers the re-fetch instead.
     source.want(collectVisible(), "m");
-    setTimeout(() => cacheNotice.set(""), 4000);
+    showToast(`已清空缩略图缓存（${removed} 张）`, {
+      undoLabel: "再取一次",
+      undo: () => source.want(collectVisible(), "m"),
+    });
   }
   /** The pixel size the row reported, for the EXIF line's last field. */
   const viewerSize = computed(() => {
@@ -764,13 +1034,29 @@ export function Library(props: {
 
   /** The whole timeline for one filter; a keyword is its own (slow) path. */
   async function reload(next: PhotoFilter) {
+    const changed = JSON.stringify(next) !== JSON.stringify(filter());
     loading.set(true);
     errorText.set("");
     filter.set(next);
+    // Optimistic (rule 5): a new filter lands as a chip and a title at once; the old
+    // grid goes, and the first page draws as soon as the NAS sends it — the count and
+    // the month buckets fill in behind it instead of holding the screen hostage.
+    if (changed) {
+      sections.set([]);
+      rows.set([]);
+      starts.set([]);
+      total.set(0);
+      selected.set(-1);
+      provisionalPainted = false;
+    }
     pages.set({});
     sticky.set("");
     windowStart.set(0);
     scrollRef?.scrollTo({ y: 0, animated: false });
+    if (!isKeywordMode(next)) {
+      firstLoadPending = true;
+      ensureItems(0, pageSize() - 1);
+    }
     try {
       const client = props.client();
       if (isKeywordMode(next)) {
@@ -783,10 +1069,8 @@ export function Library(props: {
         ]);
         sticky.set("搜索结果");
       } else {
-        // The months are what a cold NAS is slow at (7.5 s on 2026-12-08): ask for
-        // them and for the first page at the same time, and let the grid draw the
-        // photos it has while it waits.
-        if (firstLoadPending) ensureItems(0, pageSize() - 1);
+        // The months are what a cold NAS is slow at (7.5 s on 2026-12-08): the first
+        // page is already on its way (above), and the grid draws it while this waits.
         const anchor = rows().length > 0 ? topPhotoIndex() : null;
         const identity = identityOf(client.baseUrl, client.account);
         // The whole library's months, read from the disk the last run wrote: the bar is
@@ -887,7 +1171,9 @@ export function Library(props: {
     // so this is not a reason to write nothing.
     const anchor = all.length === 0 ? { year: 0, month: 0, itemIndex: 0 } : itemAtRow(all, sections(), windowStart());
     void store.save({
-      version: 1,
+      version: 2,
+      view: view(),
+      facetSort: facetSort(),
       density: density(),
       filter: {
         ...filter(),
@@ -958,6 +1244,13 @@ export function Library(props: {
     viewerOpenedAt = Date.now();
     viewerZoom.set(1);
     viewerImageError.set("");
+    infoOpen.set(false);
+    const nowOpen = index !== null;
+    if (nowOpen && !wasOpen) {
+      viewerEntering.set(true);
+      setTimeout(() => viewerEntering.set(false), 24);
+    }
+    wasOpen = nowOpen;
   });
 
   // How long the big thumbnail took: `cached` when the cache already had it (a step
@@ -1028,13 +1321,29 @@ export function Library(props: {
     setZoom(viewerZoom() > 1.05 ? 1 : 2);
   }
 
+  /**
+   * Clears everything, and says so with a way back (rule 6): no dialog, five seconds
+   * of undo, the same filter back on one press.
+   */
   function clearFilter() {
+    const previous = filter();
+    if (!hasConditions(previous)) return;
+    const drafts = { keyword: keywordDraft(), from: fromDraft(), to: toDraft(), folder: folderPath() };
     keywordDraft.set("");
     fromDraft.set("");
     toDraft.set("");
     folderPath.set("");
     panel.set("none");
     void reload(NO_FILTER);
+    showToast("已清空筛选", {
+      undo: () => {
+        keywordDraft.set(drafts.keyword);
+        fromDraft.set(drafts.from);
+        toDraft.set(drafts.to);
+        folderPath.set(drafts.folder);
+        void reload(previous);
+      },
+    });
   }
 
   /** A folder's number: what selecting it would show (`Browse.Item count`). */
@@ -1294,6 +1603,8 @@ export function Library(props: {
       return;
     }
     density.set(remembered.density);
+    view.set(remembered.view);
+    facetSort.set(remembered.facetSort);
     folderPath.set(remembered.filter.folderName ?? "");
     // A restart inside a folder opens the tree down to it, so the panel is ready.
     if (remembered.filter.folderId !== undefined && remembered.filter.folderName !== undefined) void seedTree();
@@ -1304,6 +1615,7 @@ export function Library(props: {
     // A remembered camera narrows the lens options again.
     if (remembered.filter.cameraId !== undefined) void loadFacets(remembered.filter.cameraId);
     await reload(remembered.filter);
+    if (remembered.view === "albums") void loadAlbums();
   }
 
   /** Folder and tag names for the bar; both are cheap and only needed once. */
@@ -1491,6 +1803,7 @@ export function Library(props: {
     pendingAnchor = null;
     rows.set(nextRows);
     starts.set(begins);
+    if (selected() < 0 && nextRows.length > 0) selected.set(0);
     if (anchor !== null) {
       const target = restoreRow(nextRows, current, { year: 0, month: 0, itemIndex: anchor }, total()).row;
       windowStart.set(target);
@@ -1553,14 +1866,60 @@ export function Library(props: {
     })();
   });
 
+  // The lightbox's keys: step, zoom, reset, and the information panel. Esc belongs to
+  // the one handler below, so it always closes exactly one layer (rule 4).
   effect(() => {
     if (!open()) return;
     return keymap.bind({
       left: () => step(-1),
       right: () => step(1),
-      escape: () => viewer.set(null),
+      plus: () => setZoom(viewerZoom() + 0.5),
+      minus: () => setZoom(viewerZoom() - 0.5),
+      "0": () => setZoom(1),
+      i: () => infoOpen.set(!infoOpen()),
     });
   });
+
+  // The grid's keys: arrows select a photo, Enter opens it, Page keys cross a screen,
+  // `/` goes to the search box. Not while a text input has the keyboard.
+  effect(() => {
+    if (open() || paletteOpen() || settingsOpen() || helpOpen()) return;
+    return keymap.bind(
+      {
+        left: () => moveSelection(-1, 0),
+        right: () => moveSelection(1, 0),
+        up: () => moveSelection(0, -1),
+        down: () => moveSelection(0, 1),
+        enter: () => openSelected(),
+        home: () => selectIndex(0),
+        end: () => selectIndex(total() - 1),
+        pageup: () => moveSelection(0, -rowsPerScreen()),
+        pagedown: () => moveSelection(0, rowsPerScreen()),
+        "/": () => keywordInput?.focus(),
+      },
+      { when: "notEditing" },
+    );
+  });
+
+  // Esc closes one layer, top down: palette, settings, help, lightbox, album detail,
+  // then the open panel. It never closes the window or the session.
+  effect(() =>
+    keymap.bind(
+      {
+        escape: () => {
+          if (paletteOpen()) return paletteOpen.set(false);
+          if (settingsOpen()) return settingsOpen.set(false);
+          if (helpOpen()) return helpOpen.set(false);
+          if (open()) return viewer.set(null);
+          if (albumOpen() !== null) return albumOpen.set(null);
+          if (panel() !== "none") return panel.set("none");
+        },
+        "mod+k": () => paletteOpen.set(!paletteOpen()),
+        "shift+/": () => helpOpen.set(!helpOpen()),
+      },
+      { when: "always" },
+    ),
+  );
 
   return (
     <View class="flex-1 bg-background">
@@ -1571,33 +1930,40 @@ export function Library(props: {
         <Text class="text-foreground" style={type("title")}>
           SynPhoNeo
         </Text>
-        <Text class="text-muted-foreground" style={type("body")}>
+        {/* What is on screen, in words (rule 9): the camera or folder, then the count. */}
+        <Text testID="context-title" class="text-muted-foreground" style={type("body", { maxWidth: 340, numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
+          {contextTitle()}
+        </Text>
+        <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
           {countLabel()}
         </Text>
         <View style={{ flex: 1 }} />
         <If when={errorText() !== ""}>
-          <Text class="text-destructive" style={type("body")}>
-            {errorText()}
-          </Text>
+          <View testID="offline-banner" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text class="text-destructive" style={type("muted", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
+              离线：{errorText()}
+            </Text>
+            <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
+              重连
+            </Button>
+          </View>
         </If>
-        <If when={cacheNotice() !== ""}>
-          <Text testID="cache-notice" class="text-muted-foreground" style={type("body")}>
-            {cacheNotice()}
-          </Text>
-        </If>
-        <If when={props.thumbs !== undefined}>
-          <IconButton
-            testID="cache-clear"
-            label="清缓存"
-            icon={ClearCacheIcon}
-            tone="muted"
-            onPress={() => void clearCache()}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Glyph icon={Search} tone="muted" />
+          <Input
+            testID="month-jump"
+            value={monthDraft()}
+            placeholder="跳到 2026-11"
+            submitBehavior="submit"
+            onChange={(event) => monthDraft.set(event.value)}
+            onSubmit={() => jumpToMonth(monthDraft())}
+            style={{ width: 116, fontFamily: FONT_SANS, fontSize: 13 }}
           />
-        </If>
+        </View>
         <View style={{ flexDirection: "row", gap: 2 }}>
           <IconButton
             testID="density-small"
-            label="小"
+            label="缩略图小"
             icon={DensitySmall}
             pressed={density() === "small"}
             active={density() === "small"}
@@ -1605,7 +1971,7 @@ export function Library(props: {
           />
           <IconButton
             testID="density-medium"
-            label="中"
+            label="缩略图中"
             icon={DensityMedium}
             pressed={density() === "medium"}
             active={density() === "medium"}
@@ -1613,7 +1979,7 @@ export function Library(props: {
           />
           <IconButton
             testID="density-large"
-            label="大"
+            label="缩略图大"
             icon={DensityLarge}
             pressed={density() === "large"}
             active={density() === "large"}
@@ -1628,19 +1994,66 @@ export function Library(props: {
         <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
           {refreshing() ? "刷新中…" : "刷新"}
         </Button>
+        <IconButton
+          testID="command-open"
+          label="命令面板 (Ctrl+K)"
+          icon={Search}
+          tone="muted"
+          onPress={() => paletteOpen.set(true)}
+        />
+        <IconButton
+          testID="help-open"
+          label="快捷键 ( ? )"
+          icon={HelpIcon}
+          tone="muted"
+          onPress={() => helpOpen.set(true)}
+        />
+        {/* The advanced things live behind this (rule 2), not in the bar. */}
+        <IconButton
+          testID="settings-open"
+          label="设置"
+          icon={SettingsIcon}
+          tone="muted"
+          onPress={() => settingsOpen.set(true)}
+        />
       </View>
 
+      {/* The bar and the panels sit in one relative box: a panel opens over the grid
+          instead of pushing it down, so nothing under the pointer moves (rule 3). */}
+      <View
+        style={{ position: "relative", zIndex: 30 }}
+        onLayout={(event) => {
+          const height = event.bounds.size.height;
+          if (height > 0 && height !== barHeight()) barHeight.set(height);
+        }}
+      >
       <View
         testID="filter-bar"
         class="border-b border-border"
         style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View
+          testID={searchFocused() ? "search-focused" : "search-field"}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            paddingHorizontal: 6,
+            borderRadius: 6,
+            borderWidth: 1,
+            borderColor: searchFocused() ? colors.ring : "transparent",
+          }}
+        >
           <Glyph icon={Search} tone="muted" />
           <Input
             testID="keyword-input"
+            onFocus={() => searchFocused.set(true)}
+            onBlur={() => searchFocused.set(false)}
+            ref={(node) => {
+              keywordInput = node;
+            }}
             value={keywordDraft()}
-            placeholder="搜索文件名"
+            placeholder="搜索文件名（按 / 聚焦）"
             submitBehavior="submit"
             onChange={(event) => onKeywordChange(event.value)}
             onSubmit={() => void reload({ ...filter(), keyword: keywordDraft() })}
@@ -1761,6 +2174,12 @@ export function Library(props: {
         </View>
       </If>
 
+      {/* Absolute, so opening a panel moves nothing (rule 3): it hangs under the bar
+          and covers the top of the grid instead of pushing it. */}
+      <View
+        style={{ position: "absolute", top: barHeight(), left: 0, right: 0, zIndex: 40 }}
+        class="bg-background border-b border-border"
+      >
       <If when={panel() === "camera" || panel() === "lens" || panel() === "type"}>
         <View
           testID={`${panel()}-panel`}
@@ -1900,6 +2319,8 @@ export function Library(props: {
           ))}
         </View>
       </If>
+      </View>
+      </View>
 
       <View style={{ flex: 1, flexDirection: "row" }}>
         <If when={panel() === "folder"}>
@@ -2001,12 +2422,25 @@ export function Library(props: {
             if (width > 0 && width !== gridWidth()) gridWidth.set(width);
           }}
         >
-          {/* 相册: the albums this DSM reports. It has a list, no way into one. */}
+          {/* Both middles stay mounted, so a switch keeps each one's scroll (rule 3). */}
+          <View style={{ flex: 1, display: view() === "albums" ? "flex" : "none" }}>
           <If when={view() === "albums"}>
             <If when={albumError() !== ""}>
-              <Text testID="album-error" class="text-destructive" style={type("body", { padding: PAD })}>
-                相册读不到：{albumError()}
-              </Text>
+              <Notice
+                testID="album-error"
+                tone="error"
+                title="相册读不到"
+                detail={albumError()}
+                action={{
+                  label: "重试",
+                  testID: "album-retry",
+                  onPress: () => {
+                    albumsLoaded.set(false);
+                    void loadAlbums();
+                  },
+                }}
+                style={{ padding: PAD }}
+              />
             </If>
 
             <If when={albumOpen() === null}>
@@ -2036,14 +2470,29 @@ export function Library(props: {
                 </View>
               </Scroll>
               <If when={albumsLoading() && albums().length === 0}>
-                <Text testID="album-loading" class="text-muted-foreground" style={type("body", { padding: PAD })}>
-                  载入相册…
-                </Text>
+                <Notice
+                  testID="album-loading"
+                  tone="loading"
+                  title="正在读相册…"
+                  detail="相册和封面会一起回来。"
+                  style={{ padding: PAD }}
+                />
               </If>
               <If when={!albumsLoading() && albums().length === 0 && albumError() === ""}>
-                <Text testID="album-empty" class="text-muted-foreground" style={type("body", { padding: PAD })}>
-                  这个 NAS 上没有相册
-                </Text>
+                <Notice
+                  testID="album-empty"
+                  title="这个 NAS 上没有相册"
+                  detail="在 Synology Photos 里建一个相册，回来按刷新。"
+                  action={{
+                    label: "刷新",
+                    testID: "album-refresh",
+                    onPress: () => {
+                      albumsLoaded.set(false);
+                      void loadAlbums();
+                    },
+                  }}
+                  style={{ padding: PAD }}
+                />
               </If>
             </If>
 
@@ -2053,9 +2502,17 @@ export function Library(props: {
                   <Button testID="album-back" size="sm" variant="secondary" onPress={() => albumOpen.set(null)}>
                     ← 所有相册
                   </Button>
-                  <Text testID="album-title" class="text-foreground" style={type("title")}>
-                    {openAlbum()?.name ?? ""}
-                  </Text>
+                  <View
+                    tooltip={
+                      <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                        <Text style={{ color: colors.background, fontSize: 12 }}>{openAlbum()?.name ?? ""}</Text>
+                      </Tooltip>
+                    }
+                  >
+                    <Text testID="album-title" class="text-foreground" style={type("title", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
+                      {openAlbum()?.name ?? ""}
+                    </Text>
+                  </View>
                   <Text class="text-muted-foreground" style={type("body")}>
                     {`${formatCount(openAlbum()?.itemCount ?? 0)} 张`}
                   </Text>
@@ -2076,8 +2533,9 @@ export function Library(props: {
               </Scroll>
             </If>
           </If>
+          </View>
 
-          <If when={view() === "timeline"}>
+          <View style={{ flex: 1, display: view() === "timeline" ? "flex" : "none" }}>
           <Scroll
             testID="photo-grid"
             style={{ flex: 1 }}
@@ -2105,7 +2563,11 @@ export function Library(props: {
                       item={item}
                       index={at}
                       src={item === undefined ? "" : thumbSrc(item, "m")}
-                      onOpen={(openAt) => viewer.set(openAt)}
+                      selected={selected() === at}
+                      onOpen={(openAt) => {
+                        selected.set(openAt);
+                        viewer.set(openAt);
+                      }}
                       onFirstImage={markFirstImage}
                     />,
                   );
@@ -2150,25 +2612,21 @@ export function Library(props: {
             </View>
           </If>
 
+          {/* One notice, one place, one next step (rule 7). */}
           <If when={total() === 0 && !loading() && errorText() === ""}>
-            <View
-              style={{ position: "absolute", top: 80, left: 0, right: 0, alignItems: "center", gap: 8 }}
-            >
-              <Text testID="empty-hint" class="text-muted-foreground" style={type("body")}>
-                {filter().folderId !== undefined && !hasNonFolderCondition()
-                  ? "空文件夹"
-                  : hasConditions(filter())
-                    ? "没有符合条件的照片"
-                    : "这个库里没有照片"}
-              </Text>
-              <If when={hasConditions(filter())}>
-                <Button testID="empty-clear" size="sm" variant="secondary" onPress={clearFilter}>
-                  清空所有条件
-                </Button>
-              </If>
-            </View>
+            <Notice
+              testID="empty-hint"
+              title={emptyNotice().title}
+              detail={emptyNotice().detail}
+              action={{
+                label: hasConditions(filter()) ? "清空所有条件" : "刷新",
+                testID: "empty-clear",
+                onPress: () => (hasConditions(filter()) ? clearFilter() : void refreshNow()),
+              }}
+              style={{ position: "absolute", top: 60, left: 0, right: 0 }}
+            />
           </If>
-          </If>
+          </View>
         </View>
 
         <If when={!keywordMode() && view() === "timeline"}>
@@ -2227,16 +2685,50 @@ export function Library(props: {
       </If>
 
       <If when={open()}>
-        <View class="bg-media" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
+        <View class="bg-media" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 50 }}>
           <View style={{ flexDirection: "row", alignItems: "center", padding: 12, gap: 12 }}>
-            <Text class="text-on-media" style={type("body")}>
-              {viewerLabel()}
-            </Text>
+            {/* A long name is cut in the middle and shown whole on hover (rule 7). */}
+            <View
+              style={{ maxWidth: "62%" }}
+              tooltip={
+                <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                  <Text style={{ color: colors.background, fontSize: 12 }}>{viewerLabel()}</Text>
+                </Tooltip>
+              }
+            >
+              <Text
+                testID="viewer-label"
+                class="text-on-media"
+                style={type("body", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}
+              >
+                {viewerLabel()}
+              </Text>
+            </View>
             <View style={{ flex: 1 }} />
             <IconButton label="关闭 (Esc)" icon={X} tone="onMedia" onPress={() => viewer.set(null)} />
           </View>
 
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 8 }}>
+          {/* It grows out of the tile that was pressed: the one frame at the tile's
+              place and size, then the transition to the whole window (rule 3). */}
+          <View
+            style={{
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 8,
+              opacity: viewerEntering() ? 0.15 : 1,
+              transform:
+                viewerEntering() && viewerOrigin() !== null
+                  ? [
+                      { translateX: viewerOrigin()!.x * (gridWidth() > 0 ? gridWidth() : 1200) },
+                      { translateY: viewerOrigin()!.y * (viewHeight() > 0 ? viewHeight() : 700) },
+                      { scale: viewerOrigin()!.scale },
+                    ]
+                  : undefined,
+              transitionProperty: "transform, opacity",
+              transitionDuration: 180,
+            }}
+          >
             <If when={!viewerIsVideo()}>
               {/* Zoom and pan are the scroll view's own: the wheel or a pinch changes
                   the scale, a drag moves the photo once it is bigger than the window,
@@ -2423,6 +2915,8 @@ export function Library(props: {
             </View>
           </If>
 
+          {/* The EXIF and the path are behind 信息 (rule 2); the way to the original
+              file is always one press away. */}
           <View
             testID="exif-bar"
             style={{
@@ -2432,9 +2926,25 @@ export function Library(props: {
               gap: 12,
             }}
           >
-            <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1 })}>
-              {exifLine(exifFields(), viewerSize())}
-            </Text>
+            <IconButton
+              testID="info-toggle"
+              label={infoOpen() ? "收起信息 (I)" : "信息 (I)"}
+              icon={InfoIcon}
+              tone="onMedia"
+              pressed={infoOpen()}
+              onPress={() => infoOpen.set(!infoOpen())}
+            />
+            <If when={infoOpen()}>
+              <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1, numberOfLines: 2 })}>
+                {exifLine(exifFields(), viewerSize())}
+              </Text>
+            </If>
+            <If when={!infoOpen()}>
+              <Text testID="info-hint" class="text-on-media" style={type("muted")}>
+                照片信息、路径与尺寸
+              </Text>
+            </If>
+            <View style={{ flex: 1 }} />
             <Button testID="open-original" size="sm" variant="secondary" onPress={() => void openOriginal()}>
               打开原图
             </Button>
@@ -2460,13 +2970,35 @@ export function Library(props: {
             }}
           >
             <IconButton label="上一张" icon={ChevronLeft} tone="onMedia" onPress={() => step(-1)} />
+            <Text testID="zoom-level" class="text-on-media" style={type("num")}>
+              {`${Math.round(viewerZoom() * 100)}%`}
+            </Text>
             <Text class="text-on-media" style={type("body")}>
-              左右键切换 · Esc 退出 · 滚轮缩放 · 双击 1:1
+              ← → 切换 · + − 缩放 · 0 复位 · I 信息 · Esc 退出
             </Text>
             <IconButton label="下一张" icon={ChevronRight} tone="onMedia" onPress={() => step(1)} />
           </View>
         </View>
       </If>
+
+      {/* The overlays, one at a time, and the undo line under everything (rules 4, 6). */}
+      <If when={paletteOpen()}>
+        <CommandPalette commands={commands()} onClose={() => paletteOpen.set(false)} />
+      </If>
+      <If when={helpOpen()}>
+        <ShortcutsHelp onClose={() => helpOpen.set(false)} />
+      </If>
+      <If when={settingsOpen()}>
+        <SettingsSheet
+          onClose={() => settingsOpen.set(false)}
+          cache={props.thumbs === undefined ? undefined : { text: cacheText(), onClear: () => void clearCache() }}
+          pageSize={pageSize()}
+          dataDir={REMEMBER_PATH === "" ? "" : REMEMBER_PATH.replace(/[\\/][^\\/]*$/, "")}
+          logPath={HEARTBEAT_LOG_PATH}
+          onSwitchAccount={props.onSwitchAccount}
+        />
+      </If>
+      <ToastHost />
     </View>
   );
 }

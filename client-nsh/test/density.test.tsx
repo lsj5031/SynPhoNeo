@@ -7,7 +7,7 @@ const VIEWPORT = { width: 1280, height: 860 };
 
 function savedView(app: { texts: () => string[] }): Record<string, unknown> | null {
   for (const text of app.texts()) {
-    if (!text.startsWith('{"version":1')) continue;
+    if (!text.startsWith('{"version":')) continue;
     try {
       return JSON.parse(text) as Record<string, unknown>;
     } catch {

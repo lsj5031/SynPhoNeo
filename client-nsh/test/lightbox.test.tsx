@@ -22,10 +22,17 @@ async function openPhoto() {
 test("the EXIF line shows what the NAS has, and 打开原图 opens the original", async () => {
   const app = await openPhoto();
 
+  // The shooting information is behind 信息 (rule 2), not always on screen.
+  expect(app.shows("id:exif-line")).toBe(false);
+  await app.press("id:info-toggle");
   await app.waitUntil(
     () => app.texts().some((text) => text.includes("X-T5 · XF 23mm F1.4 R LM WR · f/2.8 · 1/250s · ISO 400 · 4032×3024")),
     { timeout: 20_000 },
   );
+  // I folds it away again, and the way to the original is outside the panel.
+  await app.keyboard.press("i");
+  await app.waitUntil(() => !app.shows("id:exif-line"), { timeout: 10_000 });
+  expect(app.shows("id:open-original")).toBe(true);
 
   await app.press("id:open-original");
   const opened = app.openedUrls();

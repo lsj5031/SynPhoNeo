@@ -1,0 +1,142 @@
+// One notice for every empty, loading and failed place in the client. The spec
+// (specs/synphoneo-ui.md, rule 7) says an edge state is never a bare zero and never
+// three different paragraphs in three files: it is this component, with a title that
+// says what happened, a detail that says why, and one action that says what next.
+//
+// The toast is the same idea for something that already happened: a line at the
+// bottom that can be taken back for five seconds (rule 6). There is no dialog here.
+
+import { signal, Text, View, type ViewStyle } from "nsh";
+import { Button } from "@/components/ui/button";
+import { colors } from "@/lib/ui/theme";
+import { type } from "./typography";
+
+export type NoticeTone = "empty" | "error" | "loading";
+
+/** One place's notice: what, why, and the one thing to do about it. */
+export function Notice(props: {
+  testID?: string;
+  tone?: NoticeTone;
+  title: string;
+  detail?: string;
+  action?: { label: string; testID: string; onPress: () => void };
+  style?: ViewStyle;
+}) {
+  const tone = props.tone ?? "empty";
+  return (
+    <View
+      testID={props.testID}
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        padding: 24,
+        ...props.style,
+      }}
+    >
+      <Text
+        class={tone === "error" ? "text-destructive" : "text-foreground"}
+        style={type("body", { fontWeight: 600 })}
+      >
+        {props.title}
+      </Text>
+      {props.detail === undefined ? undefined : (
+        <Text
+          class="text-muted-foreground"
+          style={type("body", { textAlign: "center", maxWidth: 460 })}
+        >
+          {props.detail}
+        </Text>
+      )}
+      {props.action === undefined ? undefined : (
+        <Button testID={props.action.testID} size="sm" variant="secondary" onPress={props.action.onPress}>
+          {props.action.label}
+        </Button>
+      )}
+    </View>
+  );
+}
+
+export interface Toast {
+  id: number;
+  text: string;
+  /** The label of the button that takes it back; `撤销` unless the caller says otherwise. */
+  undoLabel: string;
+  undo?: () => void;
+}
+
+/** The toasts on screen now; empty most of the time. */
+export const toasts = signal<Toast[]>([]);
+
+let nextToast = 1;
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
+
+/** How long an undo stays offered. The spec's number: five seconds. */
+export const TOAST_MS = 5000;
+
+export function dismissToast(id: number) {
+  const timer = timers.get(id);
+  if (timer !== undefined) clearTimeout(timer);
+  timers.delete(id);
+  toasts.update((list) => list.filter((toast) => toast.id !== id));
+}
+
+/**
+ * Says what just happened, at the bottom, with a way back for TOAST_MS. `undo` is
+ * what the button does; a toast without one (nothing can be restored) says so with
+ * its own label instead of pretending.
+ */
+export function showToast(text: string, options?: { undo?: () => void; undoLabel?: string; ms?: number }): number {
+  const id = nextToast++;
+  const toast: Toast = { id, text, undo: options?.undo, undoLabel: options?.undoLabel ?? "撤销" };
+  toasts.update((list) => [...list, toast]);
+  timers.set(
+    id,
+    setTimeout(() => dismissToast(id), options?.ms ?? TOAST_MS),
+  );
+  return id;
+}
+
+/** The toasts, bottom centre, over everything: the lightest possible confirmation. */
+export function ToastHost() {
+  return (
+    <View
+      testID="toast-host"
+      style={{ position: "absolute", left: 0, right: 0, bottom: 24, alignItems: "center", gap: 8, zIndex: 70 }}
+    >
+      {toasts().map((toast) => (
+        <View
+          testID={`toast-${toast.id}`}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            paddingLeft: 14,
+            paddingRight: 6,
+            paddingVertical: 6,
+            borderRadius: 8,
+            backgroundColor: colors.foreground,
+          }}
+        >
+          <Text testID={`toast-text-${toast.id}`} style={type("body", { color: colors.background })}>
+            {toast.text}
+          </Text>
+          {toast.undo === undefined ? undefined : (
+            <Button
+              testID="toast-undo"
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                const undo = toast.undo;
+                dismissToast(toast.id);
+                undo?.();
+              }}
+            >
+              {toast.undoLabel}
+            </Button>
+          )}
+        </View>
+      ))}
+    </View>
+  );
+}

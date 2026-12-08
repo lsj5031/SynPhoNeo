@@ -1,0 +1,99 @@
+// Rule 4: the whole way in without a mouse. The arrows move a ring in the grid,
+// Enter opens it, Esc closes exactly one layer, `/` goes to search, Ctrl+K is the
+// command palette, `?` the shortcut list, and +/−/0 the lightbox's zoom.
+import { expect, open, test } from "nsh/test";
+import { dsmRoutes } from "./fixtures/dsm";
+
+const VIEWPORT = { width: 1280, height: 860 };
+const PASSWORD = "fixture-password";
+
+async function grid() {
+  const app = await open("../FixtureApp.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+  return app;
+}
+
+test("arrows move the ring, Enter opens it, and Esc closes one layer at a time", async () => {
+  const app = await grid();
+
+  // One ring, on the first photo, as soon as the grid exists.
+  expect(app.count("id:tile-focus-ring")).toBe(1);
+  const first = app.layout("id:tile-focus-ring");
+  expect(first).not.toBe(null);
+
+  await app.keyboard.press("right");
+  await app.waitUntil(() => {
+    const ring = app.layout("id:tile-focus-ring");
+    return ring !== null && first !== null && ring.x > first.x;
+  }, { timeout: 10_000 });
+  expect(app.count("id:tile-focus-ring")).toBe(1);
+
+  await app.keyboard.press("down");
+  await app.waitUntil(() => {
+    const ring = app.layout("id:tile-focus-ring");
+    return ring !== null && first !== null && ring.y > first.y;
+  }, { timeout: 10_000 });
+
+  await app.keyboard.press("enter");
+  await app.waitFor("id:viewer-zoom", { timeout: 10_000 });
+  expect(app.shows("id:photo-grid")).toBe(true);
+
+  // Esc: the lightbox, then nothing else (the panel was never open).
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:viewer-zoom"), { timeout: 10_000 });
+  expect(app.shows("id:photo-grid")).toBe(true);
+
+  // A panel is the next layer down.
+  await app.press("id:camera-toggle");
+  await app.waitFor("id:camera-panel", { timeout: 10_000 });
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:camera-panel"), { timeout: 10_000 });
+  expect(app.shows("id:photo-grid")).toBe(true);
+});
+
+test("/ goes to the search box, and Ctrl+K runs a command from the keyboard", async () => {
+  const app = await grid();
+
+  await app.keyboard.press("/");
+  await app.waitUntil(() => app.shows("id:search-focused"), { timeout: 10_000 });
+
+  // Ctrl+K: the palette, typed into, chosen with the arrows and Enter.
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:command-palette", { timeout: 10_000 });
+  await app.type("id:command-input", "相册");
+  await app.waitFor("id:command-view-albums", { timeout: 10_000 });
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.shows("id:album-grid") || app.shows("id:album-empty") || app.shows("id:album-loading"), {
+    timeout: 10_000,
+  });
+  expect(app.shows("id:photo-grid")).toBe(false);
+
+  // ? is the shortcut list, in the app, not in a document.
+  await app.keyboard.press("shift+/");
+  await app.waitFor("id:help-sheet", { timeout: 10_000 });
+  await app.waitFor("id:shortcut-Ctrl+K", { timeout: 10_000 });
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:help-sheet"), { timeout: 10_000 });
+});
+
+test("+ / − / 0 zoom the lightbox and 0 resets it", async () => {
+  const app = await grid();
+  await app.press("label:IMG_00001.jpg");
+  await app.waitFor("id:zoom-level", { timeout: 10_000 });
+  expect(app.texts()).toContain("100%");
+
+  await app.keyboard.press("plus");
+  await app.waitUntil(() => app.texts().includes("150%"), { timeout: 10_000 });
+  await app.keyboard.press("minus");
+  await app.waitUntil(() => app.texts().includes("100%"), { timeout: 10_000 });
+  await app.keyboard.press("plus");
+  await app.waitUntil(() => app.texts().includes("150%"), { timeout: 10_000 });
+  await app.keyboard.press("0");
+  await app.waitUntil(() => app.texts().includes("100%"), { timeout: 10_000 });
+});
