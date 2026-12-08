@@ -9,6 +9,7 @@
 // is stubbed with.
 
 import authSuccess from "./auth-success.json";
+import REAL_BUCKETS from "./timeline-buckets.json";
 import auth400 from "./auth-error-400.json";
 import auth401 from "./auth-error-401.json";
 import auth402 from "./auth-error-402.json";
@@ -45,8 +46,21 @@ export interface StubOptions {
   auth?: AuthScenario;
   /** Items the library reports. */
   total?: number;
+  /** Month buckets the timeline answers with (default: the real distribution captured on 2026-12-08). */
+  buckets?: readonly { year: number; month: number; count: number }[];
   /** Answer 119 to every Photos call: the session was swept. */
   expire?: boolean;
+}
+
+/** `Browse.Timeline get`: day entries inside page chunks, as the real NAS sends them. */
+function timelineBody(buckets: readonly { year: number; month: number; count: number }[]) {
+  const days = buckets.map((bucket) => ({
+    year: bucket.year,
+    month: bucket.month,
+    day: 1,
+    item_count: bucket.count,
+  }));
+  return { success: true, data: { section: [{ limit: days.length, list: days }] } };
 }
 
 interface StubRequest {
@@ -120,6 +134,10 @@ export function dsmRoutes(options: StubOptions = {}) {
         return { body: options.expire === true ? sessionExpired : userInfoOk };
       }
       if (options.expire === true) return { body: sessionExpired };
+
+      if (api === "SYNO.Foto.Browse.Timeline") {
+        return { body: timelineBody(options.buckets ?? REAL_BUCKETS.months) };
+      }
 
       if (api === "SYNO.Foto.Browse.Item" && method === "count") {
         return { body: { success: true, data: { ...browseCount.data, count: total } } };

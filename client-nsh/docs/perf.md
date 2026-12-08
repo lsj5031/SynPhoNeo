@@ -79,3 +79,45 @@ nsh test test/shots.test.tsx --target windows --fps   # 真实 Windows 窗口
 - **缩略图从“不存在”变成 67 ms／78 KB**。打桩不提供图片，所以之前网格截图里格子是空的。
 - count（134 ms）比 list（222 ms）只快一点，说明这台 NAS 上“数个数”本身也不是零成本，不适合频繁轮询。
 - 以上都是**单次采样的量级**，不是压测；NAS 端磁盘缓存、并发会话数都会改变这些数。
+
+## 六、时间线（2026-12-08，打桩 20,067 张）
+
+同一台机器、同一次会话里量两遍：先用 `5279b5b`（平铺网格，`git show HEAD:client-nsh/src/library.tsx`
+临时换回去跑一遍）再用本轮的时间线代码，口径一致才有可比性。命令：
+
+```bash
+nsh test test/browse.test.tsx --trace      # 冷启动、首屏、滚动一帧
+nsh test test/timeline.test.tsx --trace    # 20,067 张的滚动、拖动、翻页
+```
+
+| 指标 | 平铺网格（`5279b5b`） | 时间线（本轮） |
+| --- | --- | --- |
+| 冷启动首帧 eval / total | 3.25 ms / 5.06 ms | 3.58 ms / 4.94 ms |
+| 首屏 120 张那一次 commit | 819 ops / 1.60–2.01 ms | 811 ops / 0.87 ms |
+| 滚动一帧（含追加一页） | 152 ops / 0.47–0.62 ms | 906 ops / 0.79–1.04 ms |
+| 20,067 张滚动时的窗口重建 | — | 120 次，中位 **1.53 ms**、p95 2.70 ms、最大 7.61 ms，无一次 >16 ms |
+
+怎么读：
+
+- **冷启动没有变差**：eval 3.58 vs 3.25 ms、total 4.94 vs 5.06 ms，都在同一次运行的抖动范围内
+  （两次 open 的差就有 ±0.4 ms）。时间线在登录屏上不建任何格子。
+- **滚动一帧的 ops 变多**（152 → 906），因为跨过一行时整屏窗口重新生成（约 10 行 × 10 格）；
+  但在行内滚动不发新 commit，所以真正掉帧的风险点是「跨行」那一下，而它中位 1.53 ms、最坏 7.61 ms。
+  平铺网格靠复用单元格，单帧更便宜，但一次要建 20,000 个格子的列表，窗口一大就贵在别处。
+- **首屏 commit 反而更便宜**（0.87 vs 1.60–2.01 ms）：时间线一屏只挂视口 ±3 行，约 80 个格子，
+  不是 120 个。
+- 数字都是**无头引擎 + 打桩网络**；真机的网络与缩略图耗时见第五节，别混着比。
+
+真机上的一次数据面测量（同一天，`Browse.Timeline get` + 四页 `Browse.Item list`，走应用落盘的会话）：
+
+| 请求 | 耗时 | 结果 |
+| --- | --- | --- |
+| `Browse.Item count` | 1,370 ms（同一会话早先一次是 134 ms，NAS 忙闲差别很大） | 20,067 |
+| `Browse.Timeline get`（`offset=0&limit=10000`） | 920 ms（早先 1,416 ms） | 190 chunk / 3,082 天 / 合计 20,067（无未标注日期） |
+| `Browse.Item list` offset 0 / 120 | 404 ms / 590 ms | 120 张，拍摄时间严格倒序 |
+| `Browse.Item list` offset 9,960 | 490 ms | 120 张，2023-04-04…2023-04-15 |
+| `Browse.Item list` offset 19,947（最后一页） | 493 ms | 120 张，2017-01-02…2017-05-16，没有缺失 `time` 的行 |
+
+结论：`SYNO.Foto.Browse.Item list` **没有**按月/按日聚合的参数，分页只能按 offset 硬拉；月份分布走
+`SYNO.Foto.Browse.Timeline get`，客户端按 `(year, month)` 去重后求和（`gateway/src/mapping/buckets.ts`
+的同一套做法），再据此算每个月的 `offset`。这就是时间线的数据模型，`docs/parity.md` 的两行也据此写。

@@ -10,6 +10,7 @@ const AUTH_API = "SYNO.API.Auth";
 /** Recipe-verified login/logout version (architecture §4) — NOT Info's max. */
 const AUTH_VERSION = 6;
 const ITEM_VERSION = 7;
+const TIMELINE_VERSION = 6;
 const THUMB_VERSION = 2;
 const USER_INFO_VERSION = 1;
 const DEVICE_NAME = "SynPhoNeo";
@@ -153,6 +154,12 @@ export function loginParams(
   return { account, passwd: password, format: "sid", ...extra };
 }
 
+export interface MonthBucket {
+  year: number;
+  month: number;
+  count: number;
+}
+
 export interface LoginRequest {
   password: string;
   otp?: string;
@@ -251,6 +258,42 @@ export class SynologyPhotos {
   /** The lightest read there is (`UserInfo me`), used only to watch DSM's idle sweep. */
   async heartbeat(): Promise<void> {
     await this.request("SYNO.Foto.UserInfo", USER_INFO_VERSION, "me", {});
+  }
+
+  /**
+   * Month buckets of the whole library. `Browse.Timeline get` answers per DAY, in
+   * page chunks (`data.section[].list[]`), so they are flattened, deduped by day
+   * and summed per month — the gateway's mapping (gateway/src/mapping/buckets.ts).
+   */
+  async buckets(): Promise<MonthBucket[]> {
+    const data = (await this.request("SYNO.Foto.Browse.Timeline", TIMELINE_VERSION, "get", {
+      offset: "0",
+      limit: "10000",
+    })) as { section?: unknown } | null;
+
+    const sections = (data ?? {}).section;
+    const months = new Map<string, MonthBucket>();
+    const days = new Set<string>();
+    if (Array.isArray(sections)) {
+      for (const chunk of sections as { list?: unknown }[]) {
+        const list = chunk?.list;
+        if (!Array.isArray(list)) continue;
+        for (const entry of list as { year?: unknown; month?: unknown; day?: unknown; item_count?: unknown }[]) {
+          const year = asNumber(entry?.year);
+          const month = asNumber(entry?.month);
+          if (year === undefined || month === undefined) continue;
+          const dayKey = `${year}-${month}-${asNumber(entry?.day) ?? 0}`;
+          if (days.has(dayKey)) continue;
+          days.add(dayKey);
+          const count = asNumber(entry?.item_count) ?? 0;
+          const monthKey = `${year}-${month}`;
+          const known = months.get(monthKey);
+          if (known === undefined) months.set(monthKey, { year, month, count });
+          else known.count += count;
+        }
+      }
+    }
+    return [...months.values()].sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month));
   }
 
   async count(): Promise<number> {

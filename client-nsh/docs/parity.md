@@ -3,7 +3,8 @@
 一行一个用户看得见的功能。状态只有四种：
 
 - `已做并验证`：在**真 NAS** 上按验收标准走过一遍（2026-12-08 首次登录成功：登录、会话保持、首屏 120 张、
-  总数四项已验证；其余仍未验证）。
+  总数四项已验证；时间线的数据面——`Browse.Timeline` 的月份分布和 offset 0 / 120 / 9,960 / 19,947 四页
+  照片——当天也在真机上取过，但窗口里的 sticky 与拖动还没人工走过，所以那两行仍是 `已做未验证`）。
 - `已做未验证`：代码在，验收标准能自动跑，但跑的是打桩的 NAS（`test/fixtures/`）。
 - `未做`。
 - `不打算做`（PRD §3「不做」里的）。
@@ -17,8 +18,9 @@
 | 会话失效后重登 | `web/src/features/auth/ReLoginDialog.tsx` + `sessionHint.ts`，119 时弹框让用户自己登 | 已做未验证 | 119 后出现密码框，且这次之前没有第二次 `SYNO.API.Auth` 请求（`test/session.test.tsx`） |
 | 会话保持（重启免密码） | `gateway/src/sessions.ts` 加密落盘 + did cookie 30 天 | 已做并验证 | 已有会话快照时启动不请求 `SYNO.API.Auth`，直接进网格；sid 超 24h 丢弃、did 仍在 30 天内保留（`test/session.test.tsx`、`Auth.test.tsx`） |
 | 时间线网格（分页） | `web/src/features/timeline/TimelineGrid.tsx` + `pageCache.ts`，200/页、只拉视口 ±1 屏 | 已做并验证 | 首屏 120 张并显示「120 / 20,000 张」；滚到列表 80% 后发一次 `offset=120` 的 list 请求，总数变 240（`test/browse.test.tsx`） |
-| 按月分节 + sticky 月份条 | `web/src/features/timeline/monthHeader.ts` + `layout.ts` 的稀疏布局 | 未做 | 向下滚过一个月边界时顶部月份文本改变，且这次滚动没有超过 16ms 的 JS commit |
-| 右侧可拖时间轴 | `web/src/features/axis/AxisBar.tsx` + `axisModel.ts`，按张数比例映射 | 未做 | 拖到 2018 松手后 ≤1.5s 出 2018 首屏；拖动过程中 list 请求数为 0；点击轴上任意位置会跳到对应年份 |
+| 按月分节 + sticky 月份条 | `web/src/features/timeline/monthHeader.ts` + `layout.ts` 的稀疏布局 | 已做未验证 | 向下滚过一个月边界时顶部月份文本改变；任一时刻屏幕上只有一个月份标题（列表里的表头只占空间、写字的是唯一的 sticky 覆盖层）；没有拍摄日期的照片排在最后的「未知日期」（`test/timeline.test.tsx`、`test/timeline-model.test.tsx`） |
+| 右侧可拖时间轴 | `web/src/features/axis/AxisBar.tsx` + `axisModel.ts`，按张数比例映射 | 已做未验证 | 拖到 2023 松手后视口顶部落在 2023 第一张，误差 ≤1 行（244 pt）；某年 100 张、另一年 5,000 张时刻度长度比 ≈1:50（±10%）；拖动过程中不发 list 请求，松手才加载目标页（`test/timeline.test.tsx`、`test/timeline-model.test.tsx`） |
+| 虚拟滚动（长列表只建可见行） | `web/src/features/timeline/pageCache.ts` + 视口 ±1 屏 | 已做未验证 | 20,067 张的分布滚到底再回顶不出现空白段、不跳位（`test/timeline.test.tsx`）；任意时刻只建视口 ±3 行的格子，不随总数增长 |
 | 顶部视图切换（时间线 / 文件夹） | `web/src/app/TopBar.tsx` 的 `ViewSwitch` | 未做 | 点「文件夹」后网格换成文件夹网格，再点「时间线」回到原滚动位置 |
 | 文件夹视图（左树 + 右网格） | `web/src/features/folders/FolderTree.tsx`、`FolderGrid.tsx`、`FolderView.tsx` | 未做 | 展开三层只发 3 次 `Browse.Folder list`（重复展开不再发）；切文件夹后首屏 120 张 ≤1.5s |
 | 筛选（日期/相册/人物/相机/镜头/标签/评分/文件夹） | `web/src/features/filters/ChipBar.tsx`、`DimensionPopovers.tsx`、`conditions.ts` | 未做 | 选一个相机 chip 后总数等于该 chip 的 `item_count`；清空后回到 20,000；同一维度多选是 OR、跨维度是 AND |

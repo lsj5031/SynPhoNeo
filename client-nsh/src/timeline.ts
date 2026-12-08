@@ -1,0 +1,241 @@
+// The timeline's layout model, kept free of views so it can be tested on its own:
+// month sections from the NAS's day buckets, a flat row list for the virtualised
+// list, and the year spans the axis is drawn from. The axis spaces a year by how
+// many photos it holds (PRD §5.3), not by elapsed time.
+
+import type { MonthBucket } from "./synology";
+
+/** A section header row's height, in points. */
+export const HEADER_HEIGHT = 34;
+/** The space under a photo row, between it and the next row. */
+export const ROW_GAP = 8;
+/** Label of the section undated photos fall into; always last. */
+export const UNKNOWN_LABEL = "未知日期";
+
+export interface TimelineSection {
+  /** `2026-8`, or `unknown`. */
+  key: string;
+  /** 0 for the undated section. */
+  year: number;
+  month: number;
+  count: number;
+  label: string;
+  /** The section's first item, as a global index in the library's order. */
+  offset: number;
+  unknown: boolean;
+}
+
+export interface TimelineRow {
+  key: string;
+  kind: "header" | "photos";
+  /** Index into the sections. */
+  section: number;
+  /** First global item index of the row (photos rows; a header keeps its section's). */
+  from: number;
+  /** Items in the row (0 for a header). */
+  count: number;
+}
+
+export interface YearSpan {
+  year: number;
+  count: number;
+  /** Where the year starts and ends along the axis, as 0…1 of its length. */
+  start: number;
+  end: number;
+  /** The row of the year's first photo. */
+  firstPhotoRow: number;
+}
+
+export function monthLabel(year: number, month: number): string {
+  return `${year} 年 ${month} 月`;
+}
+
+/**
+ * Buckets → sections, newest first; zero-count months are dropped, and whatever
+ * the buckets do not account for (undated photos) goes last under 未知日期.
+ */
+export function monthSections(
+  buckets: readonly MonthBucket[],
+  unknownCount: number,
+): TimelineSection[] {
+  const dated = buckets
+    .filter((bucket) => bucket.count > 0)
+    .slice()
+    .sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month));
+
+  const sections: TimelineSection[] = [];
+  let offset = 0;
+  for (const bucket of dated) {
+    sections.push({
+      key: `${bucket.year}-${bucket.month}`,
+      year: bucket.year,
+      month: bucket.month,
+      count: bucket.count,
+      label: monthLabel(bucket.year, bucket.month),
+      offset,
+      unknown: false,
+    });
+    offset += bucket.count;
+  }
+
+  if (unknownCount > 0) {
+    sections.push({
+      key: "unknown",
+      year: 0,
+      month: 0,
+      count: unknownCount,
+      label: UNKNOWN_LABEL,
+      offset,
+      unknown: true,
+    });
+  }
+  return sections;
+}
+
+/** A header row per section, then one row per `columns` photos of it. */
+export function buildRows(
+  sections: readonly TimelineSection[],
+  columns: number,
+): TimelineRow[] {
+  const safeColumns = Math.max(1, Math.floor(columns));
+  const rows: TimelineRow[] = [];
+  sections.forEach((section, index) => {
+    rows.push({ key: `${section.key}:header`, kind: "header", section: index, from: section.offset, count: 0 });
+    for (let start = 0; start < section.count; start += safeColumns) {
+      rows.push({
+        key: `${section.key}:${start}`,
+        kind: "photos",
+        section: index,
+        from: section.offset + start,
+        count: Math.min(safeColumns, section.count - start),
+      });
+    }
+  });
+  return rows;
+}
+
+export function rowHeight(row: TimelineRow, tileSize: number): number {
+  return row.kind === "header" ? HEADER_HEIGHT : tileSize + ROW_GAP;
+}
+
+/** Each row's top, as a prefix sum: what the sticky header and the axis rely on. */
+export function rowStarts(rows: readonly TimelineRow[], tileSize: number): number[] {
+  const starts = new Array<number>(rows.length);
+  let y = 0;
+  for (let i = 0; i < rows.length; i++) {
+    starts[i] = y;
+    y += rowHeight(rows[i], tileSize);
+  }
+  return starts;
+}
+
+export function contentHeight(rows: readonly TimelineRow[], tileSize: number): number {
+  let height = 0;
+  for (const row of rows) height += rowHeight(row, tileSize);
+  return height;
+}
+
+/** The row the viewport's top edge is in, by binary search over the starts. */
+export function rowAtOffset(starts: readonly number[], y: number): number {
+  if (starts.length === 0) return 0;
+  if (y <= starts[0]) return 0;
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (starts[mid] <= y) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+/**
+ * Year spans for the axis, newest first, each as long as its share of the photos.
+ * The undated section has no year and is left off the axis.
+ */
+export function yearSpans(
+  sections: readonly TimelineSection[],
+  rows: readonly TimelineRow[],
+): YearSpan[] {
+  const counts = new Map<number, number>();
+  const order: number[] = [];
+  for (const section of sections) {
+    if (section.unknown) continue;
+    if (!counts.has(section.year)) {
+      counts.set(section.year, 0);
+      order.push(section.year);
+    }
+    counts.set(section.year, (counts.get(section.year) ?? 0) + section.count);
+  }
+
+  const total = order.reduce((sum, year) => sum + (counts.get(year) ?? 0), 0);
+  if (total <= 0) return [];
+
+  const firstRowOfYear = new Map<number, number>();
+  rows.forEach((row, index) => {
+    if (row.kind !== "photos") return;
+    const year = sections[row.section]?.year ?? 0;
+    if (year > 0 && !firstRowOfYear.has(year)) firstRowOfYear.set(year, index);
+  });
+
+  const spans: YearSpan[] = [];
+  let cursor = 0;
+  for (const year of order) {
+    const count = counts.get(year) ?? 0;
+    spans.push({
+      year,
+      count,
+      start: cursor / total,
+      end: (cursor + count) / total,
+      firstPhotoRow: firstRowOfYear.get(year) ?? 0,
+    });
+    cursor += count;
+  }
+  return spans;
+}
+
+export function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+export function yearAtRatio(spans: readonly YearSpan[], ratio: number): YearSpan | undefined {
+  if (spans.length === 0) return undefined;
+  const at = clamp01(ratio);
+  for (const span of spans) if (at < span.end) return span;
+  return spans[spans.length - 1];
+}
+
+/**
+ * The section a drag at `ratio` lands on: the year's share of the axis maps to its
+ * share of the photos, and the photo's global index names the month it is in.
+ */
+export function sectionAtRatio(
+  sections: readonly TimelineSection[],
+  spans: readonly YearSpan[],
+  ratio: number,
+): TimelineSection | undefined {
+  const span = yearAtRatio(spans, ratio);
+  if (span === undefined) return undefined;
+  const within = span.end === span.start ? 0 : (clamp01(ratio) - span.start) / (span.end - span.start);
+  const itemIndex = Math.min(span.count - 1, Math.floor(within * span.count));
+
+  const yearSections = sections.filter((section) => section.year === span.year);
+  for (const section of yearSections) {
+    if (itemIndex >= section.offset - yearSections[0].offset && itemIndex < section.offset - yearSections[0].offset + section.count) {
+      return section;
+    }
+  }
+  return yearSections[0];
+}
+
+/** The row of a section's first photo, for the axis to scroll to. */
+export function firstPhotoRowOfSection(
+  rows: readonly TimelineRow[],
+  sectionIndex: number,
+): number {
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].kind === "photos" && rows[i].section === sectionIndex) return i;
+  }
+  return 0;
+}

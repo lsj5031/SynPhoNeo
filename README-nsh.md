@@ -113,8 +113,15 @@ cp nas.config.example.json nas.config.json
 （这就是重启时应用发的那一发），所以“重启免密码”成立——靠的是 sid，不是密码。库总数 20,067，首页
 120 张中位 222 ms，第一张 xl 缩略图 67 ms／78 KB。数字见 `docs/perf.md` 第五节。
 
+时间线的数据面也在这台真机上核对过：`Browse.Timeline get` 一次返回 190 个 chunk / 3,082 天 / 合计 20,067
+（正好等于 count，没有未标注日期的照片，920–1,416 ms）；`Browse.Item list` 在 offset 0 / 120 / 9,960 / 19,947
+各拉一页，每页 120 张、拍摄时间严格倒序、没有缺失 `time` 的行，最后一页落在 2017-01-02…2017-05-16。
+`list` **没有**按月/按日聚合的参数，所以月份分布走 `Browse.Timeline`，客户端自己按月求和。数字见
+`docs/perf.md` 第六节。
+
 还没验证的：`did` 真正免掉验证码这一步需要再输一次密码才能观察（配方里带 did 的登录依然要 `passwd`，
-`did` 只免 OTP），所以留作待验证；灯箱、分页滚动、错误重试也还没在真机上走。
+`did` 只免 OTP），所以留作待验证；时间线的 sticky 条与拖动、灯箱、错误重试也还没在真机窗口里人工走过
+（自动测试跑的是打桩数据）。
 
 **心跳与 DSM 空闲回收：尚未确认，需继续观察。** 到这一刻 `heartbeat.log` 还是 0 行——登录后窗口
 没停留满 5 分钟，还没到第一次心跳。要得出“心跳是否让 DSM 不回收会话”的结论，得让窗口开着至少
@@ -129,9 +136,9 @@ cp nas.config.example.json nas.config.json
 | --- | --- |
 | ![登录](client-nsh/docs/screenshots/login.png) | ![验证码](client-nsh/docs/screenshots/otp.png) |
 
-| 网格 | 全屏 |
+| 时间线（月份条 + 右侧时间轴） | 全屏 |
 | --- | --- |
-| ![网格](client-nsh/docs/screenshots/grid.png) | ![全屏](client-nsh/docs/screenshots/viewer.png) |
+| ![时间线](client-nsh/docs/screenshots/grid.png) | ![全屏](client-nsh/docs/screenshots/viewer.png) |
 
 ## 文档
 
@@ -189,13 +196,17 @@ cp nas.config.example.json nas.config.json
 - 配置：`client-nsh/nas.config.json`，gitignore，报错只提路径不提内容；不含密码。
 - 登录：密码 → （403/406）验证码 → sid + did，中文界面；会话加密存在用户数据目录，重启免密；
   失效回到密码框；5 分钟一次心跳日志。
-- 列表 + 缩略图网格：`SYNO.Foto.Browse.Item` 分页（默认 120/页），原生 `List` + 复用
-  单元格，滚动到 80% 自动取下一页，不会一次拉几万张。
+- 时间线：照片按拍摄月份分节（`2026 年 8 月`），没有拍摄日期的进最后的「未知日期」；顶部只有一条
+  sticky 月份条，跨月时随滚动换字；右侧是按张数比例分配长度的年份时间轴，拖动时显示落到的月份、松手
+  跳到那个月的第一张。
+- 列表 + 缩略图网格：`SYNO.Foto.Browse.Item` 分页（默认 120/页），自己写的虚拟滚动只建视口 ±3 行的
+  格子，滚动到哪就取哪一页，不会一次拉几万张（20,067 张滚到底再回顶不空白、不跳位，见
+  `test/timeline.test.tsx`）。
 - 全屏查看：点任意一张铺满窗口，`←`/`→` 切换（并预取相邻一张的 xl 缩略图），`Esc` 退出。
 - 深浅色：跟随系统（`colorScheme()` 读到 `light`，shadcn-nsh 主题层据此切 light/dark 调色板）。
 
-没做的（按约定不在这一段范围内）：上传、相册管理、搜索/筛选、视频播放、时间线分组、
-文件夹视图、共享空间切换。都还是只读。
+没做的（按约定不在这一段范围内）：上传、相册管理、搜索/筛选、视频播放、文件夹视图、
+共享空间切换。都还是只读。
 
 ## 下次该做什么
 

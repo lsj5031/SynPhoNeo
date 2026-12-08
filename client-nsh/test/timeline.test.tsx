@@ -1,0 +1,118 @@
+// The timeline as a user meets it: sticky month, scrolling to the end and back,
+// and the axis jump. The layout model is covered by test/timeline-model.test.tsx.
+import { expect, open, test } from "nsh/test";
+import compact from "./fixtures/timeline-buckets-compact.json";
+import { dsmRoutes } from "./fixtures/dsm";
+
+const VIEWPORT = { width: 2600, height: 1400 };
+const PASSWORD = "fixture-password";
+
+function monthLabels(app: { texts: () => string[] }) {
+  return app.texts().filter((text) => /^\d{4} 年 \d+ 月$/.test(text) || text === "未知日期");
+}
+
+async function signIn(buckets?: readonly { year: number; month: number; count: number }[], total?: number) {
+  const app = await open("../FixtureApp.tsx", {
+    network: dsmRoutes({ auth: "no-otp", buckets: buckets ?? compact.months, total: total ?? compact.total }),
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+  return app;
+}
+
+test("the sticky header names the month, and changes when one is crossed", async () => {
+  const app = await signIn();
+  expect(monthLabels(app)).toEqual(["2024 年 6 月"]);
+
+  await app.scroll("id:photo-grid", 2400);
+  await app.waitUntil(() => monthLabels(app)[0] !== "2024 年 6 月", { timeout: 15_000 });
+  // Never two month names at once: the bar is the only place a month is drawn.
+  expect(monthLabels(app).length).toBe(1);
+});
+
+test("to the end and back to the top leaves no blank stretch", async () => {
+  const app = await signIn();
+
+  await app.scroll("id:photo-grid", 6000);
+  await app.waitUntil(() => monthLabels(app)[0] === "2023 年 3 月", { timeout: 20_000 });
+
+  await app.scroll("id:photo-grid", -6000);
+  await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 20_000 });
+  // Back at the top: the first photo is there again, not a hole.
+  expect(app.shows("label:IMG_00001.jpg")).toBe(true);
+});
+
+test("dragging the axis to 2023 lands on 2023's first photo", async () => {
+  const app = await signIn();
+
+  const segment = app.layout("id:axis-2023");
+  expect(segment).not.toBe(null);
+  const up = segment === null ? 1 : Math.max(1, segment.height / 2 - 1);
+  await app.drag("id:axis-2023", { y: -up });
+  await app.waitUntil(() => monthLabels(app)[0] === "2023 年 3 月", { timeout: 15_000 });
+  // The 2023 section starts at item 120, so IMG_00121 is the first photo there.
+  expect(app.shows("label:IMG_00121.jpg")).toBe(true);
+
+  // …and it is at the top, within one row (a row is one tile tall: 244 pt here).
+  const grid = app.layout("id:photo-grid");
+  const landing = app.layout("label:IMG_00121.jpg");
+  expect(grid).not.toBe(null);
+  expect(landing).not.toBe(null);
+  if (grid !== null && landing !== null) expect(landing.y - grid.y).toBeLessThanOrEqual(244);
+});
+
+test("the real 20,067 list reaches its end and comes back without a hole", async () => {
+  const app = await open("../FixtureApp.tsx", {
+    network: dsmRoutes({ auth: "no-otp", total: 20067 }),
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+
+  // 2017 is the oldest year: drag its segment to the top, so the release lands on
+  // its first month and the list jumps to that month's first photo (19,768).
+  const segment = app.layout("id:axis-2017");
+  expect(segment).not.toBe(null);
+  const up = segment === null ? 1 : Math.max(1, segment.height / 2 - 1);
+  await app.drag("id:axis-2017", { y: -up });
+  await app.waitUntil(() => app.shows("label:IMG_19768.jpg"), { timeout: 20_000 });
+
+  // The last screen of 20,067 photos: the very last one is there, not a hole.
+  await app.scroll("id:photo-grid", 8500);
+  await app.waitUntil(() => app.shows("label:IMG_20067.jpg"), { timeout: 30_000 });
+  // The last screen still belongs to 2017, and only one month names it.
+  expect(monthLabels(app).length).toBe(1);
+  expect(monthLabels(app)[0]).toMatch(/^2017 年 /);
+
+  // A screen up still draws photos: no blank stretch behind the end.
+  await app.scroll("id:photo-grid", -1500);
+  expect(app.count("id:tile")).toBeGreaterThan(10);
+
+  // And the axis back to the newest month leaves no blank screen behind.
+  const newest = app.layout("id:axis-2026");
+  expect(newest).not.toBe(null);
+  await app.drag("id:axis-2026", { y: -(newest === null ? 1 : Math.max(1, newest.height / 2 - 1)) });
+  await app.waitUntil(() => app.shows("label:IMG_00001.jpg"), { timeout: 20_000 });
+  expect(monthLabels(app)).toEqual(["2026 年 8 月"]);
+});
+
+test("the real 20,067 distribution builds and opens on its newest month", async () => {
+  // No buckets given: dsmRoutes answers with test/fixtures/timeline-buckets.json,
+  // the distribution captured from the real NAS.
+  const app = await open("../FixtureApp.tsx", {
+    network: dsmRoutes({ auth: "no-otp", total: 20067 }),
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+  expect(app.texts()).toContain("120 / 20,067 张");
+  expect(monthLabels(app)).toEqual(["2026 年 8 月"]);
+});

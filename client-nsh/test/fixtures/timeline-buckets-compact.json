@@ -1,0 +1,9 @@
+{
+  "source": "synthetic: three months across two years, small enough to scroll in a test",
+  "total": 240,
+  "months": [
+    { "year": 2024, "month": 6, "count": 60 },
+    { "year": 2024, "month": 5, "count": 60 },
+    { "year": 2023, "month": 3, "count": 120 }
+  ]
+}
