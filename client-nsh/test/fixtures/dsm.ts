@@ -171,6 +171,14 @@ export interface StubOptions {
   buckets?: readonly { year: number; month: number; count: number }[];
   /** Answer 119 to every Photos call: the session was swept. */
   expire?: boolean;
+  /**
+   * A switch the test flips while the app runs: `expire` answers 119 to the next Photos
+   * call once (a swept session) and clears itself; `rejectLogin` answers 400 to the
+   * next login (a password the user changed).
+   */
+  control?: { expire: boolean; rejectLogin?: boolean; offline?: boolean };
+  /** The only password the login accepts; another one gets 400 (a password the user changed). */
+  acceptPassword?: string;
   /** Answer 119 to a call whose URL carries no `_sid`: what a cleared session sends. */
   requireSid?: boolean;
   /** Answer 801 to `Browse.Folder list`: the tree must say why, not show nothing. */
@@ -409,6 +417,13 @@ export function dsmRoutes(options: StubOptions = {}) {
         // Signing out: the NAS drops the sid and says so.
         if (method === "logout") return { body: { success: true, data: {} } };
         if (scenario === "bad-password") return { body: auth400 };
+        if (options.acceptPassword !== undefined && params.get("passwd") !== options.acceptPassword) {
+          return { body: auth400 };
+        }
+        if (options.control?.rejectLogin === true) {
+          options.control.rejectLogin = false;
+          return { body: auth400 };
+        }
         if (scenario === "disabled") return { body: auth401 };
         if (scenario === "no-photos") return { body: auth402 };
 
@@ -426,6 +441,9 @@ export function dsmRoutes(options: StubOptions = {}) {
         return { body: login };
       }
 
+      // The network is down (NAS off, another Wi-Fi): the request never gets an answer.
+      if (options.control?.offline === true) throw new Error("network unreachable");
+
       // The account this call is signed in as, and its library: a switch of account
       // changes both, the way two accounts on one NAS differ.
       const sidMatch = /[?&]_sid=([^&]*)/.exec(request.url);
@@ -442,7 +460,13 @@ export function dsmRoutes(options: StubOptions = {}) {
         return { body: sessionExpired };
       }
 
-      // Every Photos endpoint answers 119 when the session has been swept.
+      // Every Photos endpoint answers 119 when the session has been swept, or when
+      // the test's control says it just was.
+      if (options.control?.expire === true) {
+        // One swept session: the next call is fine, as it is after a real re-login.
+        options.control.expire = false;
+        return { body: sessionExpired };
+      }
       if (api === "SYNO.Foto.UserInfo") {
         return { body: options.expire === true ? sessionExpired : userInfoOk };
       }

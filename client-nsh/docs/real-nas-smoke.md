@@ -60,17 +60,22 @@ nsh run            # 真实 Win32 窗口
   有月份缓存时紧跟一行 `[perf] months-cache <ms>ms total=<N> months=<M> age=<x>m`。
 - 这一步是 `/api 登录` 之外最关键的：它证明会话文件在用户数据目录里被读到并解密成功。
 
-## 5. 心跳（要等 5 分钟）
+## 5. 保活（要等 5 分钟，然后越来越稀）
 
 放着别动，5 分钟后 `%APPDATA%\com.example.synphoneo\heartbeat.log` 末尾多一行：
 
 ```
-<ISO 时间> +5m ok
+<ISO 时间> ok
 ```
 
-再等 5 分钟多一行 `+10m ok`。这个文件每 5 分钟追加一行，
-看到 `+Nm expired` 说明 DSM 在这个空闲点回收了会话——这正是要观察的
-数字，记下 N。
+间隔是 5 → 10 → 20 → 40 分钟（成功后逐级拉长，封顶 40），终端里对应一行
+`[perf] keepalive ok step=10m wait=10m offline=0`。看到 `<ISO> expired` 说明 DSM 在这个空闲点
+回收了会话，紧接着应该有一行 `[perf] relogin <ms>`（静默重登成功，界面不动），以及一条
+`[perf] keepalive expired step=… wait=…`（降了一级）。看到 `<ISO> relogin failed` 才是真的要人介入：
+底部会出现非模态提示条。
+
+顺带看两件事：`nas.config.json` 里出现了 `keepAliveMinutes`（只可能是 5/10/20/40），
+密码只在不输入密码重启后的凉启动里生效（下一次会话过期时 `[perf] relogin` 证明它从密钥库读到了密码）。
 
 ## 6. 判成功
 
@@ -83,7 +88,7 @@ nsh run            # 真实 Win32 窗口
 5. 第一个月份标题是库里最新的月份，向上一滚跨月时标题跟着变，屏幕上只有一条月份文本；
 6. 把右侧时间轴拖到最老的年份松手，视口顶部落在那一年第一张（误差 ≤1 行），顶部月份也换成那个月；
 7. 重启不问密码（第 4 步）；
-8. `heartbeat.log` 里至少一条 `+5m ok`。
+8. `heartbeat.log` 里至少一条 `<ISO> ok`，终端里一条 `[perf] keepalive ok step=…`。
 
 第 5、6 条的数据面已经用落盘会话直接发过请求验证（`Browse.Timeline get` 合计等于 count，四页
 `Browse.Item list` 都严格倒序），还没在真机窗口里人工拖过。

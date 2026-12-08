@@ -27,7 +27,9 @@
 | --- | --- | --- | --- |
 | 登录（账号 + 密码） | `web/src/features/auth/LoginPage.tsx` → `gateway/src/routes/auth.ts` 的 `POST /api/login`，网关持有 sid | 已做并验证 | 输入密码点「登录」后出现网格；400 显示「账号或密码不对」、401「这个账号被停用了」、402「这个账号没有 Photos 权限」（`test/login.test.tsx`） |
 | 两步验证码 | `web/src/features/auth/LoginForm.tsx`：登录 403 时在同一表单展开验证码框 | 已做未验证 | 403 或 406 后出现验证码框；404 显示「验证码不对」且码框仍在；输入正确码进入网格（`test/login.test.tsx`） |
-| 会话失效后重登 | `web/src/features/auth/ReLoginDialog.tsx` + `sessionHint.ts`，119 时弹框让用户自己登 | 已做未验证 | 119 后出现密码框，且这次之前没有第二次 `SYNO.API.Auth` 请求（`test/session.test.tsx`） |
+| 会话失效后重登 | `web/src/features/auth/ReLoginDialog.tsx` + `sessionHint.ts`，119 时弹框让用户自己登 | 已做未验证 | 119 后先用密钥库里的密码静默重登一次（`[perf] relogin`、没有第二个密码框、网格与已缓存缩略图不动）；失败才出底部非模态提示条，点「重新登录」展开预填表单；失败后不再发探测（`test/relogin.test.tsx`） |
+| 密码存系统密钥库 | Web 版没有（会话在网关，浏览器不存密码） | 已做并验证 | Windows 真实 Credential Manager 写入/读回/删除三条证据 + 两个目录明文扫描 0 命中（`docs/credentials.md`）；密钥库不可用时退回输密码并说明原因（`test/credentials.test.tsx`） |
+| 保活节奏 | Web 版无（网关只管会话） | 已做未验证 | 5→10→20→40 分钟阶梯、失效回退一级并写 `keepAliveMinutes`、网络 1→2→5→15 退避、睡醒只补探一次（`test/keepalive.test.tsx`、`test/relogin.test.tsx`）；真 NAS 上的回收点仍未观察 |
 | 会话保持（重启免密码） | `gateway/src/sessions.ts` 加密落盘 + did cookie 30 天 | 已做并验证 | 已有会话快照时启动不请求 `SYNO.API.Auth`，直接进网格；sid 超 24h 丢弃、did 仍在 30 天内保留（`test/session.test.tsx`、`Auth.test.tsx`） |
 | 时间线网格（分页） | `web/src/features/timeline/TimelineGrid.tsx` + `pageCache.ts`，200/页、只拉视口 ±1 屏 | 已做并验证 | 首屏 120 张并显示「120 / 20,000 张」；滚到列表 80% 后发一次 `offset=120` 的 list 请求，总数变 240（`test/browse.test.tsx`） |
 | 按月分节 + sticky 月份条 | `web/src/features/timeline/monthHeader.ts` + `layout.ts` 的稀疏布局 | 已做未验证 | 向下滚过一个月边界时顶部月份文本改变；任一时刻屏幕上只有一个月份标题（列表里的表头只占空间、写字的是唯一的 sticky 覆盖层）；没有拍摄日期的照片排在最后的「未知日期」（`test/timeline.test.tsx`、`test/timeline-model.test.tsx`） |

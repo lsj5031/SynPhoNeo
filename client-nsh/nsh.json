@@ -49,5 +49,8 @@
       ]
     },
     "application": true
+  },
+  "dependencies": {
+    "nsh-secure-storage": "0.1.0"
   }
 }

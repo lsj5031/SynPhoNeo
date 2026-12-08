@@ -7,7 +7,8 @@ import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
-import { parseConfig, saveConfig } from "./config";
+import { CONFIG_PATH, parseConfig, saveConfig } from "./config";
+import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
 import { RememberStore } from "./remember";
 import { sharedThumbs, type ThumbService } from "./thumbs";
@@ -22,9 +23,7 @@ import {
 import { messageOf, startedAt } from "./shared";
 import { FONT_SANS, type } from "./typography";
 import { AuthError, SessionExpiredError, SynologyPhotos } from "./synology";
-
-/** How often the app pokes the NAS to watch DSM's idle timer. */
-const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
+import { systemVault, type PasswordVault, type VaultState } from "./vault";
 
 type Phase = "checking" | "password" | "otp" | "ready" | "error" | "switch";
 
@@ -38,8 +37,16 @@ export function AuthGate(props: {
   months?: MonthStore;
   /** Where a switched address and account are written; a fixture keeps it in memory. */
   save?: (config: NasConfig) => Promise<void>;
+  /** The DSM password store; a fixture supplies an in-memory one. */
+  vault?: PasswordVault;
+  /** The keep-alive timer; a fixture compresses minutes into milliseconds. */
+  timer?: (fn: () => void, ms: number) => () => void;
 }) {
   const save = props.save ?? saveConfig;
+  // The password goes in the operating system's store, and only its hash-named entry
+  // says which NAS and account it is for. No data directory (the test runtime): no
+  // store unless a fixture injects one, so a test never touches the real keychain.
+  const vault = props.vault ?? (CONFIG_PATH === "" ? undefined : systemVault());
   const store = props.store ?? new SessionStore();
   const remember = props.remember ?? new RememberStore();
   // The address and account the screen is showing: the config the app started with,
@@ -65,45 +72,146 @@ export function AuthGate(props: {
   const urlDraft = signal(props.config.url);
   const accountDraft = signal(props.config.account);
   const switching = signal(false);
+  // The store's own state, for the one line under the login and switch forms.
+  const vaultState = signal<VaultState>("ready");
+  const vaultReason = signal("");
+  /** "Do not remember this NAS's password": deletes the entry instead of saving it. */
+  const forgetPassword = signal(false);
+  /** A silent re-login failed: the non-modal bar says so, once, on top of the grid. */
+  const reloginFailed = signal(false);
 
   let saved: StoredSession | null = null;
-  /** Memory only, for this login; never written anywhere. */
+  /** Memory only, for this session; never written by us (the store keeps it, if it can). */
   let password = "";
-  let timer: ReturnType<typeof setInterval> | null = null;
-  let minutes = 0;
+  let keepAlive: KeepAlive | null = null;
   /** One login request at a time: Enter can reach both the field and the button. */
   let busy = false;
+  /** One silent re-login at a time, however many requests notice the session died. */
+  let recovering: Promise<void> | null = null;
 
   function stopHeartbeat() {
-    if (timer === null) return;
-    clearInterval(timer);
-    timer = null;
+    keepAlive?.stop();
+    keepAlive = null;
   }
 
+  /**
+   * The keep-alive ladder: 5 → 10 → 20 → 40 minutes while the session holds, one step
+   * back when it does not, and 1/2/5/15 minutes while the NAS cannot be reached. The
+   * step that held is written to the config, so the next start begins there.
+   */
   function startHeartbeat() {
     stopHeartbeat();
-    minutes = 0;
-    timer = setInterval(() => {
-      minutes += 5;
-      void (async () => {
-        const current = client();
-        if (current === null || saved === null) return;
-        try {
-          await current.heartbeat();
-          saved = await store.touch(saved);
-          await appendHeartbeat(`${new Date().toISOString()} +${minutes}m ok`);
-        } catch (error) {
-          const kind = error instanceof SessionExpiredError ? "expired" : "error";
-          await appendHeartbeat(`${new Date().toISOString()} +${minutes}m ${kind}`);
-          if (error instanceof SessionExpiredError) {
-            saved = await store.dropSession(saved);
-            // The same form the toolbar's switch opens: the address, the account
-            // (filled in) and a password — never a dead end.
-            void switchAccount("登录已过期，请重新输入密码");
-          }
-        }
-      })();
-    }, HEARTBEAT_INTERVAL_MS);
+    keepAlive = new KeepAlive({
+      probe: probeSession,
+      ceiling: active().keepAliveMinutes,
+      onCeiling: rememberCeiling,
+      setTimer: props.timer,
+    });
+    keepAlive.start();
+  }
+
+  function rememberCeiling(minutes: number) {
+    const next: NasConfig = { ...active(), keepAliveMinutes: minutes };
+    active.set(next);
+    void save(next).catch((error: unknown) => {
+      console.error(`[keepalive] save ceiling failed: ${messageOf(error)}`);
+    });
+  }
+
+  /** One probe: fine, gone (and one silent re-login tried), or the NAS could not be asked. */
+  async function probeSession(): Promise<ProbeResult> {
+    const current = client();
+    if (current === null || saved === null) return "offline";
+    try {
+      await current.heartbeat();
+      saved = await store.touch(saved);
+      await appendHeartbeat(`${new Date().toISOString()} ok`);
+      return "ok";
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        saved = await store.dropSession(saved);
+        await appendHeartbeat(`${new Date().toISOString()} expired`);
+        await recoverSession();
+        // The ladder steps down either way; when the re-login failed the bar is up and
+        // the probes have stopped, so this is the last one for now.
+        return "expired";
+      }
+      await appendHeartbeat(`${new Date().toISOString()} offline`);
+      return "offline";
+    }
+  }
+
+  /**
+   * The session died under us: try the password from this session, else from the
+   * system store, once. Success is invisible — the grid stays, requests use the new
+   * sid. Failure puts up the non-modal bar and stops probing, so a wrong password
+   * cannot turn into a login loop.
+   */
+  async function recoverSession(): Promise<void> {
+    if (recovering !== null) return recovering;
+    if (reloginFailed()) return;
+    recovering = (async () => {
+      const ok = await reloginSilently();
+      if (!ok) {
+        reloginFailed.set(true);
+        stopHeartbeat();
+      }
+    })().finally(() => {
+      recovering = null;
+    });
+    return recovering;
+  }
+
+  /** One login with the stored password and the saved did; no window, no prompt. */
+  async function reloginSilently(): Promise<boolean> {
+    const identity = identityOf(active().url, active().account);
+    let candidate = password;
+    if (candidate === "" && vault !== undefined) {
+      candidate = (await vault.load(identity)) ?? "";
+      vaultState.set(vault.state());
+      if (vault.state() === "unavailable") vaultReason.set(vault.reason());
+    }
+    if (candidate === "") return false;
+    const startedAtLogin = Date.now();
+    const fresh = new SynologyPhotos(active(), { did: saved?.did });
+    try {
+      const result = await fresh.login({ password: candidate, deviceId: saved?.did });
+      const now = Date.now();
+      const freshDid = result.did !== undefined;
+      saved = {
+        url: active().url,
+        account: active().account,
+        sid: result.sid,
+        did: result.did ?? saved?.did,
+        lastAccess: now,
+        didAt: freshDid ? now : saved?.didAt,
+      };
+      await store.save(saved);
+      client.set(fresh);
+      password = candidate;
+      console.log(`[perf] relogin ${Date.now() - startedAtLogin}ms`);
+      await appendHeartbeat(`${new Date().toISOString()} relogin ok`);
+      reloginFailed.set(false);
+      return true;
+    } catch (error) {
+      await appendHeartbeat(`${new Date().toISOString()} relogin failed`);
+      const code = error instanceof AuthError ? error.code : 0;
+      console.error(`[relogin] failed (${code === 0 ? messageOf(error) : code})`);
+      return false;
+    }
+  }
+
+  /** Stores this login's password, or deletes the entry when the form said not to. */
+  async function rememberPassword(): Promise<void> {
+    if (vault === undefined) return;
+    const identity = identityOf(active().url, active().account);
+    if (forgetPassword()) {
+      await vault.forget(identity);
+    } else if (password !== "") {
+      await vault.save(identity, password);
+    }
+    vaultState.set(vault.state());
+    if (vault.state() === "unavailable") vaultReason.set(vault.reason());
   }
 
   /**
@@ -137,6 +245,8 @@ export function AuthGate(props: {
     password = "";
     passwordDraft.set("");
     codeDraft.set("");
+    reloginFailed.set(false);
+    forgetPassword.set(false);
     // The old address and account stay in the fields, editable: a typo is one
     // character away, and another account is one edit away.
     urlDraft.set(active().url);
@@ -183,6 +293,11 @@ export function AuthGate(props: {
       busy = false;
       return;
     }
+    // "Do not remember this NAS's password" deletes the entry for the address and
+    // account the form names — the one being switched away from included.
+    if (forgetPassword() && vault !== undefined) {
+      await vault.forget(identityOf(parsed.url, parsed.account));
+    }
     active.set(parsed);
     switching.set(false);
     busy = false;
@@ -228,6 +343,7 @@ export function AuthGate(props: {
       phase.set("ready");
       epoch.update((n) => n + 1);
       startHeartbeat();
+      await rememberPassword();
     } catch (error) {
       if (error instanceof AuthError) {
         errorText.set(error.message);
@@ -287,6 +403,14 @@ export function AuthGate(props: {
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         saved = await store.dropSession(saved);
+        // The stored password gets one silent try here too: a start that lands on a
+        // swept session should not ask for anything.
+        if (await reloginSilently()) {
+          phase.set("ready");
+          epoch.update((n) => n + 1);
+          startHeartbeat();
+          return;
+        }
         void switchAccount("登录已过期，请重新输入密码");
         return;
       }
@@ -301,8 +425,24 @@ export function AuthGate(props: {
     void signIn();
   }
 
+  /** The one line under the forms: what happens to the password, or why it is not kept. */
+  function vaultNote(): string {
+    if (vault === undefined) return "";
+    if (vaultState() === "unavailable") {
+      return `${vaultReason()}：这次不保存密码，下次启动要重新输入`;
+    }
+    return "登录凭据保存在系统密钥库，用于自动续期";
+  }
+
   effect(() => {
     void resume();
+    // One round trip tells the forms whether the store works before the first login.
+    if (vault !== undefined) {
+      void vault.check().then((state) => {
+        vaultState.set(state);
+        if (state === "unavailable") vaultReason.set(vault.reason());
+      });
+    }
     return () => stopHeartbeat();
   });
 
@@ -346,6 +486,11 @@ export function AuthGate(props: {
             <Button testID="password-submit" onPress={submitPassword}>
               登录
             </Button>
+            <If when={vaultNote() !== ""}>
+              <Text testID="vault-note" class="text-muted-foreground" style={type("muted")}>
+                {vaultNote()}
+              </Text>
+            </If>
           </If>
 
           <If when={phase() === "otp"}>
@@ -389,7 +534,7 @@ export function AuthGate(props: {
             切换账号
           </Text>
           <Text class="text-muted-foreground" style={type("body")}>
-            换成这台 NAS 上的另一个账号，或者换一台 NAS。地址与账号存在本机，密码不存。
+            换成这台 NAS 上的另一个账号，或者换一台 NAS。地址与账号存在本机，密码交给系统密钥库。
           </Text>
 
           <If when={notice() !== ""}>
@@ -446,6 +591,19 @@ export function AuthGate(props: {
           <Button testID="switch-submit" busy={switching()} onPress={() => void submitSwitch()}>
             {switching() ? "连接中…" : "切换并登录"}
           </Button>
+          <Button
+            testID="forget-password"
+            size="sm"
+            variant={forgetPassword() ? "default" : "secondary"}
+            onPress={() => forgetPassword.update((on) => !on)}
+          >
+            {forgetPassword() ? "☑ 不记住这台 NAS 的密码" : "☐ 不记住这台 NAS 的密码"}
+          </Button>
+          <If when={vaultNote() !== ""}>
+            <Text testID="switch-vault-note" class="text-muted-foreground" style={type("muted")}>
+              {vaultNote()}
+            </Text>
+          </If>
           <Text class="text-muted-foreground" style={type("muted")}>
             登录后按这个账号重新取照片、月份与缩略图。
           </Text>
@@ -472,15 +630,44 @@ export function AuthGate(props: {
       </If>
 
       <If when={phase() === "ready" && client() !== null}>
-        <Library
-          client={() => client()!}
-          epoch={epoch}
-          onSessionExpired={() => void switchAccount("登录已过期，请重新输入密码")}
-          remember={remember}
-          onSwitchAccount={() => void switchAccount("")}
-          thumbs={thumbs()}
-          months={months}
-        />
+        <View style={{ flex: 1 }}>
+          <Library
+            client={() => client()!}
+            epoch={epoch}
+            onSessionExpired={() => void recoverSession()}
+            remember={remember}
+            onSwitchAccount={() => void switchAccount("")}
+            thumbs={thumbs()}
+            months={months}
+          />
+          {/* A session that could not be renewed: a bar, not a page. The grid and its
+              cached thumbnails stay browsable; the button opens the prefilled form. */}
+          <If when={reloginFailed()}>
+            <View
+              testID="relogin-banner"
+              class="bg-card border-t border-border"
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: 0,
+                paddingHorizontal: 16,
+                paddingVertical: 10,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+              }}
+            >
+              <Text class="text-foreground" style={type("body")}>
+                会话已过期，自动续期没成功。已缓存的缩略图仍可浏览。
+              </Text>
+              <View style={{ flex: 1 }} />
+              <Button testID="relogin-open" size="sm" onPress={() => void switchAccount("会话已过期，请重新输入密码")}>
+                重新登录
+              </Button>
+            </View>
+          </If>
+        </View>
       </If>
     </View>
   );

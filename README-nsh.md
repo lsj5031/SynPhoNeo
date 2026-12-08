@@ -128,9 +128,17 @@ cp nas.config.example.json nas.config.json
    的程序也能读快照，和网关自己那个文件的信任级别一样。
 3. **406 也当“要验证码”**：Web 端的弹窗只认 403，但 406 的文案本身就是“请填验证码”，客户端
    两种都展开输入框。
-4. **心跳是新增的（唯一新增）**：每 5 分钟调一次最轻的 `SYNO.Foto.UserInfo` v1 `me`，用来观察
-   DSM 什么时候回收空闲会话。每次结果一行追加到 `${dataDir}/heartbeat.log`
-   （`… +25m ok` / `… +25m expired`）。不动任何业务逻辑，失败也只影响下次登录。
+4. **心跳是新增的（唯一新增）**：调最轻的 `SYNO.Foto.UserInfo` v1 `me` 观察 DSM 什么时候回收空闲会话，
+   间隔是自适应的 **5 → 10 → 20 → 40 分钟**（封顶 40，尽量少唤醒 NAS）；会话失效就回退一级并把
+   「能撑住的上限」写进 `nas.config.json` 的 `keepAliveMinutes`，下次启动直接用；网络失败不是会话失效，
+   按 **1 → 2 → 5 → 15 分钟**退避，恢复后只补探一次；机器睡醒只补探一次。
+   每次结果一行追加到 `${dataDir}/heartbeat.log`（`… ok` / `… expired` / `… offline` / `… relogin ok`），
+   节奏则记在 `[perf] keepalive …` 行里。
+5. **密码进系统密钥库**：DSM 密码存进 macOS Keychain / Windows Credential Manager / Linux Secret Service /
+   Android Keystore（`nsh-secure-storage`），条目的 key 是 `dsm-password:` + 地址账号的 sha256；
+   sid/did 仍在会话文件里。会话被回收时用这份密码**静默重登一次**（`[perf] relogin`），失败才在底部
+   出一条非模态提示条「重新登录」。密钥库不可用（Linux 没 keyring、库锁着）不崩，退回每次启动输密码，
+   表单下有一行原因。细节与真机验证见 `docs/credentials.md`。
 
 **真 NAS 上的验证（2026-12-08）：登录与首屏已通。** 用户自己在真机上完成了密码（和需要时的 6 位码）
 登录，落盘的会话随后被直接复用：`session` 文件 323 B、解密成功、sid 与 did 都在，`UserInfo me` 返回成功
@@ -153,9 +161,10 @@ cp nas.config.example.json nas.config.json
 `did` 只免 OTP），所以留作待验证；时间线的 sticky 条与拖动、灯箱、错误重试也还没在真机窗口里人工走过
 （自动测试跑的是打桩数据）。
 
-**心跳与 DSM 空闲回收：尚未确认，需继续观察。** 到这一刻 `heartbeat.log` 还是 0 行——登录后窗口
-没停留满 5 分钟，还没到第一次心跳。要得出“心跳是否让 DSM 不回收会话”的结论，得让窗口开着至少
-30–60 分钟，看 `heartbeat.log` 里有没有 `+30m ok`，以及有没有在某个点突然变成 `expired`。
+**心跳与 DSM 空闲回收：仍未在真 NAS 上观察到回收点。** 保活现在是自适应阶梯（见上），并且会话失效时
+会用密钥库里的密码静默重登，所以「多久被回收」不再决定要不要输密码；但 DSM 到底在哪个空闲点回收，
+要在真 NAS 上开窗口至少 40–80 分钟，看 `heartbeat.log` 里有没有 `ok` 一路到 `keepalive ok step=40m`，
+以及有没有 `expired`。功率/硬盘休眠的收益也还没在真 NAS 上量。
 
 ## 截图
 
@@ -224,6 +233,7 @@ sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monos
 - [`docs/parity.md`](client-nsh/docs/parity.md)：和 Web 版逐项对齐，含可判定的验收标准。
 - [`docs/api-probe.md`](client-nsh/docs/api-probe.md)：真机上的筛选/搜索维度探测（参数名、是否真过滤、为什么做不了）。
 - [`docs/perf.md`](client-nsh/docs/perf.md)：`--trace` 量出来的性能基线（标明打桩还是真机）。
+- [`docs/credentials.md`](client-nsh/docs/credentials.md)：密码在系统密钥库里的位置、什么时候写/删、不可用时的降级，以及 Windows Credential Manager 的三条真机证据。
 - [`docs/real-nas-smoke.md`](client-nsh/docs/real-nas-smoke.md)：真 NAS 冒烟清单与判成功标准。
 - [`docs/references.md`](client-nsh/docs/references.md)：参考实现与许可分档。
 - [`AGENTS.md`](client-nsh/AGENTS.md)：改动前必读的硬规矩。
@@ -282,7 +292,8 @@ sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monos
 
 - 配置：`client-nsh/nas.config.json`，gitignore，报错只提路径不提内容；不含密码。
 - 登录：密码 → （403/406）验证码 → sid + did，中文界面；会话加密存在用户数据目录，重启免密；
-  失效回到密码框；5 分钟一次心跳日志。
+  密码存系统密钥库（不可用时退回输密码并说明原因）；保活阶梯 5/10/20/40 分钟；会话失效先静默重登，
+  失败才出非模态提示条。
 - 时间线：照片按拍摄月份分节（`2026 年 8 月`），没有拍摄日期的进最后的「未知日期」；顶部只有一条
   sticky 月份条，跨月时随滚动换字；右侧是按张数比例分配长度的年份时间轴，拖动时显示落到的月份、松手
   跳到那个月的第一张。

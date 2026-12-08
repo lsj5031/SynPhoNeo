@@ -14,6 +14,11 @@ export interface NasConfig {
   pageSize?: number;
   /** How many bytes of thumbnails to keep on disk (default 2 GB). */
   cacheBytes?: number;
+  /**
+   * The keep-alive interval the session last held, in minutes (5, 10, 20 or 40):
+   * the next start begins there instead of 5. Written by the app, not the user.
+   */
+  keepAliveMinutes?: number;
 }
 
 /**
@@ -93,7 +98,13 @@ export function parseConfig(raw: string): NasConfig {
     ? Math.floor(source.cacheBytes)
     : undefined;
 
-  return { url, account: requireString(source, "account"), pageSize, cacheBytes };
+  // The keep-alive ceiling the last run held, on the ladder's own steps (5/10/20/40);
+  // anything else is ignored and the ladder starts at the bottom.
+  const keepAliveMinutes = [5, 10, 20, 40].includes(source.keepAliveMinutes as number)
+    ? (source.keepAliveMinutes as number)
+    : undefined;
+
+  return { url, account: requireString(source, "account"), pageSize, cacheBytes, keepAliveMinutes };
 }
 
 /** A config as the file holds it: what the first-run form writes. */
@@ -101,6 +112,7 @@ export function configText(config: NasConfig): string {
   const out: Record<string, unknown> = { url: config.url, account: config.account };
   if (config.pageSize !== undefined) out.pageSize = config.pageSize;
   if (config.cacheBytes !== undefined) out.cacheBytes = config.cacheBytes;
+  if (config.keepAliveMinutes !== undefined) out.keepAliveMinutes = config.keepAliveMinutes;
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 

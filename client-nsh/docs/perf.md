@@ -428,3 +428,57 @@ grep '\[perf\]' $PROF/warm1.txt   # ② 热：months-cache → first-page，后�
 ### 11.5 断言
 
 `test/months.test.tsx` 新增 12 条；`bash scripts/accept.sh` **89 tests: 89 passed**（含前几轮的 77 条）。
+
+## 十二、保活阶梯与静默重登（2026-12-08）
+
+心跳不再是固定 5 分钟：`src/keepalive.ts` 把间隔做成一条阶梯，目标是「尽量少唤醒 NAS（硬盘能睡），
+又不掉线」。
+
+| 情况 | 下一次探测在 | 说明 |
+| --- | --- | --- |
+| 会话正常 | 5 → 10 → 20 → 40 分钟，封顶 40 | 每次成功往上走一级，`[perf] keepalive ok` 行带 `step` 与 `wait` |
+| 会话失效（119/401） | 回退一级，写进 `nas.config.json` 的 `keepAliveMinutes` | 下次启动直接从这一级开始（重启不再从 5 分钟重新爬） |
+| 网络失败（NAS 关机、不在家、Wi-Fi 断） | 1 → 2 → 5 → 15 分钟，封顶 15 | 阶梯不动；恢复后立刻补一次确认探测（只一次），再回到正常节奏 |
+| 机器睡眠唤醒 | 迟到超过「等待时长 + 60 s」的定时器只补探一次 | 不会连发一串请求 |
+
+真机上的表现（`nsh run` 的探针跑一段，`[perf] keepalive` 行，打桩 NAS，1 分钟压缩成 1 ms 才有这段日志）：
+
+```
+[perf] keepalive ok step=10m wait=10m offline=0
+[perf] keepalive ok step=20m wait=20m offline=0
+[perf] keepalive ok step=40m wait=40m offline=0
+[perf] keepalive ok step=40m wait=40m offline=0
+```
+
+会话被回收那一次，先静默重登、再降一级：
+
+```
+[perf] relogin 16ms
+[perf] keepalive expired step=5m wait=5m offline=0
+```
+
+网络断掉之后（阶梯保持 5 分钟，只是退避）：
+
+```
+[perf] keepalive offline step=5m wait=1m offline=1
+[perf] keepalive offline step=5m wait=2m offline=2
+[perf] keepalive offline step=5m wait=5m offline=3
+```
+
+（15 分钟那一级要再等 5 分钟才到，探针跑的时间没到。）
+
+### 12.1 静默重登
+
+会话真失效时（心跳 119、启动恢复会话 119、页面请求 401），先用内存里这次登录的密码、否则用系统密钥库里的
+密码，带上原来的 did 走一次正常登录：
+
+- 成功：`[perf] relogin <ms>` 一行，界面不动（网格、滚动位置、已缓存的缩略图都留着），后续请求用新 sid；
+- 失败（密码改了、账号被禁）：界面底部出现一条**非模态**提示条「会话已过期，自动续期没成功。已缓存的缩略图
+  仍可浏览。」加一个「重新登录」按钮，点开就是预填好的「地址 + 账号 + 密码」表单；
+  同时**停止探测**，不会拿错密码反复登录。
+
+### 12.2 断言
+
+`test/keepalive.test.tsx` 7 条（5/10/20/40 阶梯与封顶、降级并写回 ceiling、1/2/5/15 退避、恢复后只补一次、
+睡眠只探一次、stop 取消）；`test/relogin.test.tsx` 2 条（静默续期一次、失败只提示不循环且网格还在）；
+`test/vault.test.tsx` 7 条与 `test/credentials.test.tsx` 3 条见 `docs/credentials.md`。
