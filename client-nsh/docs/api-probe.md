@@ -320,3 +320,84 @@ etag: "1b3b04-ce97"
 - `item_type=[1]` 的 count = **63**；只选视频的视图启动后 `[perf] count = 63`。
 - `[facets] all: cameras=5 lenses=4 types=2`，`types` 就是 照片 20,004 / 视频 63（§10）。
 - 原片 Range 请求 206、`video/mp4`、`content-range: bytes 0-1023/52887`（见上）。
+
+## 12. 打包成双击就能开的 Windows 应用（2026-12-08）
+
+### 用哪个命令
+
+`nsh build` 只把 TSX 编译成 QuickJS 字节码（`.nsh/out`），**不是**独立应用。独立应用是
+**`nsh package`**：
+
+```bash
+nsh package --target windows --out dist --icon icon.png --name SynPhoNeo
+```
+
+它把预编译的 Windows runner 拷成 `<name>.exe`（图标嵌进 exe）、bundle 放在旁边的 `nsh/` 里，
+再压一份 `<name>.zip`。目标机器上不需要 NSH、Node 或 Rust。仓库里的 `scripts/package-windows.sh`
+就是这一行；`dist/` 已进 `.gitignore`。
+
+| 产物 | 大小 |
+| --- | --- |
+| `dist/SynPhoNeo/SynPhoNeo.exe` | **27,215,360 B**（26 MB，release runner） |
+| `dist/SynPhoNeo/nsh/`（bundle + app.json + capabilities.json + icon.ico） | 206 KB |
+| 整个 `dist/SynPhoNeo/` | **27 MB** |
+| `dist/SynPhoNeo.zip` | **12 MB** |
+
+（`nsh package` 顺带写了个 `dist/SynPhoNeo.iss`，但机器上没有 Inno Setup，所以没有安装包——
+要它的话 `winget install JRSoftware.InnoSetup` 再打一次。双击 exe 已经够用。）
+
+### 没有控制台窗口的依据
+
+runner 是 Windows 的 **GUI 子系统**程序，不是控制台程序：
+
+```python
+# PE 头：e_lfanew 在 0x3c，PE 签名后 24 字节是 OptionalHeader，
+# Subsystem 在 OptionalHeader + 68
+open('SynPhoNeo.exe','rb').read() → subsystem = 2   # 2 = IMAGE_SUBSYSTEM_WINDOWS_GUI
+```
+
+`2` 就是 GUI（控制台是 `3`）。双击只出窗口；日志走 `process.logFile`，也就是数据目录里的
+`logs\app.log`（滚动日志），不靠终端读。
+
+### 干净环境里的启动（没有 NSH 在 PATH 里）
+
+用 `env -i` 给出一个只有 `C:\Windows\system32` 的 PATH、自己的 `APPDATA` / `LOCALAPPDATA` /
+`USERPROFILE`，然后直接跑 exe（不是 `nsh run`）：
+
+1. **第一次启动，任何地方都没有配置**：窗口标题 `SynPhoNeo`（PowerShell
+   `Get-Process SynPhoNeo | Select MainWindowTitle`），日志里
+   `[config] no file in %APPDATA%\com.example.synphoneo/nas.config.json ; …` 与
+   `[config] none yet: asking for the address and account` —— 停在「填 NAS 地址」的表单上。
+2. **数据目录里有配置和会话**（就是表单写的那份文件）：直接进网格，日志里
+   `[perf] count 23ms=240`、`[perf] first-page 23ms rows=12 total=12`、
+   `[perf] first-thumb 232ms`、`[grid] anchor=0 row=1`。数字来自 127.0.0.1 上的打桩 NAS
+   （真库一张没要）。
+3. 数据目录就是 `%APPDATA%\com.example.synphoneo`（换 `APPDATA` 就换了数据目录，验证因此不会
+   碰用户自己的文件）：`nas.config.json`、`session`、`session.key`、`view.json`、`storage.json`、
+   `cache/`、`logs/app.log`。
+
+### 旧配置的迁移
+
+开发运行时（`nsh run .`）日志：
+
+```
+[config] migrated D:/…/client-nsh/nas.config.json → C:/…/com.example.synphoneo/nas.config.json
+```
+
+新位置写的是 `{url, account, pageSize}`（原文件里的空 `password` 不带过去），旧文件原样留着；
+会话、缓存、`view.json` 都没动。
+
+打包后的应用读不到 exe 旁边的配置：`fs` 只授予 `${pluginDir}` 与 `${dataDir}`，而
+`"${pluginDir}/../nas.config.json"` 这种写法会让整段 `fs` 能力被判无效（`capabilities.json` 里
+`fs.read` 变成 `[]`），所以没有采用——新装的机器第一次启动直接用表单填，不依赖旧文件。
+
+### 窗口大小与位置
+
+`<Window id="main" … restoreBounds>` 让平台按窗口 id 记住位置。跑完一次后数据目录里的
+`storage.json`：
+
+```json
+{"nsh.window:main":"{\"mode\":\"normal\",\"bounds\":{\"origin\":{\"x\":177.0,\"y\":142.0},\"size\":{\"width\":1282.0,\"height\":890.0}}}"}
+```
+
+（1282×890 是 1280×860 的内容区加窗口边框。）下次启动从这里恢复。

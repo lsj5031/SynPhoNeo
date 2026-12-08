@@ -52,14 +52,35 @@ ACCEPT_SHOTS=1 client-nsh/scripts/accept.sh    # 再顺带重拍真实窗口截�
 测试用的是 `test/fixtures/` 里的假 NAS（四个端点的正常/401/402/406/119 响应），
 不连真机、不需要凭据；覆盖哪些路径见 [`client-nsh/docs/parity.md`](client-nsh/docs/parity.md)。
 
+## 打包成双击就能开的应用
+
+不想开终端的人，给一个独立应用：
+
+```bash
+cd client-nsh
+bash scripts/package-windows.sh   # = nsh package --target windows --out dist --icon icon.png --name SynPhoNeo
+```
+
+产物在 `client-nsh/dist/SynPhoNeo/SynPhoNeo.exe`（目录 27 MB，`dist/SynPhoNeo.zip` 12 MB）：
+预编译的 Windows runner + bundle，目标机器上不需要 NSH / Node / Rust；exe 是 Windows 的 **GUI 子系统**
+程序（PE `Subsystem = 2`），双击只出窗口、没有控制台。`dist/` 是构建产物，不进仓库。
+安装步骤见 [`client-nsh/docs/install.md`](client-nsh/docs/install.md)，核实依据（干净环境里怎么跑、
+窗口标题、PE 头）见 `client-nsh/docs/api-probe.md` 第十二节。
+
 ## 填配置
 
-复制模板，填上自己的 NAS：
+**用打包好的应用**：第一次双击会停在表单上，填 NAS 地址（`http://…:5000`）与账号即可，
+存到 `%APPDATA%\com.example.synphoneo\nas.config.json`，密码仍然在后面的登录框里输。
+
+**从源码跑**：复制模板，填上自己的 NAS：
 
 ```bash
 cd client-nsh
 cp nas.config.example.json nas.config.json
 ```
+
+（老的 `client-nsh/nas.config.json` 会在下一次启动时被读一次、复制到数据目录，日志里一行
+`[config] migrated …`，旧文件不删。）
 
 ```json
 {
@@ -268,4 +289,6 @@ cp nas.config.example.json nas.config.json
 3. 首屏还可以更快：先只拉 40 张上屏，再在后台补到 120；`List` 的 `estimatedItemSize`
    已按列宽算好，滚动时不用再估。
 4. 分页失败重试与断线提示现在只有一行红字，值得做成可重试的错误态。
-5. 真要分发的话：`nsh package --target windows` 打一个 exe + 安装包（未做，未签名）。
+5. 分发已经能双击了（`scripts/package-windows.sh` → `dist/SynPhoNeo.zip`）；还缺安装包：
+   `nsh package --format msix` 或 `winget install JRSoftware.InnoSetup` 后用 `dist/SynPhoNeo.iss`，
+   两者都还没有签名（SmartScreen 会提示）。

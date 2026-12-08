@@ -1,9 +1,10 @@
 import { effect, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AuthGate } from "./src/auth";
-import { CONFIG_HINT, loadConfig, type NasConfig } from "./src/config";
+import { CONFIG_HINT, ConfigMissingError, loadConfig, parseConfig, saveConfig, type NasConfig } from "./src/config";
 import { messageOf } from "./src/shared";
 
 const PAD = 16;
@@ -11,14 +12,24 @@ const GAP = 8;
 
 function App() {
   const config = signal<NasConfig | null>(null);
-  const status = signal<"booting" | "ready" | "error">("booting");
+  const status = signal<"booting" | "setup" | "ready" | "error">("booting");
   const errorText = signal("");
+  // The first-run form: a NAS address and the account, never the password.
+  const urlDraft = signal("");
+  const accountDraft = signal("");
+  const formError = signal("");
+  const saving = signal(false);
 
   async function boot() {
     try {
       config.set(await loadConfig());
       status.set("ready");
     } catch (error) {
+      if (error instanceof ConfigMissingError) {
+        console.log("[config] none yet: asking for the address and account");
+        status.set("setup");
+        return;
+      }
       errorText.set(messageOf(error));
       status.set("error");
       console.error(`[synphoneo] 启动失败: ${messageOf(error)}`);
@@ -28,6 +39,32 @@ function App() {
   effect(() => {
     void boot();
   });
+
+  async function submitForm() {
+    if (saving()) return;
+    formError.set("");
+    // The same checks the file goes through, so a bad address is caught here.
+    let parsed: NasConfig;
+    try {
+      parsed = parseConfig(
+        JSON.stringify({ url: urlDraft().trim(), account: accountDraft().trim() }),
+      );
+    } catch (error) {
+      formError.set(messageOf(error));
+      return;
+    }
+    saving.set(true);
+    try {
+      await saveConfig(parsed);
+      console.log("[config] saved; starting the login");
+      config.set(parsed);
+      status.set("ready");
+    } catch (error) {
+      formError.set(`存不了配置：${messageOf(error)}`);
+    } finally {
+      saving.set(false);
+    }
+  }
 
   return (
     <View class="flex-1 bg-background">
@@ -55,6 +92,49 @@ function App() {
         </View>
       </If>
 
+      {/* First start, or a config the app cannot use: ask for the two things it
+          needs. The password comes after this, in the login the app always had. */}
+      <If when={status() === "setup"}>
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
+          <Text class="text-foreground" style={{ fontSize: 16, fontWeight: "600" }}>
+            填一下 NAS 的地址
+          </Text>
+          <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+            只需要地址和账号，密码在后面登录时再输；这两项存在本机的应用数据目录里。
+          </Text>
+          <View style={{ width: 420, gap: 8 }}>
+            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+              NAS 地址（带 http:// 或 https:// 与端口）
+            </Text>
+            <Input
+              testID="setup-url"
+              value={urlDraft()}
+              placeholder="http://192.168.1.10:5000"
+              onChange={(event) => urlDraft.set(event.value)}
+              onSubmit={() => void submitForm()}
+            />
+            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+              登录账号
+            </Text>
+            <Input
+              testID="setup-account"
+              value={accountDraft()}
+              placeholder="账号"
+              onChange={(event) => accountDraft.set(event.value)}
+              onSubmit={() => void submitForm()}
+            />
+          </View>
+          <If when={formError() !== ""}>
+            <Text testID="setup-error" class="text-destructive" style={{ fontSize: 12 }}>
+              {formError()}
+            </Text>
+          </If>
+          <Button testID="setup-save" onPress={() => void submitForm()}>
+            {saving() ? "保存中…" : "保存并连接"}
+          </Button>
+        </View>
+      </If>
+
       <If when={status() === "error"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
           <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>
@@ -66,16 +146,27 @@ function App() {
           <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
             {CONFIG_HINT}
           </Text>
-          <Button
-            variant="secondary"
-            onPress={() => {
-              status.set("booting");
-              errorText.set("");
-              void boot();
-            }}
-          >
-            重试
-          </Button>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button
+              variant="secondary"
+              onPress={() => {
+                status.set("booting");
+                errorText.set("");
+                void boot();
+              }}
+            >
+              重试
+            </Button>
+            <Button
+              variant="secondary"
+              onPress={() => {
+                formError.set("");
+                status.set("setup");
+              }}
+            >
+              改地址
+            </Button>
+          </View>
         </View>
       </If>
 
@@ -87,7 +178,7 @@ function App() {
 }
 
 mount(() => (
-  <Window id="main" title="SynPhoNeo">
+  <Window id="main" title="SynPhoNeo" defaultSize={{ width: 1280, height: 860 }} restoreBounds>
     {App}
   </Window>
 ));

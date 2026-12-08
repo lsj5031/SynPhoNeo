@@ -16,7 +16,10 @@
   },
   "capabilities": {
     "network": { "hosts": ["*"] },
-    "fs": { "read": ["${pluginDir}", "${dataDir}"], "write": ["${dataDir}"] },
+    "fs": {
+      "read": ["${pluginDir}", "${dataDir}"],
+      "write": ["${dataDir}"]
+    },
     "windows": { "kinds": ["normal"], "max": 1 },
     "openUrl": { "schemes": ["http", "https"] },
     "application": true

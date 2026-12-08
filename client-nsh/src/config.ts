@@ -1,7 +1,10 @@
-// Reads the NAS connection from nas.config.json next to the app.
-// The file is gitignored, and it holds no password: the login asks for that.
+// Where the NAS connection lives. The app's own data directory first
+// (%APPDATA%\com.example.synphoneo\nas.config.json), so a packaged app needs no
+// project folder; a config next to the app from the old layout is read once and
+// copied there. No password is stored: the login asks for that.
 
-import { readFile } from "fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
+import process from "process";
 
 export interface NasConfig {
   /** DSM web address with its scheme and port, e.g. http://192.168.1.10:5000 */
@@ -22,10 +25,37 @@ function nativePath(url: string): string {
   return withoutScheme.replace(/^\/([A-Za-z]:)/, "$1");
 }
 
-export const CONFIG_PATH = nativePath(new URL("../nas.config.json", import.meta.url).href);
+const DATA_DIR = process.dataDir ?? "";
 
-export const CONFIG_HINT =
-  `在 ${CONFIG_PATH} 填好 NAS 地址与账号（可复制 nas.config.example.json），然后重启应用。`;
+/** The one place the app reads and writes it now. */
+export const CONFIG_PATH = DATA_DIR === "" ? "" : `${DATA_DIR}/nas.config.json`;
+
+/**
+ * The old layout, read once and copied to the data directory: `nas.config.json`
+ * beside the sources (`client-nsh/nas.config.json`) when the app runs from them,
+ * and beside the app itself (`dist/SynPhoNeo/nas.config.json` in a package, one
+ * directory above the bundle). A module URL that is not a file has none.
+ */
+const LEGACY_PATHS: string[] = !/^file:/i.test(import.meta.url)
+  ? []
+  : [
+      nativePath(new URL("../nas.config.json", import.meta.url).href),
+      // A package keeps its files together, but a config beside the exe is outside
+      // what `fs` grants there: the packaged app asks for the address instead.
+      ...(process.logFile === null ? [nativePath(new URL("../../nas.config.json", import.meta.url).href)] : []),
+    ];
+
+export const CONFIG_HINT = CONFIG_PATH === ""
+  ? "重启应用后填一次 NAS 地址与账号。"
+  : `配置存在 ${CONFIG_PATH}（地址与账号，不含密码）。`;
+
+/** Thrown when nothing on this machine names a NAS: the app asks for one. */
+export class ConfigMissingError extends Error {
+  constructor() {
+    super("还没有配置 NAS 地址与账号");
+    this.name = "ConfigMissingError";
+  }
+}
 
 function requireString(source: Record<string, unknown>, key: string): string {
   const value = source[key];
@@ -35,16 +65,8 @@ function requireString(source: Record<string, unknown>, key: string): string {
   return value.trim();
 }
 
-/** Loads and validates the config. Never logs its values. */
-export async function loadConfig(): Promise<NasConfig> {
-  let raw: string;
-  try {
-    raw = await readFile(CONFIG_PATH, "utf8");
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`读不到配置文件 ${CONFIG_PATH}（${detail}）`);
-  }
-
+/** JSON text → a config, with the checks the app relies on. Never logs its values. */
+export function parseConfig(raw: string): NasConfig {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -72,4 +94,82 @@ export async function loadConfig(): Promise<NasConfig> {
     : undefined;
 
   return { url, account: requireString(source, "account"), pageSize, cacheBytes };
+}
+
+/** A config as the file holds it: what the first-run form writes. */
+export function configText(config: NasConfig): string {
+  const out: Record<string, unknown> = { url: config.url, account: config.account };
+  if (config.pageSize !== undefined) out.pageSize = config.pageSize;
+  if (config.cacheBytes !== undefined) out.cacheBytes = config.cacheBytes;
+  return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+/**
+ * Writes the config where the app reads it (temp file then rename, so a crash
+ * never leaves half a file). Throws when the app has no data directory.
+ */
+export async function saveConfig(config: NasConfig): Promise<void> {
+  if (CONFIG_PATH === "") throw new Error("这个运行环境没有数据目录，存不了配置");
+  const cut = Math.max(CONFIG_PATH.lastIndexOf("/"), CONFIG_PATH.lastIndexOf("\\"));
+  if (cut > 0) await mkdir(CONFIG_PATH.slice(0, cut), { recursive: true });
+  const temp = `${CONFIG_PATH}.tmp`;
+  await writeFile(temp, configText(config));
+  await rename(temp, CONFIG_PATH);
+}
+
+async function readText(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** Where a config was found: the app's own file, or the old layout's. */
+export interface ConfigSource {
+  config: NasConfig;
+  path: string;
+  /** It came from the old layout and has not been copied over yet. */
+  legacy: boolean;
+}
+
+/** The config this machine has, without writing anything. */
+export async function findConfig(): Promise<ConfigSource | null> {
+  const candidates: string[] = [];
+  if (CONFIG_PATH !== "") candidates.push(CONFIG_PATH);
+  for (const path of LEGACY_PATHS) {
+    if (!candidates.includes(path)) candidates.push(path);
+  }
+  for (const path of candidates) {
+    const text = await readText(path);
+    if (text === null) continue;
+    return { config: parseConfig(text), path, legacy: path !== CONFIG_PATH };
+  }
+  // The paths only (the app needs to say where it looked, the log is the only place).
+  console.log(`[config] no file in ${candidates.join(" ; ") || "(no data directory)"}`);
+  return null;
+}
+
+/**
+ * Loads the config, moving an old-layout one into the data directory on the way
+ * (the old file stays where it is: nothing is deleted). Throws
+ * `ConfigMissingError` when there is none, which the app answers with its form.
+ */
+export async function loadConfig(): Promise<NasConfig> {
+  const found = await findConfig();
+  if (found === null) throw new ConfigMissingError();
+  if (!found.legacy) {
+    // The path only: the address and the account are the user's business.
+    console.log(`[config] read ${found.path}`);
+    return found.config;
+  }
+
+  try {
+    await saveConfig(found.config);
+    console.log(`[config] migrated ${found.path} → ${CONFIG_PATH}`);
+  } catch (error) {
+    // Readable but not copyable (a read-only install): use it as it is.
+    console.log(`[config] using ${found.path} (copy failed: ${String(error)})`);
+  }
+  return found.config;
 }
