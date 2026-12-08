@@ -200,7 +200,7 @@ nsh test test/timeline.test.tsx --trace    # 20,067 张的滚动、拖动、翻�
 ## 九、缩略图缓存：真机的冷启动与热启动（2026-12-08）
 
 同一份落盘会话、同一台真 NAS、同一次构建，`nsh run .` 各跑 40 秒；跑前删掉
-`%APPDATA%\com.example.synphoneo\cache`，日志里的 `[thumb] net …` 是每一张真正走了网络的缩略图。
+`%APPDATA%\com.example.synphoneo\cache`，日志里的 `[thumb] net …` 是每一张真正走了网络的缩略图（测量时的开发构建还有这一行；打包版只留 `[perf]`）。
 
 | 指标 | 冷启动（缓存空） | 热启动（缓存里 42 张） |
 | --- | --- | --- |
@@ -356,7 +356,8 @@ export const THUMB_CONCURRENCY = 8;
    `applySections` 画月份条，日志 `[perf] months-cache <ms> total=… months=… age=…m`；
 2. 后台 `count({...from})` ＋ `buckets({...from})` 只问**最新月份起点之后**，把答案并进缓存
    （月份按 key 替换、区间内变空的月份删掉、更早的月份原样保留，`total` 按同一个差量走，
-   没有日期的照片仍然留在总数里），日志 `[perf] months-check <ms> total=… changed=…`；
+   没有日期的照片仍然留在总数里），日志
+   `[perf] months-check <ms> total=… was=… months=… changed=…`；
    有变化才重画，并且不改动顶部那张照片；
 3. 没有缓存（首次）或缓存失效时，走原来的全量 `count` ＋ `Timeline`，**结束时写缓存**；
 4. 失效即丢弃重建、绝不报错：schema 版本不符、JSON 损坏、`identity` 不符（换 NAS / 换账号）、
@@ -396,7 +397,7 @@ APPDATA=$PROF/appdata LOCALAPPDATA=$PROF/local nsh run > $PROF/cold1.txt 2>&1 & 
 grep '\[perf\]' $PROF/cold1.txt          # ① 冷：count → provisional → first-page → months/timeline
 rm $PROF/appdata/com.example.synphoneo/months.json   # 清掉缓存，再跑一次 = 冷启动第二次采样
 APPDATA=$PROF/appdata LOCALAPPDATA=$PROF/local nsh run > $PROF/warm1.txt 2>&1 & sleep 40
-grep '\[perf\]\|\[months\]' $PROF/warm1.txt   # ② 热：months-cache → first-page，后台 months-check
+grep '\[perf\]' $PROF/warm1.txt   # ② 热：months-cache → first-page，后台 months-check
 ```
 
 第 ③ 次要**在 NAS 的真库里加/删一张照片**，这一轮没有动用户的库（只读客户端，改库不可逆）。
@@ -406,14 +407,12 @@ grep '\[perf\]\|\[months\]' $PROF/warm1.txt   # ② 热：months-cache → first
 把 8 月的 30 改成 31 → 再启动：
 
 ```
-[months] cache hit: 3 months, 100 items
 [perf] months-cache 17ms total=100 months=3 age=1m
 [perf] first-page 22ms rows=101 total=100
-[months] merged: 100 → 101 items, 3 → 3 months
-[perf] months-check 21ms total=101 changed=true
+[perf] months-check 21ms total=101 was=100 months=3 changed=true
 ```
 
-改回 30 再启动：`merged: 101 → 100 items`，`changed=true`，缓存总数回到 100。桩是回环，所以这
+改回 30 再启动：`[perf] months-check … total=100 was=101 … changed=true`，缓存总数回到 100。桩是回环，所以这
 一栏的毫秒数只能说明「合并走通了」，不是 NAS 上的耗时；真机上的等价数字是第 ② 栏。
 
 ### 11.4 已知边界

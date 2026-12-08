@@ -78,11 +78,9 @@ export function AuthGate(props: {
           await current.heartbeat();
           saved = await store.touch(saved);
           await appendHeartbeat(`${new Date().toISOString()} +${minutes}m ok`);
-          console.log(`[heartbeat] +${minutes}m ok`);
         } catch (error) {
           const kind = error instanceof SessionExpiredError ? "expired" : "error";
           await appendHeartbeat(`${new Date().toISOString()} +${minutes}m ${kind}`);
-          console.log(`[heartbeat] +${minutes}m ${kind}`);
           if (error instanceof SessionExpiredError) {
             saved = await store.dropSession(saved);
             askForPassword("登录已过期，请重新输入密码");
@@ -104,10 +102,9 @@ export function AuthGate(props: {
     if (current !== null) {
       try {
         await current.logout();
-      } catch (error) {
+      } catch {
         // The local session goes regardless: a NAS that is unreachable now must
         // not keep the app signed in.
-        console.log(`[auth] DSM logout failed: ${messageOf(error)}`);
       }
     }
     saved = null;
@@ -116,7 +113,6 @@ export function AuthGate(props: {
     await months?.clear();
     client.set(null);
     password = "";
-    console.log("[auth] signed out: session and did cleared, months cache dropped");
     askForPassword("");
   }
 
@@ -153,7 +149,6 @@ export function AuthGate(props: {
         didAt: freshDid ? now : saved?.didAt,
       };
       await store.save(saved);
-      console.log(`[auth] signed in did=${saved.did !== undefined ? "yes" : "no"}`);
       notice.set("");
       phase.set("ready");
       epoch.update((n) => n + 1);
@@ -183,7 +178,6 @@ export function AuthGate(props: {
   }
 
   async function resume() {
-    if (store.persistent) console.log(`[auth] session dir ${process.dataDir}`);
     saved = await store.load();
     if (saved === null) {
       askForPassword("");
@@ -214,7 +208,6 @@ export function AuthGate(props: {
       phase.set("ready");
       epoch.update((n) => n + 1);
       console.log(`[perf] auth ${Date.now() - startedAt}ms (resumed)`);
-      console.log(`[auth] resumed a saved session`);
       startHeartbeat();
     } catch (error) {
       if (error instanceof SessionExpiredError) {

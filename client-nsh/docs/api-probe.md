@@ -366,7 +366,7 @@ open('SynPhoNeo.exe','rb').read() → subsystem = 2   # 2 = IMAGE_SUBSYSTEM_WIND
 
 1. **第一次启动，任何地方都没有配置**：窗口标题 `SynPhoNeo`（PowerShell
    `Get-Process SynPhoNeo | Select MainWindowTitle`），日志里
-   `[config] no file in %APPDATA%\com.example.synphoneo/nas.config.json ; …` 与
+   （当时代码的）`[config] no file in %APPDATA%\com.example.synphoneo/nas.config.json ; …` 与
    `[config] none yet: asking for the address and account` —— 停在「填 NAS 地址」的表单上。
 2. **数据目录里有配置和会话**（就是表单写的那份文件）：直接进网格，日志里
    `[perf] count 23ms=240`、`[perf] first-page 23ms rows=12 total=12`、

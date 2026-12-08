@@ -27,7 +27,6 @@ function App() {
       status.set("ready");
     } catch (error) {
       if (error instanceof ConfigMissingError) {
-        console.log("[config] none yet: asking for the address and account");
         status.set("setup");
         return;
       }
@@ -57,7 +56,6 @@ function App() {
     saving.set(true);
     try {
       await saveConfig(parsed);
-      console.log("[config] saved; starting the login");
       config.set(parsed);
       status.set("ready");
     } catch (error) {

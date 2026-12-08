@@ -63,13 +63,9 @@ export const THUMB_CONCURRENCY = 8;
 /** `fetch` the thumbnail's URL and hand back its bytes, as DSM sends them. */
 export function fetchThumbBytes(base: () => string, sid: () => string): ThumbLoad {
   return async (item, size) => {
-    const startedAt = Date.now();
     const response = await fetch(thumbUrl(base(), sid(), item, size));
     if (!response.ok) throw new Error(`缩略图 HTTP ${response.status}`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    // One line per tile that had to come off the NAS: a warm start prints none.
-    console.log(`[thumb] net unit=${item.unitId} ${Date.now() - startedAt}ms ${bytes.byteLength}B`);
-    return bytes;
+    return new Uint8Array(await response.arrayBuffer());
   };
 }
 

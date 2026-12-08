@@ -145,8 +145,6 @@ export async function findConfig(): Promise<ConfigSource | null> {
     if (text === null) continue;
     return { config: parseConfig(text), path, legacy: path !== CONFIG_PATH };
   }
-  // The paths only (the app needs to say where it looked, the log is the only place).
-  console.log(`[config] no file in ${candidates.join(" ; ") || "(no data directory)"}`);
   return null;
 }
 
@@ -158,18 +156,12 @@ export async function findConfig(): Promise<ConfigSource | null> {
 export async function loadConfig(): Promise<NasConfig> {
   const found = await findConfig();
   if (found === null) throw new ConfigMissingError();
-  if (!found.legacy) {
-    // The path only: the address and the account are the user's business.
-    console.log(`[config] read ${found.path}`);
-    return found.config;
-  }
+  if (!found.legacy) return found.config;
 
   try {
     await saveConfig(found.config);
-    console.log(`[config] migrated ${found.path} → ${CONFIG_PATH}`);
-  } catch (error) {
+  } catch {
     // Readable but not copyable (a read-only install): use it as it is.
-    console.log(`[config] using ${found.path} (copy failed: ${String(error)})`);
   }
   return found.config;
 }

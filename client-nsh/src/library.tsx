@@ -545,7 +545,6 @@ export function Library(props: {
     windowStart.set(target);
     touchRow(target);
     scrollRef?.scrollTo({ y, animated: false });
-    console.log(`[timeline] axis → ${section.label}`);
   }
 
   const viewerLabel = computed(() => {
@@ -619,7 +618,6 @@ export function Library(props: {
     // leaving empty boxes until the user scrolls.
     source.want(collectVisible(), "m");
     setTimeout(() => cacheNotice.set(""), 4000);
-    console.log(`[cache] cleared ${removed} entries`);
   }
   /** The pixel size the row reported, for the EXIF line's last field. */
   const viewerSize = computed(() => {
@@ -649,7 +647,6 @@ export function Library(props: {
           { key: "search", year: 0, month: 0, count, label: "搜索结果", offset: 0, unknown: false },
         ]);
         sticky.set("搜索结果");
-        console.log(`[filter] keyword → ${count} 条 · ${Date.now() - startedAt}ms`);
       } else {
         // The months are what a cold NAS is slow at (7.5 s on 2026-12-08): ask for
         // them and for the first page at the same time, and let the grid draw the
@@ -692,7 +689,7 @@ export function Library(props: {
           // Written for the next start; a disk that refuses is not a reason to fail.
           if (plain) {
             void props.months?.save(structureFrom(buckets, count, identity, Date.now())).catch((error: unknown) => {
-              console.log(`[months] save failed: ${messageOf(error)}`);
+              console.error(`[months] save failed: ${messageOf(error)}`);
             });
           }
         }
@@ -801,7 +798,6 @@ export function Library(props: {
     const item = viewerItem();
     if (item === undefined || item.type !== "video") return;
     // Sent as the `paused` prop: the platform starts or stops there.
-    console.log(`[video] ${videoPlaying() ? "pause" : "play"} ${item.filename}`);
     videoPlaying.update((playing) => !playing);
   }
 
@@ -848,7 +844,6 @@ export function Library(props: {
         counting.add(node.id);
         try {
           const count = await props.client().folderCount(node.id);
-          console.log(`[folders] ${node.name} = ${count}`);
           treeCounts.update((current) => ({ ...current, [node.id]: count }));
         } catch (error) {
           if (error instanceof SessionExpiredError) {
@@ -871,7 +866,6 @@ export function Library(props: {
     treeBusy.update((list) => [...list, parentId]);
     try {
       const list = sortFolders(await props.client().folders(parentId));
-      console.log(`[folders] level ${parentId}: ${list.length} folders`);
       treeChildren.update((current) => ({ ...current, [parentId]: list }));
       await loadTreeCounts(list);
     } catch (error) {
@@ -969,14 +963,10 @@ export function Library(props: {
     const store = props.months;
     if (store === undefined) return null;
     try {
-      const cached = await store.load(identity);
-      if (cached !== null) {
-        console.log(`[months] cache hit: ${cached.months.length} months, ${cached.total} items`);
-      }
-      return cached;
+      return await store.load(identity);
     } catch (error) {
       // A cache that cannot be read is only a slower start, never an error.
-      console.log(`[months] cache unreadable: ${messageOf(error)}`);
+      console.log(`[perf] months-cache unusable: ${messageOf(error)}`);
       return null;
     }
   }
@@ -1004,19 +994,18 @@ export function Library(props: {
       if (changed) {
         total.set(merged.total);
         applySections(merged.months, Math.max(0, merged.total - datedOf(merged)));
-        console.log(
-          `[months] merged: ${base.total} → ${merged.total} items, ${base.months.length} → ${merged.months.length} months`,
-        );
       }
       await props.months?.save(merged);
-      console.log(`[perf] months-check ${Date.now() - started}ms total=${merged.total} changed=${changed}`);
+      console.log(
+        `[perf] months-check ${Date.now() - started}ms total=${merged.total} was=${base.total} months=${merged.months.length} changed=${changed}`,
+      );
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
         return;
       }
       // Offline or refused: the cached months stay on screen and the next start tries again.
-      console.log(`[months] check failed: ${messageOf(error)}`);
+      console.error(`[months] check failed: ${messageOf(error)}`);
     }
   }
 
@@ -1104,10 +1093,9 @@ export function Library(props: {
   async function loadPickerOptions() {
     try {
       tags.set(await props.client().tags());
-    } catch (error) {
+    } catch {
       // A library without tags is fine; the bar simply shows none. Folders are the
       // tree's business, and its own failure is shown in the tree.
-      console.log(`[filter] tags unavailable: ${messageOf(error)}`);
     }
   }
 
@@ -1128,9 +1116,6 @@ export function Library(props: {
           void reload({ ...filter(), lensId: undefined });
         }
       }
-      console.log(
-        `[facets] ${cameraId === undefined ? "all" : `camera ${cameraId}`}: cameras=${result.cameras.length} lenses=${result.lenses.length} types=${result.types.length}`,
-      );
       void loadFacetCounts(cameraId);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
@@ -1211,7 +1196,6 @@ export function Library(props: {
       const target = restoreRow(nextRows, current, { year: 0, month: 0, itemIndex: anchor }, total()).row;
       windowStart.set(target);
       scrollRef?.scrollTo({ y: begins[target] ?? 0, animated: false });
-      console.log(`[grid] anchor=${anchor} row=${target}${changedColumns ? " (density)" : ""}`);
     }
   });
 
@@ -1227,19 +1211,14 @@ export function Library(props: {
     scrollRef?.scrollTo({ y: begins[target.row] ?? 0, animated: false });
     touchRow(target.row);
     scheduleSave();
-    console.log(`[remember] restored ${target.exact ? "the photo" : "its month"} at row ${target.row}`);
   });
 
-  // The cache redraws the grid as bytes arrive, and says what it already holds.
+  // The cache redraws the grid as bytes arrive.
   effect(() => {
     const source = props.thumbs;
     if (source === undefined) return;
     source.notify = () => thumbTick.update((n) => n + 1);
-    void (async () => {
-      await source.cache.ready();
-      const stats = source.stats();
-      console.log(`[cache] entries=${stats.entries} bytes=${stats.bytes} memory=${stats.memoryEntries}`);
-    })();
+    void source.cache.ready();
   });
 
   // The viewport goes first, the overscan after it, and the LRU may not evict
@@ -1268,10 +1247,9 @@ export function Library(props: {
     void (async () => {
       try {
         exifFields.set(await props.client().exif(item.id));
-      } catch (error) {
+      } catch {
         // A photo without EXIF still opens; the line just stays empty.
         exifFields.set({});
-        console.log(`[exif] unavailable: ${messageOf(error)}`);
       }
     })();
   });
@@ -1842,7 +1820,6 @@ export function Library(props: {
                 }}
                 onEnd={() => videoPlaying.set(false)}
                 onError={(event) => {
-                  console.log(`[video] error ${event.code ?? ""} ${event.message}`);
                   videoError.set(event.message);
                   videoPlaying.set(false);
                 }}

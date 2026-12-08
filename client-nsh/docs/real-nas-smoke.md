@@ -42,36 +42,34 @@ nsh run            # 真实 Win32 窗口
    输认证器里的 6 位码，点「验证」。
 4. 期望：网格出现，顶部显示「120 / N 张」，缩略图一张张出来。
 
-日志里应当有（终端里 `nsh run` 的输出）：
+终端里应当有（`nsh run` 的输出；打包版里只有 `[perf]` 开头的行）：
 
 ```
-[auth] session dir C:\Users\<你>\AppData\Roaming\com.example.synphoneo
-[auth] signed in did=yes
-[perf] login+count <ms>ms total=<N>
+[perf] count <ms>ms=<N>
 [perf] first-page <ms>ms rows=120 total=<N>
 [perf] first-thumb <ms>ms
 ```
 
-`did=yes` 说明 NAS 发了设备令牌——下一次登录应该不再问验证码。
+设备令牌有没有拿到，看第 4 步：下次启动还问验证码就是没拿到。
 
 ## 4. 免密码重启
 
 关掉窗口，再 `nsh run` 一次。
 
-- 期望：**不问密码、不问验证码**，直接进网格，日志出现
-  `[auth] resumed a saved session`，没有 `[auth] signed in`。
+- 期望：**不问密码、不问验证码**，直接进网格；日志第一行是 `[perf] auth <ms>ms (resumed)`，
+  有月份缓存时紧跟一行 `[perf] months-cache <ms>ms total=<N> months=<M> age=<x>m`。
 - 这一步是 `/api 登录` 之外最关键的：它证明会话文件在用户数据目录里被读到并解密成功。
 
 ## 5. 心跳（要等 5 分钟）
 
-放着别动，5 分钟后日志出现：
+放着别动，5 分钟后 `%APPDATA%\com.example.synphoneo\heartbeat.log` 末尾多一行：
 
 ```
-[heartbeat] +5m ok
+<ISO 时间> +5m ok
 ```
 
-再等 5 分钟出现 `[heartbeat] +10m ok`。同时 `%APPDATA%\com.example.synphoneo\heartbeat.log`
-里每行一条。看到 `[heartbeat] +Nm expired` 说明 DSM 在这个空闲点回收了会话——这正是要观察的
+再等 5 分钟多一行 `+10m ok`。这个文件每 5 分钟追加一行，
+看到 `+Nm expired` 说明 DSM 在这个空闲点回收了会话——这正是要观察的
 数字，记下 N。
 
 ## 6. 判成功
@@ -85,7 +83,7 @@ nsh run            # 真实 Win32 窗口
 5. 第一个月份标题是库里最新的月份，向上一滚跨月时标题跟着变，屏幕上只有一条月份文本；
 6. 把右侧时间轴拖到最老的年份松手，视口顶部落在那一年第一张（误差 ≤1 行），顶部月份也换成那个月；
 7. 重启不问密码（第 4 步）；
-8. 至少一条 `[heartbeat] +5m ok`。
+8. `heartbeat.log` 里至少一条 `+5m ok`。
 
 第 5、6 条的数据面已经用落盘会话直接发过请求验证（`Browse.Timeline get` 合计等于 count，四页
 `Browse.Item list` 都严格倒序），还没在真机窗口里人工拖过。
@@ -96,7 +94,7 @@ nsh run            # 真实 Win32 窗口
 
 - 停在哪一步（3.1 / 3.3 / 4 / 5）；
 - 界面上的中文文案（例如「账号或密码不对」）；
-- 终端里 `[auth]` / `[perf]` / `[heartbeat]` 开头的行；
+- 终端里 `[perf]` 开头的行，和 `heartbeat.log` 的最后几行；
 - NAS 的 DSM 版本号与是否开了两步验证。
 
 拿到这些信息后，把 `docs/parity.md` 对应行的状态从「已做未验证」改成「已做并验证」，

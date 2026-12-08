@@ -79,8 +79,7 @@ cd client-nsh
 cp nas.config.example.json nas.config.json
 ```
 
-（老的 `client-nsh/nas.config.json` 会在下一次启动时被读一次、复制到数据目录，日志里一行
-`[config] migrated …`，旧文件不删。）
+（老的 `client-nsh/nas.config.json` 会在下一次启动时被读一次、复制到数据目录（旧文件不删）。
 
 ```json
 {
@@ -122,15 +121,15 @@ cp nas.config.example.json nas.config.json
 
 1. **存放位置**：网关存在进程内存 + `SESSION_STORE_FILE` + did cookie；客户端只有一份 entry，
    存在用户数据目录（`process.dataDir`；这台机器上是
-   `C:\Users\<用户>\AppData\Roaming\com.example.synphoneo`，卸载重装、换容器都不会清）。启动日志里有一行 `[auth] session dir …`，可以直接照着找。
+   `C:\Users\<用户>\AppData\Roaming\com.example.synphoneo`，卸载重装、换容器都不会清）。
 2. **密钥**：网关的 secret 来自配置；客户端没有可下发 secret 的地方，首次运行随机生成一个存在
    `session.key` 旁边。这挡住的是“随手 grep 到 sid”，不是一个真正的保险箱——能读 `session.key`
    的程序也能读快照，和网关自己那个文件的信任级别一样。
 3. **406 也当“要验证码”**：Web 端的弹窗只认 403，但 406 的文案本身就是“请填验证码”，客户端
    两种都展开输入框。
 4. **心跳是新增的（唯一新增）**：每 5 分钟调一次最轻的 `SYNO.Foto.UserInfo` v1 `me`，用来观察
-   DSM 什么时候回收空闲会话。日志是 `[heartbeat] +25m ok` / `expired`，同时追加到
-   `${dataDir}/heartbeat.log`。不动任何业务逻辑，失败也只影响下次登录。
+   DSM 什么时候回收空闲会话。每次结果一行追加到 `${dataDir}/heartbeat.log`
+   （`… +25m ok` / `… +25m expired`）。不动任何业务逻辑，失败也只影响下次登录。
 
 **真 NAS 上的验证（2026-12-08）：登录与首屏已通。** 用户自己在真机上完成了密码（和需要时的 6 位码）
 登录，落盘的会话随后被直接复用：`session` 文件 323 B、解密成功、sid 与 did 都在，`UserInfo me` 返回成功
@@ -155,7 +154,7 @@ cp nas.config.example.json nas.config.json
 
 **心跳与 DSM 空闲回收：尚未确认，需继续观察。** 到这一刻 `heartbeat.log` 还是 0 行——登录后窗口
 没停留满 5 分钟，还没到第一次心跳。要得出“心跳是否让 DSM 不回收会话”的结论，得让窗口开着至少
-30–60 分钟，看日志里有没有 `[heartbeat] +30m ok`，以及有没有在某个点突然变成 `expired`。
+30–60 分钟，看 `heartbeat.log` 里有没有 `+30m ok`，以及有没有在某个点突然变成 `expired`。
 
 ## 截图
 
