@@ -39,29 +39,33 @@ test("a version 2 view file comes back to the albums, ordered by name", async ()
   }, { timeout: 20_000 });
 });
 
-test("switching to the albums and back keeps the timeline's scroll", async () => {
+test("a new place starts at the top, and the filter comes along", async () => {
   const app = await open("../FixtureFacets.tsx", {
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
   });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
 
+  // A filter first: the camera of every fourth item.
+  await app.press("id:camera-toggle");
+  await app.waitFor("id:camera-option-180", { timeout: 10_000 });
+  await app.press("id:camera-option-180");
+  await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 15_000 });
+
   await app.scroll("id:photo-grid", 900);
   await app.wait(400);
-  const label = firstTile(app);
-  expect(label).not.toBe("IMG_00001.jpg");
-  const before = app.layout(`label:${label}`);
-  expect(before).not.toBe(null);
+  expect(firstTile(app)).not.toBe("IMG_00001.jpg");
 
   await app.press("id:view-albums");
   await app.waitUntil(() => app.shows("id:album-grid") || app.shows("id:album-empty"), { timeout: 15_000 });
   await app.press("id:view-timeline");
-  await app.waitFor(`label:${label}`, { timeout: 10_000 });
 
-  // The grid was never rebuilt: the photo it was showing is still where it was.
-  const after = app.layout(`label:${label}`);
-  expect(after).not.toBe(null);
-  if (before !== null && after !== null) expect(after.y).toBe(before.y);
+  // The place switch clears the position: the grid is back at its first photo.
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 10_000 });
+  expect(firstTile(app)).toBe("IMG_00001.jpg");
+  // And the filter stayed on: same camera, same 60 photos.
+  expect(app.shows("id:chip-camera")).toBe(true);
+  expect(app.texts()).toContain("60 / 60 张");
 });
 
 test("a chosen camera shows at once; the count catches up behind it", async () => {

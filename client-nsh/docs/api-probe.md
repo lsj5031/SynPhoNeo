@@ -555,5 +555,41 @@ additional=["thumbnail","resolution","orientation","video_meta"]
   文档说共享相册要带 `passphrase`；这台机器上 3 个相册都是 `shared: false`、`passphrase: ""`，
   **没有验证过**，客户端也不读、不存这个字段。
 - **条件相册**：库里没有实例，`list_item` 也不存在，未验证。
-- **相册内没有月份分组、轴与筛选**：这一版只做网格（缩略图、滚动加载、灯箱复用 `xl` 与缩放）。
+- **相册内没有月份分组、轴与筛选**：这一版只做网格（缩略图、滚动加载、灯箱复用 `xl` 与缩放）；
+  筛选在相册里做不到，原因见 §15。
 - **`web/` 与 gateway 没改**：D31 仍然按 400 拒绝 `albumIds`，本轮只改 nsh 客户端。
+
+## 15. 相册 + 筛选：`album_id` 被丢掉（2026-12-09 真机）
+
+### 15.1 结论
+
+`Browse.Item` 的 `count_with_filter` / `list_with_filter` **同时**带 `album_id` 和筛选参数时，
+筛选生效、**`album_id` 被静默忽略**：回来的是整库按该筛选的结果，不是相册里的结果。
+
+### 15.2 证据（同一会话，2026-12-09，相册 8 = 199 张，整库 87,733）
+
+| 请求 | 结果 |
+| --- | --- |
+| `count album_id=8`（基准） | 200，count **199** |
+| `count_with_filter album_id=8 + camera=[174]` | 200，count **4,258** |
+| `count_with_filter camera=[174]`（对照，无相册） | 200，count **4,258** ← 两个数相同 |
+| `count_with_filter album_id=8 + time=[相册最新一天]` | 200，count **12**（对照：整库同日 **4**） |
+| `count_with_filter album_id=8 + folder_filter=[7106]` | 200，count **277** |
+| `count_with_filter album_id=8 + item_type=[1]` | 200，count **6,885** |
+| `list_with_filter album_id=8 + time=[相册最新一天] limit=5` | 200，行的 `id` = 261117/261100/…；相册最新一行的 `id` 是 237465，**不在相册里** |
+| `count album_id=8 + camera`（不带 filter 的方法） | 200，count **199** —— 这个方法本来就不看筛选（对照：`count` + time 也回 87,733），不能用来判断 |
+
+要点：带筛选时相册约束消失；非筛选方法（`count`/`list`）则完全忽略筛选。两种拼法**没有一种**
+能同时做到「只在相册里」和「按筛选收窄」。
+
+### 15.3 试过的其它形状
+
+- 把筛选放进 JSON：`general_filter={"camera":[174]}`、`filter={"camera":[174]}` —— 与
+  `camera=[174]` 同样，`album_id` 不再起约束作用（返回整库数）。
+- `Search.Search`（关键词那条路）：它只认自己的参数，没有相册维度；相册里不开放关键词。
+
+### 15.4 客户端怎么做
+
+- 相册界面**不显示筛选行**（`place.kind === "albums"` 时隐藏），标题旁一句「相册里不能筛选」。
+- 相册的列表**只来自** `Browse.Item list` + 标量 `album_id`，永远不回落到时间线的 `pages`。
+- 筛选在切地点时保留：从相册回到时间线/文件夹，原来的相机、日期、标签、关键词都还在。

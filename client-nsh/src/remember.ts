@@ -8,6 +8,7 @@
 
 import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import process from "process";
+import type { Place } from "./filter";
 import { firstPhotoRowOfSection, type TimelineRow, type TimelineSection } from "./timeline";
 
 export type Density = "small" | "medium" | "large";
@@ -34,6 +35,11 @@ export interface RememberedView {
   version: 2;
   /** Which middle the window came back to (rule 8). */
   view: RememberedMode;
+  /**
+   * 地点 (rule 8): written from schema 3 on. A file without it falls back to
+   * `view` and to the folder the old schema kept in `filter.folderId`.
+   */
+  place?: Place;
   /** The order the camera/lens/type panel came back to (rule 8). */
   facetSort: RememberedSort;
   density: Density;

@@ -95,7 +95,7 @@ test("a tag narrows to the photos that carry it", async () => {
   expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "general_tag")).toBe(JSON.stringify([201]));
 });
 
-test("a date range and a folder stack (AND), and clearing puts everything back", async () => {
+test("a date range and a folder stack (AND); clearing keeps the place", async () => {
   const app = await signIn();
 
   await setDates(app, "2023-03-01", "2023-03-31");
@@ -111,7 +111,14 @@ test("a date range and a folder stack (AND), and clearing puts everything back",
   expect(both[both.length - 1]?.body).toContain("time=");
   expect(both[both.length - 1]?.body).toContain("folder_filter=");
 
+  // Clearing the filter leaves the folder — it is a place, not a condition — so the
+  // dates go and the folder's own 80 photos stay.
   await app.press("id:filter-clear");
+  await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
+  expect(app.shows("id:folder-chip")).toBe(true);
+
+  // The folder chip is the way out of the place: the whole library comes back.
+  await app.press("id:folder-chip");
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
   await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 10_000 });
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);

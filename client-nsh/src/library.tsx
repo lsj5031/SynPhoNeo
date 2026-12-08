@@ -57,6 +57,7 @@ import {
   type FacetNode,
   type FolderNode,
   type PhotoFilter,
+  type Place,
   type TagNode,
 } from "./filter";
 import {
@@ -253,14 +254,21 @@ export function Library(props: {
   const searching = signal(false);
   const tags = signal<TagNode[]>([]);
   const panel = signal<"none" | "folder" | "tags" | "camera" | "lens" | "type">("none");
-  /** 时间线 or 相册: the two things the middle of the window can be. */
-  const view = signal<"timeline" | "albums">("timeline");
+  /**
+   * 地点: WHERE the photos come from. It is its own field, apart from `filter`
+   * (what narrows them) — an album's list is only ever `albumPage()`, and no
+   * filter can replace it with the timeline's pages.
+   */
+  const place = signal<Place>({ kind: "timeline" });
   const albums = signal<AlbumNode[]>([]);
   const albumsLoading = signal(false);
   const albumsLoaded = signal(false);
   const albumError = signal("");
-  /** The album whose detail is open; its photos are listed under it. */
-  const albumOpen = signal<number | null>(null);
+  /** The album whose photos are on screen; the album chooser has none. */
+  const albumOpen = computed(() => {
+    const current = place();
+    return current.kind === "albums" ? (current.albumId ?? null) : null;
+  });
   const albumWebError = signal("");
   /** The open album's photos, in the order the NAS lists them (newest first). */
   const albumPhotos = signal<PhotoItem[]>([]);
@@ -382,6 +390,8 @@ export function Library(props: {
   const viewerEntering = signal(false);
 
   let scrollRef: ScrollRef | null = null;
+  /** The album grid's scroll, so a new album starts at its first row. */
+  let albumScrollRef: ScrollRef | null = null;
   const pendingPages = new Set<number>();
   const segmentHeights = new Map<number, number>();
   let dragSection: TimelineSection | undefined;
@@ -449,10 +459,9 @@ export function Library(props: {
   });
 
   const folderLabel = computed(() => {
-    const id = filter().folderId;
-    if (id === undefined) return "文件夹";
-    if (folderPath() !== "") return `文件夹：${folderPath()}`;
-    return `文件夹：${id}`;
+    const current = place();
+    if (current.kind !== "folder") return "文件夹";
+    return `文件夹：${current.path === "" ? current.id : current.path}`;
   });
   const treeRowsNow = computed(() => visibleTreeRows(treeChildren(), treeExpanded()));
 
@@ -485,10 +494,15 @@ export function Library(props: {
           : (node: FacetNode) => typeKey(node.id);
     const searched = filterFacets(nodes, facetQuery());
     const rest = searched.filter((node) => node.id !== chosen);
+    // A list that reorders itself under the pointer makes a press land on another
+    // option (or on nothing): while any count is still on its way, the order stays
+    // the names'. It settles into the chosen order once every count is here.
+    const settled = rest.every((node) => counts[keyOf(node)] !== undefined);
+    const order = settled ? facetSort() : "name";
     const groups =
       kind === "type" || kind === "none"
-        ? [{ title: "", items: sortFacets(rest, counts, keyOf, facetSort()) }]
-        : groupedFacets(rest, counts, keyOf, facetSort());
+        ? [{ title: "", items: sortFacets(rest, counts, keyOf, order) }]
+        : groupedFacets(rest, counts, keyOf, order);
     const limited = collapseGroups(groups, FACET_COLLAPSE, facetExpanded());
     return {
       kind,
@@ -540,11 +554,10 @@ export function Library(props: {
         clear: () => {
           fromDraft.set("");
           toDraft.set("");
-          void reload({ ...filter(), from: undefined, to: undefined });
+          applyFilter({ ...filter(), from: undefined, to: undefined }, "date=-");
         },
       });
     }
-    if (current.folderId !== undefined) list.push({ key: "folder", label: folderLabel(), clear: clearFolder });
     if (current.cameraId !== undefined) {
       const camera = cameras().find((entry) => entry.id === current.cameraId);
       list.push({
@@ -579,7 +592,7 @@ export function Library(props: {
       list.push({
         key: "tags",
         label: `标签 ${current.tagIds.length} 个`,
-        clear: () => void reload({ ...filter(), tagIds: [] }),
+        clear: () => applyFilter({ ...filter(), tagIds: [] }, "tags=-"),
       });
     }
     return list;
@@ -591,7 +604,14 @@ export function Library(props: {
    */
   const contextTitle = computed(() => {
     const current = filter();
+    const where = place();
+    // An album says its own name and the NAS's own count, never a filtered number.
+    if (where.kind === "albums") {
+      if (where.albumId === undefined) return "相册";
+      return `相册：${where.name ?? ""} · ${formatCount(albumTotal())} 张`;
+    }
     const parts: string[] = [];
+    if (where.kind === "folder") parts.push(folderLabel());
     const camera = cameras().find((entry) => entry.id === current.cameraId);
     if (camera !== undefined) parts.push(camera.name);
     const lens = lenses().find((entry) => entry.id === current.lensId);
@@ -600,7 +620,6 @@ export function Library(props: {
       const type = types().find((entry) => entry.id === current.itemType);
       parts.push(type === undefined ? (current.itemType === 0 ? "照片" : "视频") : typeName(type));
     }
-    if (current.folderId !== undefined) parts.push(folderPath() === "" ? "文件夹" : folderPath());
     if (isKeywordMode(current)) parts.push(`“${current.keyword.trim()}”`);
     else if (current.tagIds.length > 0) parts.push(`标签 ${current.tagIds.length} 个`);
     else if (parts.length === 0 && (current.from !== undefined || current.to !== undefined)) parts.push("按日期");
@@ -619,7 +638,7 @@ export function Library(props: {
         tone: "empty" as const,
       };
     }
-    if (current.folderId !== undefined && !hasNonFolderCondition()) {
+    if (place().kind === "folder" && !hasNonFolderCondition()) {
       return {
         title: "这个文件夹是空的",
         detail: `“${folderPath() === "" ? "选中的文件夹" : folderPath()}”里还没有照片；旁边的文件夹可能有。`,
@@ -675,15 +694,8 @@ export function Library(props: {
         run: () => jumpToSection(section.key),
       });
     }
-    list.push({ id: "view-timeline", title: "视图：时间线", run: () => view.set("timeline") });
-    list.push({
-      id: "view-albums",
-      title: "视图：相册",
-      run: () => {
-        view.set("albums");
-        void loadAlbums();
-      },
-    });
+    list.push({ id: "view-timeline", title: "地点：时间线", run: () => showTimeline() });
+    list.push({ id: "view-albums", title: "地点：相册", run: () => showAlbums() });
     list.push({ id: "density-small", title: "缩略图：小", run: () => setDensity("small") });
     list.push({ id: "density-medium", title: "缩略图：中", run: () => setDensity("medium") });
     list.push({ id: "density-large", title: "缩略图：大", run: () => setDensity("large") });
@@ -722,7 +734,7 @@ export function Library(props: {
         try {
           const items =
             keyword === ""
-              ? await props.client().page(page * pageSize(), pageSize(), filter())
+              ? await props.client().page(page * pageSize(), pageSize(), queryOf(filter()))
               : await props.client().searchPage(page * pageSize(), pageSize(), keyword);
           pages.update((current) => ({ ...current, [page]: items }));
           if (page === 0) {
@@ -1099,12 +1111,40 @@ export function Library(props: {
     }
   }
 
-  /** The whole timeline for one filter; a keyword is its own (slow) path. */
+  /**
+   * The request filter: the place's folder rides along as a parameter, and is never
+   * a chip of its own — a folder is somewhere to be, not something to narrow.
+   */
+  function queryOf(next: PhotoFilter): PhotoFilter {
+    const current = place();
+    return { ...next, folderId: current.kind === "folder" ? current.id : undefined };
+  }
+
+  /** A new place starts at its top, with the same filter it had before. */
+  function resetGridScroll() {
+    windowStart.set(0);
+    selected.set(-1);
+    scrollY.set(0);
+    sticky.set("");
+    scrollRef?.scrollTo({ y: 0, animated: false });
+  }
+
+  /** Numbers each filter reload, so only the newest one writes what is on screen. */
+  let filterSeq = 0;
+  /** The query `pages` belong to, so coming back to the timeline needs no recount. */
+  let loadedQuery = "";
+
+  /** The whole list for one filter; a keyword is its own (slow) path. */
   async function reload(next: PhotoFilter) {
-    const changed = JSON.stringify(next) !== JSON.stringify(filter());
+    const query = queryOf(next);
+    const changed = JSON.stringify(query) !== JSON.stringify(queryOf(filter()));
+    const seq = ++filterSeq;
+    loadedQuery = JSON.stringify(query);
+    const beganAt = Date.now();
     loading.set(true);
     errorText.set("");
-    filter.set(next);
+    // The filter is the narrowing only; the folder lives in the place.
+    filter.set({ ...next, folderId: undefined });
     // Optimistic (rule 5): a new filter lands as a chip and a title at once; the old
     // grid goes, and the first page draws as soon as the NAS sends it — the count and
     // the month buckets fill in behind it instead of holding the screen hostage.
@@ -1129,7 +1169,9 @@ export function Library(props: {
       if (isKeywordMode(next)) {
         // Search.Search has no month buckets and takes seconds: say so first.
         searching.set(true);
+        console.log(`[filter] req keyword=${JSON.stringify(next.keyword)}`);
         const count = await client.searchCount(next.keyword);
+        if (seq !== filterSeq) return;
         total.set(count);
         sections.set([
           { key: "search", year: 0, month: 0, count, label: "搜索结果", offset: 0, unknown: false },
@@ -1142,7 +1184,7 @@ export function Library(props: {
         const identity = identityOf(client.baseUrl, client.account);
         // The whole library's months, read from the disk the last run wrote: the bar is
         // there at once and the NAS is asked only about what may have changed since.
-        const plain = !hasConditions(next) && !isKeywordMode(next);
+        const plain = !hasConditions(query) && !isKeywordMode(next);
         const cached = plain && !monthsLoaded ? await loadMonths(identity) : null;
         if (plain) monthsLoaded = true;
         if (cached !== null && cached.months.length > 0) {
@@ -1154,16 +1196,19 @@ export function Library(props: {
           firstLoadPending = false;
           void verifyMonths(client, cached, next);
         } else {
+          console.log(`[filter] req count folder=${queryOf(filter()).folderId ?? "-"}`);
           const [count, buckets] = await Promise.all([
-            client.count(next).then((value) => {
+            client.count(query).then((value) => {
               console.log(`[perf] count ${Date.now() - startedAt}ms=${value}`);
               return value;
             }),
-            client.buckets(next).then((value) => {
+            client.buckets(query).then((value) => {
               console.log(`[perf] months ${Date.now() - startedAt}ms=${value.length}`);
               return value;
             }),
           ]);
+          if (seq !== filterSeq) return;
+          console.log(`[filter] done count=${count} ms=${Date.now() - beganAt}`);
           total.set(count);
           const dated = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
           const unknown = Math.max(0, count - dated);
@@ -1188,24 +1233,32 @@ export function Library(props: {
         props.onSessionExpired();
         return;
       }
+      // An older request that fails says nothing about the filter on screen now.
+      if (seq !== filterSeq) return;
       errorText.set(messageOf(error));
+      console.log(`[filter] fail ${messageOf(error)} ms=${Date.now() - beganAt}`);
       console.error(`[synphoneo] 时间线加载失败: ${messageOf(error)}`);
     } finally {
-      searching.set(false);
-      loading.set(false);
+      if (seq === filterSeq) {
+        searching.set(false);
+        loading.set(false);
+      }
     }
-    scheduleSave();
+    if (seq === filterSeq) scheduleSave();
   }
 
   /** Applies the two date boxes; anything that is not `YYYY-MM-DD` is ignored. */
   function applyDates() {
     const from = dayStart(fromDraft());
     const to = dayStart(toDraft());
-    void reload({
-      ...filter(),
-      from: from === null ? undefined : from,
-      to: to === null ? undefined : to,
-    });
+    applyFilter(
+      {
+        ...filter(),
+        from: from === null ? undefined : from,
+        to: to === null ? undefined : to,
+      },
+      `date=${from === null ? "-" : dayLabel(from)}..${to === null ? "-" : dayLabel(to)}`,
+    );
   }
 
   /** Typing waits 300 ms, then the search goes out (the input stays responsive). */
@@ -1217,7 +1270,7 @@ export function Library(props: {
     if (keywordTimer !== undefined) clearTimeout(keywordTimer);
     keywordTimer = setTimeout(() => {
       keywordTimer = undefined;
-      void reload({ ...filter(), keyword: keywordDraft() });
+      applyFilter({ ...filter(), keyword: keywordDraft() }, `keyword=${JSON.stringify(keywordDraft())}`);
     }, 300);
   }
 
@@ -1237,14 +1290,19 @@ export function Library(props: {
     // anchor is the top — but the filter itself is exactly what must survive a restart,
     // so this is not a reason to write nothing.
     const anchor = all.length === 0 ? { year: 0, month: 0, itemIndex: 0 } : itemAtRow(all, sections(), windowStart());
+    const where = place();
     void store.save({
       version: 2,
-      view: view(),
+      view: where.kind === "albums" ? "albums" : "timeline",
+      place: where,
       facetSort: facetSort(),
       density: density(),
       filter: {
         ...filter(),
-        folderName: filter().folderId !== undefined && folderPath() !== "" ? folderPath() : undefined,
+        // Kept in the old spelling too, so a file written here still reads in a build
+        // that only knows the folder as a filter.
+        folderId: where.kind === "folder" ? where.id : undefined,
+        folderName: where.kind === "folder" ? where.path : undefined,
       },
       year: anchor.year,
       month: anchor.month,
@@ -1401,7 +1459,7 @@ export function Library(props: {
     toDraft.set("");
     folderPath.set("");
     panel.set("none");
-    void reload(NO_FILTER);
+    applyFilter(NO_FILTER, "clear");
     showToast("已清空筛选", {
       undo: () => {
         keywordDraft.set(drafts.keyword);
@@ -1506,11 +1564,36 @@ export function Library(props: {
     await loadTreeLevel(parentId);
   }
 
-  /** Choosing a folder only sets `folderId`: dates, tags and the keyword stay on. */
+  /** The timeline: the whole library, still narrowed by whatever filter is on. */
+  function showTimeline() {
+    if (place().kind === "timeline") return;
+    place.set({ kind: "timeline" });
+    folderPath.set("");
+    resetGridScroll();
+    // The timeline's own pages are still here: no recount of the whole library.
+    if (loadedQuery !== "" && loadedQuery === JSON.stringify(queryOf(filter()))) {
+      ensureItems(0, pageSize() - 1);
+      return;
+    }
+    void reload(filter());
+  }
+
+  /** The 相册 place: the chooser first, its albums on their own grids after. */
+  function showAlbums() {
+    if (place().kind === "albums") return;
+    place.set({ kind: "albums" });
+    folderPath.set("");
+    resetGridScroll();
+    void loadAlbums();
+  }
+
+  /** Choosing a folder moves the place; dates, tags, camera and the keyword stay on. */
   function selectFolder(node: FolderNode) {
     folderPath.set(node.name);
+    place.set({ kind: "folder", id: node.id, path: node.name });
+    resetGridScroll();
     void openTreeFolder(node.id);
-    void reload({ ...filter(), folderId: node.id });
+    void reload(filter());
     // The tree did its job: it gets out of the way of the photos it just chose.
     panel.set("none");
   }
@@ -1520,14 +1603,14 @@ export function Library(props: {
     const open = panel() !== "folder";
     panel.set(open ? "folder" : "none");
     if (open) {
-      view.set("timeline");
+      if (place().kind === "albums") showTimeline();
       void seedTree();
     }
   }
 
+  /** Leaving the folder place: the timeline with the same filter, folder dropped. */
   function clearFolder() {
-    folderPath.set("");
-    void reload({ ...filter(), folderId: undefined });
+    showTimeline();
   }
 
   /** Anything narrowing besides the folder: an empty grid is then not an empty folder. */
@@ -1547,7 +1630,7 @@ export function Library(props: {
   function toggleTag(id: number) {
     const current = filter().tagIds;
     const next = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id];
-    void reload({ ...filter(), tagIds: next });
+    applyFilter({ ...filter(), tagIds: next }, `tags=${next.join(",") || "-"}`);
   }
 
   /** The month structure the last run wrote, when it names this NAS and this account. */
@@ -1635,11 +1718,10 @@ export function Library(props: {
     counting.clear();
     treeSeeded = false;
     facetSeeded = false;
-    view.set("timeline");
+    place.set({ kind: "timeline" });
     albums.set([]);
     albumsLoaded.set(false);
     albumError.set("");
-    albumOpen.set(null);
     albumWebError.set("");
     albumPhotos.set([]);
     albumTotal.set(0);
@@ -1687,11 +1769,21 @@ export function Library(props: {
       return;
     }
     density.set(remembered.density);
-    view.set(remembered.view);
+    // The place comes back: a folder from the old spelling when the file has none.
+    const saved: Place =
+      remembered.place !== undefined
+        ? remembered.place
+        : remembered.filter.folderId !== undefined
+          ? { kind: "folder", id: remembered.filter.folderId, path: remembered.filter.folderName ?? "" }
+          : remembered.view === "albums"
+            ? { kind: "albums" }
+            : { kind: "timeline" };
+    const landing: Place = saved.kind === "albums" ? { kind: "albums" } : saved;
+    place.set(landing);
     facetSort.set(remembered.facetSort);
-    folderPath.set(remembered.filter.folderName ?? "");
+    folderPath.set(landing.kind === "folder" ? landing.path : "");
     // A restart inside a folder opens the tree down to it, so the panel is ready.
-    if (remembered.filter.folderId !== undefined && remembered.filter.folderName !== undefined) void seedTree();
+    if (landing.kind === "folder" && landing.path !== "") void seedTree();
     keywordDraft.set(remembered.filter.keyword);
     fromDraft.set(remembered.filter.from === undefined ? "" : dayLabel(remembered.filter.from));
     toDraft.set(remembered.filter.to === undefined ? "" : dayLabel(remembered.filter.to));
@@ -1699,7 +1791,7 @@ export function Library(props: {
     // A remembered camera narrows the lens options again.
     if (remembered.filter.cameraId !== undefined) void loadFacets(remembered.filter.cameraId);
     await reload(remembered.filter);
-    if (remembered.view === "albums") void loadAlbums();
+    if (landing.kind === "albums") void loadAlbums();
   }
 
   /** Folder and tag names for the bar; both are cheap and only needed once. */
@@ -1845,12 +1937,17 @@ export function Library(props: {
    * request docs/api-probe.md §14 records, and the only spelling this DSM honours.
    */
   async function openAlbumAt(id: number) {
-    albumOpen.set(id);
+    const album = albums().find((entry) => entry.id === id);
+    // The album place says whose list this is; the filter stays on screen untouched.
+    place.set({ kind: "albums", albumId: id, name: album?.name ?? "" });
     albumPhotos.set([]);
     albumPhotosError.set("");
-    albumTotal.set(albums().find((album) => album.id === id)?.itemCount ?? 0);
+    albumTotal.set(album?.itemCount ?? 0);
+    // A page still on the wire belongs to the album that was open before.
+    albumRequest += 1;
     viewerScope.set("timeline");
     viewer.set(null);
+    albumScrollRef?.scrollTo({ y: 0, animated: false });
     await loadAlbumPhotos(0);
   }
 
@@ -1928,22 +2025,36 @@ export function Library(props: {
     }
   }
 
+  /**
+   * Every narrowing action goes through here: it says what it was (the log a bug
+   * report can be read from) and calls the one reload — at once, never debounced.
+   */
+  function applyFilter(next: PhotoFilter, why: string) {
+    console.log(`[filter] click ${why}`);
+    void reload(next);
+  }
+
   /** Camera / lens / type: one choice each, a second press clears it. */
   function selectCamera(id: number) {
     const cameraId = filter().cameraId === id ? undefined : id;
     panel.set("none");
-    void reload({ ...filter(), cameraId, lensId: cameraId === undefined ? filter().lensId : undefined });
+    applyFilter(
+      { ...filter(), cameraId, lensId: cameraId === undefined ? filter().lensId : undefined },
+      `camera=${cameraId ?? "-"}`,
+    );
     void loadFacets(cameraId);
   }
 
   function selectLens(id: number) {
+    const lensId = filter().lensId === id ? undefined : id;
     panel.set("none");
-    void reload({ ...filter(), lensId: filter().lensId === id ? undefined : id });
+    applyFilter({ ...filter(), lensId }, `lens=${lensId ?? "-"}`);
   }
 
   function selectType(id: number) {
+    const itemType = filter().itemType === id ? undefined : id;
     panel.set("none");
-    void reload({ ...filter(), itemType: filter().itemType === id ? undefined : id });
+    applyFilter({ ...filter(), itemType }, `type=${itemType ?? "-"}`);
   }
 
   // The rows are built here and nowhere else: a new row array after mount makes the
@@ -2076,7 +2187,7 @@ export function Library(props: {
           if (settingsOpen()) return settingsOpen.set(false);
           if (helpOpen()) return helpOpen.set(false);
           if (open()) return viewer.set(null);
-          if (albumOpen() !== null) return albumOpen.set(null);
+          if (albumOpen() !== null) return place.set({ kind: "albums" });
           if (panel() !== "none") return panel.set("none");
         },
         "mod+k": () => paletteOpen.set(!paletteOpen()),
@@ -2192,6 +2303,55 @@ export function Library(props: {
           if (height > 0 && height !== barHeight()) barHeight.set(height);
         }}
       >
+      {/* Row one is the 地点: where the photos come from. It says nothing about
+          narrowing, and the filter never changes it. */}
+      <View
+        testID="place-bar"
+        class="border-b border-border"
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}
+      >
+        <Text class="text-muted-foreground" style={type("muted")}>
+          地点
+        </Text>
+        <View testID="view-switch" style={{ flexDirection: "row", gap: 2 }}>
+          <Button
+            testID="view-timeline"
+            size="sm"
+            variant={place().kind === "timeline" ? "default" : "secondary"}
+            onPress={() => showTimeline()}
+          >
+            时间线
+          </Button>
+          <Button
+            testID="view-albums"
+            size="sm"
+            variant={place().kind === "albums" ? "default" : "secondary"}
+            onPress={() => showAlbums()}
+          >
+            相册
+          </Button>
+          <Button
+            testID="folder-toggle"
+            size="sm"
+            variant={place().kind === "folder" ? "default" : "secondary"}
+            onPress={() => toggleFolderPanel()}
+          >
+            文件夹
+          </Button>
+        </View>
+        {/* The folder the grid is in is a place, so its chip lives here. */}
+        <If when={place().kind === "folder"}>
+          <Button testID="folder-chip" size="sm" variant="secondary" onPress={clearFolder}>
+            {folderLabel()}
+          </Button>
+        </If>
+        <View style={{ flex: 1 }} />
+      </View>
+
+      {/* Row two is the 筛选: what narrows the place. An album's list takes no filter
+          on this DSM (docs/api-probe.md §15: a filter replaces `album_id` and the
+          whole library comes back), so it is not offered there. */}
+      <If when={place().kind !== "albums"}>
       <View
         testID="filter-bar"
         class="border-b border-border"
@@ -2221,7 +2381,7 @@ export function Library(props: {
             placeholder="搜索文件名（按 / 聚焦）"
             submitBehavior="submit"
             onChange={(event) => onKeywordChange(event.value)}
-            onSubmit={() => void reload({ ...filter(), keyword: keywordDraft() })}
+            onSubmit={() => applyFilter({ ...filter(), keyword: keywordDraft() }, `keyword=${JSON.stringify(keywordDraft())}`)}
             style={{ width: 180, fontFamily: FONT_SANS, fontSize: 13 }}
           />
         </View>
@@ -2243,35 +2403,6 @@ export function Library(props: {
           onSubmit={applyDates}
           style={{ width: 150, fontFamily: FONT_SANS, fontSize: 13 }}
         />
-        <View testID="view-switch" style={{ flexDirection: "row", gap: 2 }}>
-          <Button
-            testID="view-timeline"
-            size="sm"
-            variant={view() === "timeline" ? "default" : "secondary"}
-            onPress={() => view.set("timeline")}
-          >
-            时间线
-          </Button>
-          <Button
-            testID="view-albums"
-            size="sm"
-            variant={view() === "albums" ? "default" : "secondary"}
-            onPress={() => {
-              view.set("albums");
-              void loadAlbums();
-            }}
-          >
-            相册
-          </Button>
-          <Button
-            testID="folder-toggle"
-            size="sm"
-            variant={panel() === "folder" ? "default" : "secondary"}
-            onPress={() => toggleFolderPanel()}
-          >
-            文件夹
-          </Button>
-        </View>
         <Button
           testID="camera-toggle"
           size="sm"
@@ -2313,8 +2444,9 @@ export function Library(props: {
           </Button>
         </If>
       </View>
+      </If>
 
-      <If when={chips().length > 0}>
+      <If when={chips().length > 0 && place().kind !== "albums"}>
         <View
           testID="filter-chips"
           style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: PAD, paddingBottom: 6 }}
@@ -2534,7 +2666,8 @@ export function Library(props: {
                 const count = treeCounts()[node.id];
                 const error = treeErrors()[node.id] ?? "";
                 const open = treeExpanded().includes(node.id);
-                const selected = filter().folderId === node.id;
+                const where = place();
+                const selected = where.kind === "folder" && where.id === node.id;
                 return (
                   <View>
                     <View
@@ -2608,8 +2741,8 @@ export function Library(props: {
           }}
         >
           {/* Both middles stay mounted, so a switch keeps each one's scroll (rule 3). */}
-          <View style={{ flex: 1, display: view() === "albums" ? "flex" : "none" }}>
-          <If when={view() === "albums"}>
+          <View style={{ flex: 1, display: place().kind === "albums" ? "flex" : "none" }}>
+          <If when={place().kind === "albums"}>
             <If when={albumError() !== ""}>
               <Notice
                 testID="album-error"
@@ -2696,7 +2829,7 @@ export function Library(props: {
             <If when={albumOpen() !== null}>
               <View testID="album-detail" style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: PAD, paddingBottom: 8 }}>
-                  <Button testID="album-back" size="sm" variant="secondary" onPress={() => albumOpen.set(null)}>
+                  <Button testID="album-back" size="sm" variant="secondary" onPress={() => place.set({ kind: "albums" })}>
                     ← 所有相册
                   </Button>
                   {/* A long name is cut in the middle and shown whole on hover (rule 7). */}
@@ -2714,6 +2847,10 @@ export function Library(props: {
                   </View>
                   <Text testID="album-count" class="text-muted-foreground" style={type("body")}>
                     {`${formatCount(albumTotal())} 张`}
+                  </Text>
+                  {/* One line, no reason: the filter row is not here because it cannot work. */}
+                  <Text testID="album-filter-note" class="text-muted-foreground" style={type("muted")}>
+                    相册里不能筛选
                   </Text>
                 </View>
 
@@ -2760,6 +2897,9 @@ export function Library(props: {
                 <Scroll
                   testID="album-photos"
                   style={{ flex: 1 }}
+                  ref={(node) => {
+                    albumScrollRef = node;
+                  }}
                   wheelLineHeight={wheelLineHeight(tileSize(), viewHeight())}
                   onScroll={onAlbumScroll}
                 >
@@ -2800,7 +2940,7 @@ export function Library(props: {
           </If>
           </View>
 
-          <View style={{ flex: 1, display: view() === "timeline" ? "flex" : "none" }}>
+          <View style={{ flex: 1, display: place().kind !== "albums" ? "flex" : "none" }}>
           <Scroll
             testID="photo-grid"
             style={{ flex: 1 }}
@@ -2895,7 +3035,7 @@ export function Library(props: {
           </View>
         </View>
 
-        <If when={!keywordMode() && view() === "timeline"}>
+        <If when={!keywordMode() && place().kind !== "albums"}>
         <View
           testID="timeline-axis"
           style={{ width: 56, borderLeftWidth: 1, paddingVertical: 4 }}

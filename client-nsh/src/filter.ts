@@ -10,12 +10,27 @@
 //  - a keyword switches every request to Search.Search and drops the other
 //    conditions (gateway D3), because that API takes nothing else.
 
+/**
+ * 地点: WHERE the photos come from. It is a field of its own, beside `PhotoFilter`
+ * (which only narrows): an album's list is its own list, and no filter turns it
+ * back into the timeline's pages.
+ *
+ * `albums` without an `albumId` is the chooser; with one it is that album's grid.
+ */
+export type Place =
+  | { kind: "timeline" }
+  | { kind: "folder"; id: number; path: string }
+  | { kind: "albums"; albumId?: number; name?: string };
+
 export interface PhotoFilter {
   /** Seconds; the first second of the first wanted day. */
   from?: number;
   /** Seconds; the first second of the last wanted day (encoded as its end). */
   to?: number;
-  /** A folder id; the NAS reads it recursively, subfolders included. */
+  /**
+   * A folder id; the NAS reads it recursively, subfolders included. The app takes it
+   * from the place (`Place.folder`), never from a chip — it is a parameter here.
+   */
   folderId?: number;
   /** General tag ids. */
   tagIds: number[];
