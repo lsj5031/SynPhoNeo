@@ -1,7 +1,7 @@
 import { computed, effect, Image, keymap, List, signal, Text, View } from "nsh";
 import { Button } from "@/components/ui/button";
 import { formatCount, messageOf, startedAt } from "./shared";
-import { SynologyPhotos, thumbUrl, type PhotoItem } from "./synology";
+import { SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem } from "./synology";
 
 const PAD = 16;
 const GAP = 8;
@@ -38,7 +38,12 @@ function Tile(props: {
 }
 
 /** The photo grid and the fullscreen viewer, over an already signed-in client. */
-export function Library(props: { client: SynologyPhotos }) {
+export function Library(props: {
+  client: () => SynologyPhotos;
+  /** Changes when a new session starts, so the grid loads again. */
+  epoch: () => number;
+  onSessionExpired: () => void;
+}) {
   const photos = signal<PhotoItem[]>([]);
   const total = signal(0);
   const errorText = signal("");
@@ -48,8 +53,8 @@ export function Library(props: { client: SynologyPhotos }) {
   const gridWidth = signal(1200);
   const firstThumbAt = signal(0);
 
-  const base = computed(() => props.client.baseUrl);
-  const sid = computed(() => props.client.sessionId);
+  const base = computed(() => props.client().baseUrl);
+  const sid = computed(() => props.client().sessionId);
   const columns = computed(() =>
     Math.max(2, Math.min(MAX_COLUMNS, Math.floor((gridWidth() - 2 * PAD + GAP) / (MIN_TILE + GAP)))),
   );
@@ -86,10 +91,11 @@ export function Library(props: { client: SynologyPhotos }) {
 
     loading.set(true);
     try {
+      const client = props.client();
       const offset = first ? 0 : photos().length;
-      const rows = await props.client.page(offset, props.client.pageSize);
+      const rows = await client.page(offset, client.pageSize);
       photos.set(first ? rows : [...photos(), ...rows]);
-      if (rows.length < props.client.pageSize) exhausted.set(true);
+      if (rows.length < client.pageSize) exhausted.set(true);
       errorText.set("");
       if (first) {
         console.log(
@@ -97,6 +103,10 @@ export function Library(props: { client: SynologyPhotos }) {
         );
       }
     } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        props.onSessionExpired();
+        return;
+      }
       errorText.set(messageOf(error));
       console.error(`[synphoneo] 加载失败: ${messageOf(error)}`);
     } finally {
@@ -131,11 +141,21 @@ export function Library(props: { client: SynologyPhotos }) {
   });
 
   effect(() => {
+    props.epoch();
+    photos.set([]);
+    total.set(0);
+    exhausted.set(false);
+    viewer.set(null);
+    firstThumbAt.set(0);
     void (async () => {
       try {
-        total.set(await props.client.count());
+        total.set(await props.client().count());
         console.log(`[perf] login+count ${Date.now() - startedAt}ms total=${total()}`);
       } catch (error) {
+        if (error instanceof SessionExpiredError) {
+          props.onSessionExpired();
+          return;
+        }
         console.error(`[synphoneo] 数量读取失败: ${messageOf(error)}`);
       }
       await loadMore(true);

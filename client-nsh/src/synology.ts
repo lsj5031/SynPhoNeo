@@ -1,13 +1,18 @@
-// Minimal read-only Synology Photos client: login, count, page of the timeline,
-// and thumbnail URLs. Follows the endpoints verified in the web version's
-// API_MAP (SYNO.API.Auth v6, SYNO.Foto.Browse.Item v7, SYNO.Foto.Thumbnail v2).
+// Read-only Synology Photos client. The auth path is the gateway's, line for line:
+// gateway/src/dsm/client.ts login/authLogin (param order, the 403 retry with an OTP, the did),
+// gateway/src/dsm/errors.ts errorForNasCode, and the PRD §5.1 copy table in gateway/src/errors.ts.
+// Only the transport (fetch instead of the pooled DSM client) and the session store differ.
 
 import type { NasConfig } from "./config";
 
 const ENTRY = "/webapi/entry.cgi";
+const AUTH_API = "SYNO.API.Auth";
+/** Recipe-verified login/logout version (architecture §4) — NOT Info's max. */
 const AUTH_VERSION = 6;
 const ITEM_VERSION = 7;
 const THUMB_VERSION = 2;
+const USER_INFO_VERSION = 1;
+const DEVICE_NAME = "SynPhoNeo";
 const USER_AGENT = "SynPhoNeo-Native";
 
 export const PAGE_ADDITIONAL = ["thumbnail", "resolution", "orientation"];
@@ -36,28 +41,54 @@ export class SynologyError extends Error {
   }
 }
 
+/** A NAS Auth error (400–407 class), carrying the gateway's status and copy. */
+export class AuthError extends SynologyError {
+  readonly status: number;
+
+  constructor(nasCode: number, message: string, status: number = nasCode) {
+    super(nasCode, message);
+    this.name = "AuthError";
+    this.status = status;
+  }
+}
+
+/** NAS error 119 (sid 失效) → the gateway's 401, which the browser answers with a re-login. */
+export class SessionExpiredError extends SynologyError {
+  constructor() {
+    super(119, "登录已过期，请重新登录");
+    this.name = "SessionExpiredError";
+  }
+}
+
+/** PRD §5.1 copy table — verbatim from gateway/src/errors.ts. */
+export const AUTH_COPY: Readonly<Record<number, string>> = {
+  400: "账号或密码不对",
+  401: "这个账号被停用了",
+  402: "这个账号没有 Photos 权限",
+  403: "需要两步验证码",
+  404: "验证码不对",
+  406: "这个账号强制两步验证，请填验证码",
+  407: "这个 IP 被 NAS 封了，去 DSM 控制面板解封",
+};
+
+const UNKNOWN_LOGIN_COPY = "登录失败，请稍后重试";
+
+/** gateway/src/errors.ts `authErrorFor`. */
+export function authErrorFor(nasCode: number): AuthError {
+  const copy = AUTH_COPY[nasCode];
+  if (copy !== undefined) return new AuthError(nasCode, copy);
+  return new AuthError(nasCode, UNKNOWN_LOGIN_COPY, 502);
+}
+
 const ERROR_TEXT: Record<number, string> = {
   101: "API 不存在",
   102: "接口不存在",
   103: "接口方法不存在",
   104: "API 版本不对",
   105: "账号没有 Synology Photos 权限",
-  106: "登录超时",
   107: "账号被 DSM 暂时限制，请稍后再试",
-  119: "登录已失效",
-  400: "账号或密码错误",
-  401: "账号或密码错误",
-  402: "账号被停用",
-  403: "需要两步验证码（配置里加 otp）",
-  404: "两步验证码不对",
-  407: "IP 被封禁",
   801: "账号没有权限",
 };
-
-function describe(code: number | undefined): string {
-  if (code === undefined) return "NAS 返回了无法识别的响应";
-  return ERROR_TEXT[code] ?? `NAS 错误 ${code}`;
-}
 
 /** Thumbnail URL. The session id rides in the query, as the NAS requires for binary endpoints. */
 export function thumbUrl(base: string, sid: string, item: PhotoItem, size: ThumbSize): string {
@@ -92,7 +123,7 @@ interface OfficialRow {
   } | null;
 }
 
-/** One Browse.Item row → PhotoItem. Rows without a thumbnail unit are kept but never shown. */
+/** One Browse.Item row → PhotoItem. */
 export function mapRow(row: unknown): PhotoItem {
   const source = (row ?? {}) as OfficialRow;
   const thumb = source.additional?.thumbnail;
@@ -113,36 +144,113 @@ export function mapRow(row: unknown): PhotoItem {
   };
 }
 
-export class SynologyPhotos {
-  private sid = "";
+/** The login form's parameters, in the gateway's order: account, passwd, format, then extras. */
+export function loginParams(
+  account: string,
+  password: string,
+  extra: Record<string, string>,
+): Record<string, string> {
+  return { account, passwd: password, format: "sid", ...extra };
+}
 
-  constructor(private readonly config: NasConfig) {}
+export interface LoginRequest {
+  password: string;
+  otp?: string;
+  deviceId?: string;
+}
+
+export interface LoginResult {
+  sid: string;
+  did?: string;
+}
+
+export class SynologyPhotos {
+  private sid: string;
+  private did: string | undefined;
+
+  constructor(
+    private readonly config: NasConfig,
+    session: { sid?: string; did?: string } = {},
+  ) {
+    this.sid = session.sid ?? "";
+    this.did = session.did;
+  }
 
   get baseUrl(): string {
     return this.config.url;
+  }
+
+  get account(): string {
+    return this.config.account;
   }
 
   get sessionId(): string {
     return this.sid;
   }
 
+  get deviceId(): string | undefined {
+    return this.did;
+  }
+
   get pageSize(): number {
     return this.config.pageSize ?? 120;
   }
 
-  async login(): Promise<void> {
-    const data = (await this.request("SYNO.API.Auth", AUTH_VERSION, "login", {
-      format: "sid",
-      account: this.config.account,
-      passwd: this.config.password,
+  /**
+   * gateway/src/dsm/client.ts `login`: with a remembered device id, device_id + device_name and
+   * no otp_code; a device token DSM rejects while still demanding OTP (403) is retried exactly
+   * once with the submitted OTP — never brute-forced.
+   */
+  async login(request: LoginRequest): Promise<LoginResult> {
+    if (request.deviceId !== undefined) {
+      try {
+        return await this.authLogin(request.password, {
+          device_id: request.deviceId,
+          device_name: DEVICE_NAME,
+        });
+      } catch (error) {
+        if (request.otp !== undefined && error instanceof AuthError && error.code === 403) {
+          return await this.authLogin(request.password, {
+            enable_device_token: "yes",
+            device_name: DEVICE_NAME,
+            otp_code: request.otp,
+          });
+        }
+        throw error;
+      }
+    }
+
+    return await this.authLogin(request.password, {
       enable_device_token: "yes",
-      device_name: "SynPhoNeo",
-      ...(this.config.otp !== undefined ? { otp_code: this.config.otp } : {}),
-    }, false)) as { sid?: unknown } | null;
+      device_name: DEVICE_NAME,
+      ...(request.otp !== undefined ? { otp_code: request.otp } : {}),
+    });
+  }
+
+  /** The gateway's `authLogin`. */
+  private async authLogin(
+    password: string,
+    extra: Record<string, string>,
+  ): Promise<LoginResult> {
+    const data = (await this.request(
+      AUTH_API,
+      AUTH_VERSION,
+      "login",
+      loginParams(this.config.account, password, extra),
+      false,
+    )) as { sid?: unknown; did?: unknown } | null;
 
     const sid = asString((data ?? {}).sid);
-    if (sid === "") throw new SynologyError(undefined, "登录成功但没有拿到 session");
+    if (sid === "") throw new SynologyError(undefined, "登录失败，请稍后重试");
     this.sid = sid;
+    const did = asString((data ?? {}).did);
+    if (did !== "") this.did = did;
+    return { sid, did: did === "" ? undefined : did };
+  }
+
+  /** The lightest read there is (`UserInfo me`), used only to watch DSM's idle sweep. */
+  async heartbeat(): Promise<void> {
+    await this.request("SYNO.Foto.UserInfo", USER_INFO_VERSION, "me", {});
   }
 
   async count(): Promise<number> {
@@ -166,16 +274,16 @@ export class SynologyPhotos {
     return list.map(mapRow);
   }
 
-  /** One JSON call, with a single re-login on 119 (the session expired). */
+  /** One JSON call. 119 and Auth codes are mapped exactly as `errorForNasCode` maps them. */
   private async request(
     api: string,
     version: number,
     method: string,
     params: Record<string, string>,
-    allowRetry = true,
+    signedIn = true,
   ): Promise<unknown> {
     const body = new URLSearchParams({ api, version: String(version), method, ...params });
-    const query = this.sid === "" ? "" : `?_sid=${encodeURIComponent(this.sid)}`;
+    const query = signedIn && this.sid !== "" ? `?_sid=${encodeURIComponent(this.sid)}` : "";
 
     let response: Response;
     try {
@@ -202,10 +310,8 @@ export class SynologyPhotos {
     if (envelope.success === true) return envelope.data ?? null;
 
     const code = asNumber(envelope.error?.code);
-    if (code === 119 && allowRetry && api !== "SYNO.API.Auth") {
-      await this.login();
-      return this.request(api, version, method, params, false);
-    }
-    throw new SynologyError(code, describe(code));
+    if (code === 119) throw new SessionExpiredError();
+    if (api === AUTH_API) throw authErrorFor(code ?? 0);
+    throw new SynologyError(code, code === undefined ? "NAS 返回了无法识别的响应" : (ERROR_TEXT[code] ?? `NAS 错误 ${code}`));
   }
 }

@@ -1,33 +1,16 @@
-// Test harness: mounts the real Library against stubbed NAS routes (see Fixture.test.tsx).
-import { effect, mount, signal } from "nsh";
+// Test harness: the real AuthGate and Library against stubbed NAS routes (see Fixture.test.tsx).
+import { mount } from "nsh";
 import { Window } from "nsh/desktop";
-import { Library } from "./src/library";
-import { SynologyPhotos } from "./src/synology";
+import { AuthGate } from "./src/auth";
+import { SessionStore } from "./src/session";
 
-const client = new SynologyPhotos({
-  url: "http://127.0.0.1:5099",
-  account: "fixture",
-  password: "fixture-pass",
-  pageSize: 120,
-});
+// An empty path keeps the store in memory: tests never write session files.
+const store = new SessionStore("", "");
 
-function Fixture() {
-  const ready = signal(false);
-  effect(() => {
-    void (async () => {
-      await client.login();
-      ready.set(true);
-    })();
-  });
-  return (
-    <If when={ready()}>
-      <Library client={client} />
-    </If>
-  );
-}
+const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
 
 mount(() => (
   <Window id="main" title="SynPhoNeo fixture">
-    {Fixture}
+    <AuthGate config={config} store={store} />
   </Window>
 ));

@@ -1,5 +1,5 @@
 // Reads the NAS connection from nas.config.json next to the app.
-// The file is gitignored: no address or credential ever lives in the repository.
+// The file is gitignored, and it holds no password: the login asks for that.
 
 import { readFile } from "fs/promises";
 
@@ -7,9 +7,6 @@ export interface NasConfig {
   /** DSM web address with its scheme and port, e.g. http://192.168.1.10:5000 */
   url: string;
   account: string;
-  password: string;
-  /** Optional 2FA code for accounts that require one. */
-  otp?: string;
   /** Photos per page; the grid loads one page at a time. */
   pageSize?: number;
 }
@@ -66,11 +63,5 @@ export async function loadConfig(): Promise<NasConfig> {
     ? Math.min(500, Math.floor(source.pageSize))
     : undefined;
 
-  return {
-    url,
-    account: requireString(source, "account"),
-    password: requireString(source, "password"),
-    otp: typeof source.otp === "string" && source.otp !== "" ? source.otp : undefined,
-    pageSize,
-  };
+  return { url, account: requireString(source, "account"), pageSize };
 }

@@ -60,23 +60,59 @@ cp nas.config.example.json nas.config.json
 {
   "url": "http://192.168.1.10:5000",
   "account": "your-dsm-account",
-  "password": "your-dsm-password",
-  "otp": "123456",
   "pageSize": 120
 }
 ```
 
 - `url`：带协议和端口，`http://…:5000` 或 `https://…:5001`。
-- `otp`：可省略；账号开了两步验证就先登录一次拿码填进来（目前不做交互式 OTP 输入）。
+- `account`：DSM 账号。**密码不写在这里**：启动后由登录框输入，只用内存里的那一份换 sid。
 - `pageSize`：可省略，默认 120。
 
 `nas.config.json` 已经在 `client-nsh/.gitignore` 里，仓库里只有 `nas.config.example.json`
 的占位值。程序不会打印配置内容，报错只带路径。
 
+## 登录与会话（照搬 Web 版）
+
+认证这层没有自己发明，是从网关原样搬过来的：
+
+- **参数顺序**：`SYNO.API.Auth` v6 `login`，`account, passwd, format=sid`，再拼 extras，
+  没有 `session` 参数（`gateway/src/dsm/client.ts` 的 `authLogin`）。
+- **did 换取**：没有 did 时发 `enable_device_token=yes + device_name=SynPhoNeo`；有 did 时
+  发 `device_id + device_name`，不会带 `otp_code`。只有“带 did 被 403 且用户已经输了码”这一
+  种情况才重试一次（`enable_device_token=yes + otp_code`），不重试第二次。
+- **错误码**：`gateway/src/errors.ts` 的文案表原样落地（400 账号或密码不对、401 账号停用、
+  402 无 Photos 权限、403 需要两步验证码、404 验证码不对、406 强制两步验证、407 IP 被封），
+  未知码返回 502 + “登录失败，请稍后重试”。
+- **会话失效**：NAS 返回 119 就抛 `SessionExpiredError`，**不静默重登**（网关也不做），界面弹
+  回密码框让用户自己登。区别只是网关给浏览器 401，客户端直接换 UI。
+- **落盘**：`gateway/src/sessions.ts` 的做法——AES-256-GCM，`iv(12) ‖ 密文 ‖ tag`，
+  key = `sha256("synphoneo-session-store:" + secret)`，临时文件写完再 rename。滑动 24 小时，
+  did 存 30 天。
+
+和原实现的差异（都只因为“客户端”这个形态）：
+
+1. **存放位置**：网关存在进程内存 + `SESSION_STORE_FILE` + did cookie；客户端只有一份 entry，
+   存在用户数据目录（`process.dataDir`；这台机器上是
+   `C:\Users\<用户>\AppData\Roaming\com.example.synphoneo`，卸载重装、换容器都不会清）。启动日志里有一行 `[auth] session dir …`，可以直接照着找。
+2. **密钥**：网关的 secret 来自配置；客户端没有可下发 secret 的地方，首次运行随机生成一个存在
+   `session.key` 旁边。这挡住的是“随手 grep 到 sid”，不是一个真正的保险箱——能读 `session.key`
+   的程序也能读快照，和网关自己那个文件的信任级别一样。
+3. **406 也当“要验证码”**：Web 端的弹窗只认 403，但 406 的文案本身就是“请填验证码”，客户端
+   两种都展开输入框。
+4. **心跳是新增的（唯一新增）**：每 5 分钟调一次最轻的 `SYNO.Foto.UserInfo` v1 `me`，用来观察
+   DSM 什么时候回收空闲会话。日志是 `[heartbeat] +25m ok` / `expired`，同时追加到
+   `${dataDir}/heartbeat.log`。不动任何业务逻辑，失败也只影响下次登录。
+
+**真 NAS 上的验证：没做完。** TOTP 那一步需要用户自己认证器里的 6 位码，我没法代输；免密码
+重启也没在真 NAS 上跑过。已经验证到的是：真窗口里假 NAS 返回 403 → 弹出验证码框 → 404 的
+“验证码不对”留在原地可重试 → 正确码换到 sid + did，重启后能拿 `session` 文件里的
+sid 直接进网格（内存盘单测覆盖加解密、24 小时滑动过期和 did 保留）。
+
 ## Windows 上的坑
 
 - **能力声明是硬门槛**：NSH 的文件系统访问永远要显式声明，即使是独立应用。`nsh.json` 里：
-  - `capabilities.fs.read: ["${pluginDir}"]` 才能读应用目录下的 `nas.config.json`；
+  - `capabilities.fs.read: ["${pluginDir}"]` 才能读应用目录下的 `nas.config.json`，
+    `fs.read/write: ["${dataDir}"]` 才能读写会话快照与心跳日志；
   - `capabilities.network.hosts: ["*"]` 才能连用户自己的 NAS（地址是运行期才知道的，只能放开所有主机；这也意味着这个应用不该拿去跑不受信任的包）；
   - `capabilities.windows` / `capabilities.application` 不声明会警告“窗口/应用未授权”。
   - 没声明 `capabilities` 时网络是放开的，但 `fs` 仍然会被拒——这点文档里容易漏看。
@@ -117,7 +153,9 @@ cp nas.config.example.json nas.config.json
 
 ## 这一条竖切做到了哪
 
-- 配置：`client-nsh/nas.config.json`，gitignore，报错只提路径不提内容。
+- 配置：`client-nsh/nas.config.json`，gitignore，报错只提路径不提内容；不含密码。
+- 登录：密码 → （403/406）验证码 → sid + did，中文界面；会话加密存在用户数据目录，重启免密；
+  失效回到密码框；5 分钟一次心跳日志。
 - 列表 + 缩略图网格：`SYNO.Foto.Browse.Item` 分页（默认 120/页），原生 `List` + 复用
   单元格，滚动到 80% 自动取下一页，不会一次拉几万张。
 - 全屏查看：点任意一张铺满窗口，`←`/`→` 切换（并预取相邻一张的 xl 缩略图），`Esc` 退出。
@@ -128,7 +166,7 @@ cp nas.config.example.json nas.config.json
 
 ## 下次该做什么
 
-1. 用真 NAS 补上首屏数字，并和 Web 版做同机对比（这是这次唯一缺的硬指标）。
+1. 真 NAS 上把 TOTP 和“重启免密码”跑一遍（需要用户自己输入 6 位码），并补上首屏数字。
 2. 缩略图缓存：真机上每次启动都会重下首屏（DSM 不给缓存头）。可以自己在磁盘上按
    `unit_id + cache_key` 存一份，或加一层本地代理。
 3. 首屏还可以更快：先只拉 40 张上屏，再在后台补到 120；`List` 的 `estimatedItemSize`

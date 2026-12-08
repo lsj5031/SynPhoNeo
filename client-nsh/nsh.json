@@ -16,7 +16,7 @@
   },
   "capabilities": {
     "network": { "hosts": ["*"] },
-    "fs": { "read": ["${pluginDir}"] },
+    "fs": { "read": ["${pluginDir}", "${dataDir}"], "write": ["${dataDir}"] },
     "windows": { "kinds": ["normal"], "max": 1 },
     "application": true
   }
