@@ -1,5 +1,6 @@
 {
   "url": "http://192.168.1.10:5000",
   "account": "your-dsm-account",
-  "pageSize": 120
+  "pageSize": 120,
+  "cacheBytes": 2147483648
 }

@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
 import { RememberStore } from "./remember";
+import { sharedThumbs, type ThumbService } from "./thumbs";
+import { ThumbCache } from "./thumbcache";
 import {
   appendHeartbeat,
   DID_MAX_AGE_MS,
@@ -23,9 +25,19 @@ const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 
 type Phase = "checking" | "password" | "otp" | "ready" | "error";
 
-export function AuthGate(props: { config: NasConfig; store?: SessionStore; remember?: RememberStore }) {
+export function AuthGate(props: {
+  config: NasConfig;
+  store?: SessionStore;
+  remember?: RememberStore;
+  /** The thumbnail cache; a fixture injects its own over an injected disk. */
+  thumbs?: ThumbService;
+}) {
   const store = props.store ?? new SessionStore();
   const remember = props.remember ?? new RememberStore();
+  // One cache per app run: it outlives sign-outs (the files are this machine's).
+  // No data directory (the test runtime): no cache unless a fixture injects one,
+  // so tiles keep the plain NAS URLs they had before the cache existed.
+  const thumbs = props.thumbs ?? (ThumbCache.directory() === "" ? undefined : sharedThumbs(props.config, () => saved?.sid ?? ""));
   const client = signal<SynologyPhotos | null>(null);
   const phase = signal<Phase>("checking");
   const notice = signal("");
@@ -312,6 +324,7 @@ export function AuthGate(props: { config: NasConfig; store?: SessionStore; remem
           onSessionExpired={() => askForPassword("登录已过期，请重新输入密码")}
           remember={remember}
           onLogout={() => void signOut()}
+          thumbs={thumbs}
         />
       </If>
     </View>

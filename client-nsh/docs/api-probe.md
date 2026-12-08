@@ -122,3 +122,17 @@ Web 版的网关也是这么做的——`gateway/src/routes/shared.ts` 的 `apiF
 「取到什么显示什么」：有就按 `相机 · 镜头 · f/2.8 · 1/250s · ISO 400 · 尺寸` 排，
 没有的字段直接不出现，也不写「—」占位。光圈/快门/ISO 的键名（`F Number`、`Exposure Time`、`ISO`）
 按 DSM 的命名接上了，遇到带这些字段的库就会显示。
+
+## 8. 缩略图缓存键用哪个字段
+
+`Browse.Item list` 带 `additional: ["thumbnail"]` 时，每行的 `additional.thumbnail` 是：
+
+```json
+{ "sm": "ready", "m": "ready", "xl": "ready", "preview": "broken",
+  "cache_key": "260729_1787960", "unit_id": 260729 }
+```
+
+所以版本字段就是 **`cache_key`**（`<unit_id>_<版本号>`，版本号变了就是另一个缩略图）；
+配合 `unit_id` 与尺寸（`sm`/`m`/`xl`）就足以唯一确定一张缩略图。客户端缓存就用
+`unit_id + 尺寸 + hash(cache_key)` 做键：照片在 NAS 上被重新渲染（`cache_key` 变）时
+自然换一个条目，旧图不会再被显示。

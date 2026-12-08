@@ -2,3 +2,6 @@
 target/
 nas.config.json
 out/
+
+# thumbnail cache (lives in %APPDATA%; never commit the images)
+cache/

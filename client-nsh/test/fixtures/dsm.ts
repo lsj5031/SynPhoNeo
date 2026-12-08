@@ -15,6 +15,7 @@
 // agree the way they do on the NAS.
 
 import authSuccess from "./auth-success.json";
+import { base64Of, fakeJpeg, unitOf } from "./jpeg";
 import REAL_BUCKETS from "./timeline-buckets.json";
 import auth400 from "./auth-error-400.json";
 import auth401 from "./auth-error-401.json";
@@ -29,6 +30,8 @@ import userInfoOk from "./userinfo-ok.json";
 /** The fixture NAS answers every endpoint of the app on this origin. */
 export const FIXTURE_ORIGIN = "http://127.0.0.1:5099";
 export const ENDPOINT = `POST ${FIXTURE_ORIGIN}/webapi/entry.cgi*`;
+/** Thumbnails are GETs, with the sid and the unit id in the query. */
+export const THUMB_ENDPOINT = `GET ${FIXTURE_ORIGIN}/webapi/entry.cgi*`;
 
 /** The code the stub accepts, and the one a test types. */
 export const OTP_CODE = "123456";
@@ -363,7 +366,22 @@ export function dsmRoutes(options: StubOptions = {}) {
 
       return { body: auth403 };
     },
+
+    // A thumbnail request answers base64 JPEG bytes (see test/fixtures/jpeg.ts).
+    [THUMB_ENDPOINT]: (request: StubRequest) => {
+      const url = request.url;
+      if (!url.includes("SYNO.Foto.Thumbnail")) return { body: auth403 };
+      return {
+        headers: { "content-type": "text/plain;charset=utf-8" },
+        body: base64Of(fakeJpeg(unitOf(url))),
+      };
+    },
   };
+}
+
+/** The thumbnail requests the app made: one per tile it had to fetch. */
+export function thumbRequests(requests: { url: string }[]): string[] {
+  return requests.filter((request) => request.url.includes("SYNO.Foto.Thumbnail")).map((request) => request.url);
 }
 
 function rangeOf(offset: number, limit: number, total: number): number[] {

@@ -25,7 +25,8 @@ import {
   type RememberStore,
 } from "./remember";
 import { formatCount, messageOf, startedAt } from "./shared";
-import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem } from "./synology";
+import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem, type ThumbSize } from "./synology";
+import type { ThumbService } from "./thumbs";
 import {
   buildRows,
   clamp01,
@@ -52,8 +53,8 @@ const OVERSCAN_ROWS = 3;
 function Tile(props: {
   item: PhotoItem | undefined;
   index: number;
-  base: () => string;
-  sid: () => string;
+  /** The tile's image source: an object URL from the cache, or "" while loading. */
+  src: string;
   onOpen: (index: number) => void;
   onFirstImage: () => void;
 }) {
@@ -74,12 +75,17 @@ function Tile(props: {
       hoverStyle={{ opacity: 0.82 }}
       activeStyle={{ opacity: 0.7 }}
     >
-      <Image
-        src={thumbUrl(props.base(), props.sid(), item, "m")}
-        fadeDuration={120}
-        onLoad={props.onFirstImage}
-        style={{ width: "100%", height: "100%", objectFit: "cover" }}
-      />
+      <If when={props.src !== ""}>
+        <Image
+          src={props.src}
+          fadeDuration={120}
+          onLoad={props.onFirstImage}
+          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+        />
+      </If>
+      <If when={props.src === ""}>
+        <View testID="tile-loading" style={{ flex: 1, height: "100%", opacity: 0.35 }} class="bg-muted" />
+      </If>
     </View>
   );
 }
@@ -94,6 +100,8 @@ export function Library(props: {
   remember?: RememberStore;
   /** Sign out: clear the session and go back to the password step. */
   onLogout?: () => void;
+  /** The thumbnail cache in front of the grid. */
+  thumbs?: ThumbService;
 }) {
   const sections = signal<TimelineSection[]>([]);
   const rows = signal<TimelineRow[]>([]);
@@ -117,6 +125,9 @@ export function Library(props: {
   const density = signal<Density>("medium");
   const exifFields = signal<Record<string, string>>({});
   const originalError = signal("");
+  const cacheNotice = signal("");
+  /** Bumped by the cache when a tile's bytes arrive, so the grid redraws. */
+  const thumbTick = signal(0);
   const keywordMode = computed(() => isKeywordMode(filter()));
   let keywordTimer: ReturnType<typeof setTimeout> | undefined;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -294,14 +305,13 @@ export function Library(props: {
     viewer.set(next);
     ensureItems(next - 2, next + 2);
 
+    // The neighbours go through the cache too: a revisit asks the NAS for nothing.
+    const neighbours: PhotoItem[] = [];
     for (const look of [next + 1, next - 1]) {
       const item = itemAt(look);
-      if (item !== undefined) {
-        Image.prefetch(thumbUrl(base(), sid(), item, item.ready.xl ? "xl" : "m")).catch(() => {
-          // A neighbour that will not prefetch loads when it is shown instead.
-        });
-      }
+      if (item !== undefined) neighbours.push(item);
     }
+    props.thumbs?.want(neighbours, "m");
   }
 
   function markFirstImage() {
@@ -349,8 +359,46 @@ export function Library(props: {
     const index = viewer();
     if (index === null) return "";
     const item = itemAt(index);
-    return item === undefined ? "" : thumbUrl(base(), sid(), item, item.ready.xl ? "xl" : "m");
+    return item === undefined ? "" : thumbSrc(item, item.ready.xl ? "xl" : "m");
   });
+
+  /**
+   * A tile's source: from the cache when the service has it, else the NAS URL
+   * (only when there is no cache at all). Reading `thumbTick` redraws the grid
+   * as cached bytes arrive.
+   */
+  function thumbSrc(item: PhotoItem, size: ThumbSize): string {
+    const source = props.thumbs;
+    if (source === undefined) return thumbUrl(base(), sid(), item, size);
+    thumbTick();
+    return source.url(item, size);
+  }
+
+  /** The rows on screen (and a screen ahead): load and protect their thumbnails. */
+  function collectVisible(): PhotoItem[] {
+    const items: PhotoItem[] = [];
+    for (const entry of windowRows()) {
+      if (entry.row.kind !== "photos") continue;
+      for (let at = entry.row.from; at < entry.row.from + entry.row.count; at++) {
+        const item = itemAt(at);
+        if (item !== undefined) items.push(item);
+      }
+    }
+    return items;
+  }
+
+  async function clearCache() {
+    const source = props.thumbs;
+    if (source === undefined) return;
+    const removed = await source.clear();
+    cacheNotice.set(`缓存已清（${removed} 张）`);
+    thumbTick.update((n) => n + 1);
+    // The screen's tiles went with the cache: fetch them again rather than
+    // leaving empty boxes until the user scrolls.
+    source.want(collectVisible(), "m");
+    setTimeout(() => cacheNotice.set(""), 4000);
+    console.log(`[cache] cleared ${removed} entries`);
+  }
   /** The pixel size the row reported, for the EXIF line's last field. */
   const viewerSize = computed(() => {
     const index = viewer();
@@ -604,6 +652,28 @@ export function Library(props: {
     console.log(`[remember] restored ${target.exact ? "the photo" : "its month"} at row ${target.row}`);
   });
 
+  // The cache redraws the grid as bytes arrive, and says what it already holds.
+  effect(() => {
+    const source = props.thumbs;
+    if (source === undefined) return;
+    source.notify = () => thumbTick.update((n) => n + 1);
+    void (async () => {
+      await source.cache.ready();
+      const stats = source.stats();
+      console.log(`[cache] entries=${stats.entries} bytes=${stats.bytes} memory=${stats.memoryEntries}`);
+    })();
+  });
+
+  // Everything on screen (and a screen ahead) is wanted and protected together:
+  // the LRU may not evict the tiles the user is looking at.
+  effect(() => {
+    const source = props.thumbs;
+    if (source === undefined) return;
+    const items = collectVisible();
+    source.protect(items, "m");
+    source.want(items, "m");
+  });
+
   // EXIF for the lightbox: fetched when a photo opens, dropped when it closes.
   effect(() => {
     const index = viewer();
@@ -651,6 +721,16 @@ export function Library(props: {
           <Text class="text-destructive" style={{ fontSize: 12 }}>
             {errorText()}
           </Text>
+        </If>
+        <If when={cacheNotice() !== ""}>
+          <Text testID="cache-notice" class="text-muted-foreground" style={{ fontSize: 12 }}>
+            {cacheNotice()}
+          </Text>
+        </If>
+        <If when={props.thumbs !== undefined}>
+          <Button testID="cache-clear" size="sm" variant="secondary" onPress={() => void clearCache()}>
+            清缓存
+          </Button>
         </If>
         <View style={{ flexDirection: "row", gap: 4 }}>
           <Button
@@ -818,12 +898,12 @@ export function Library(props: {
                 const cells = [];
                 for (let i = 0; i < row.count; i++) {
                   const at = row.from + i;
+                  const item = loaded[Math.floor(at / size)]?.[at % size];
                   cells.push(
                     <Tile
-                      item={loaded[Math.floor(at / size)]?.[at % size]}
+                      item={item}
                       index={at}
-                      base={base}
-                      sid={sid}
+                      src={item === undefined ? "" : thumbSrc(item, "m")}
                       onOpen={(openAt) => viewer.set(openAt)}
                       onFirstImage={markFirstImage}
                     />,

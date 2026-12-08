@@ -49,7 +49,7 @@
 | 网格密度切换 | `web/src/app/TopBar.tsx` 的 `DensitySwitch` | 已做未验证 | 顶栏「小 / 中 / 大」三档改变一行格子数与格子大小（120 / 168 / 240 pt 目标宽）；切换后原来最上面那张仍在第一行（误差 ≤1 行），不改筛选、不回顶（`test/density.test.tsx`） |
 | 记住上次视图/位置/筛选 | `web/src/app/remember.ts` | 已做未验证 | 关掉再开回到上次的密度、筛选条件与「最上面那张」（哪个月、第几张），存在 `%APPDATA%\com.example.synphoneo\view.json`（与会话同目录，不进 `nas.config.json`）；筛选后照片已被删（total 变小）时仍恢复筛选，并回到该月第一张，不白屏（`test/remember.test.tsx`） |
 | 退出登录 | `web/src/app/TopBar.tsx` 的账号菜单 → `POST /api/logout` | 已做未验证 | 顶栏「退出」发一次 `SYNO.API.Auth logout`、删掉会话文件（sid 与 did 一起没了）、回到密码页；此后不再发任何 Photos 请求，带空 sid 的请求被 NAS 答 119（测试里 `requireSid` 打桩，`test/logout.test.tsx`） |
-| 缩略图缓存 | `gateway/src/routes/media.ts` 给缩略图加 `immutable` 头，浏览器自己缓存 | 未做 | 第二次启动的首屏缩略图网络请求数少于首屏格子数（其余从磁盘命中） |
+| 缩略图缓存 | `gateway/src/routes/media.ts` 给缩略图加 `immutable` 头，浏览器自己缓存 | 已做未验证 | 键 = `unit_id` + 尺寸 + `cache_key`（真机字段名已核对），存 `%APPDATA%\com.example.synphoneo\cache\`，两级子目录分片；临时文件 + rename 原子写入，截断的 JPEG 丢弃重下；上限默认 2 GB（`nas.config.json` `cacheBytes`），按最近访问淘汰且不淘汰屏幕那一屏；退出登录不清它，顶栏「清缓存」才清；第二次启动缩略图请求为 **0**、滚过 200 张再回来请求数不变、命中时不闪占位（`test/thumbcache.test.tsx`、`test/thumbs.test.tsx`；真机冷/热数字见 `docs/perf.md` 第九节） |
 | 视频 | `gateway/src/routes/media.ts` 的 `/api/video/:id` + 灯箱播放 | 未做 | 视频格显示帧图；点开后能播放、能暂停，Esc 关闭后播放停止 |
 | 列表出错时的提示与重试 | `web/src/features/states/requestStates.ts` + `ui/Toast.tsx` | 已做未验证 | 列表返回 500 时显示错误文案，点「刷新」重新发 `offset=0` 的请求并清掉错误 |
 | 任何写操作、手机端、多语言 | PRD §3「不做」 | 不打算做 | — |

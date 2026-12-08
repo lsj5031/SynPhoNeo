@@ -1,0 +1,59 @@
+// A signed-in app whose thumbnails go through the cache, on the app's own storage
+// (the test runtime has no data directory): a second `open` can be handed the
+// storage the first one left, which is exactly what a second start does.
+import { effect, mount, signal, Text, View } from "nsh";
+import { Window } from "nsh/desktop";
+import { AuthGate } from "./src/auth";
+import { SessionStore } from "./src/session";
+import { storageDisk, ThumbCache } from "./src/thumbcache";
+import { ThumbService } from "./src/thumbs";
+import { stubThumbLoad } from "./test/fixtures/jpeg";
+import { memoryDisk } from "./test/fixtures/memory-disk";
+
+const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+
+const session = new SessionStore("/fixture/session", "/fixture/session.key", memoryDisk());
+const cache = new ThumbCache(storageDisk(), 5 * 1024 * 1024, 400);
+const thumbs = new ThumbService({
+  cache,
+  load: stubThumbLoad(() => config.url, () => "FIXTURE-SID"),
+});
+
+const state = signal("");
+setInterval(() => {
+  const stats = thumbs.stats();
+  state.set(
+    `entries=${stats.entries} bytes=${stats.bytes} disk=${stats.hitsDisk} mem=${stats.hitsMemory} net=${stats.written}`,
+  );
+}, 150);
+
+function Boot() {
+  const ready = signal(false);
+  effect(() => {
+    void (async () => {
+      const now = Date.now();
+      await session.save({
+        url: config.url,
+        account: config.account,
+        sid: "FIXTURE-SID",
+        did: "FIXTURE-DID",
+        lastAccess: now,
+        didAt: now,
+      });
+      ready.set(true);
+    })();
+  });
+
+  return (
+    <View class="flex-1 bg-background">
+      <If when={ready()}>
+        <AuthGate config={config} store={session} thumbs={thumbs} />
+      </If>
+      <Text testID="cache-state">{state()}</Text>
+    </View>
+  );
+}
+
+mount(() => (
+  <Window id="main" title="SynPhoNeo fixture">{Boot}</Window>
+));

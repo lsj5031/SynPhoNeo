@@ -65,13 +65,16 @@ cp nas.config.example.json nas.config.json
 {
   "url": "http://192.168.1.10:5000",
   "account": "your-dsm-account",
-  "pageSize": 120
+  "pageSize": 120,
+  "cacheBytes": 2147483648
 }
 ```
 
 - `url`：带协议和端口，`http://…:5000` 或 `https://…:5001`。
 - `account`：DSM 账号。**密码不写在这里**：启动后由登录框输入，只用内存里的那一份换 sid。
 - `pageSize`：可省略，默认 120。
+- `cacheBytes`：缩略图磁盘缓存的上限（字节），可省略，默认 **2 GiB**；调小就按最近访问淘汰，
+  屏幕上那一屏永远不淘汰。缓存目录是 `%APPDATA%\com.example.synphoneo\cache\`，退出登录不清它。
 
 `nas.config.json` 已经在 `client-nsh/.gitignore` 里，仓库里只有 `nas.config.example.json`
 的占位值。程序不会打印配置内容，报错只带路径。
@@ -185,6 +188,10 @@ cp nas.config.example.json nas.config.json
 | 首页 120 张的列表 | 7 ms | 9 ms |
 | 第一张缩略图显示（`onLoad`） | 289 ms | 277 ms |
 
+**真 NAS 上的冷/热对比（2026-12-08，现成会话，`nsh run`）**：冷启动 42 次缩略图请求、2.0 MB、
+首张 7,991 ms；清空缓存后重启，缩略图请求 **0** 次、首张 **1,081 ms**。逐项数字见
+[`client-nsh/docs/perf.md`](client-nsh/docs/perf.md) 第九节。
+
 **这两组数字是对着本机假 NAS 测的，不是真 NAS。** 假 NAS 在本机 `127.0.0.1`，每次缩略图
 请求故意加 18–35 ms 延迟，返回 640×480 PNG，共 20,000 条记录。它能说明客户端这条链路
 （登录 → 列表 → 解码 → 上屏）的量级，**不能**代表 DSM 磁盘和网络上的真实首屏时间。
@@ -216,6 +223,9 @@ cp nas.config.example.json nas.config.json
   底部一行 EXIF（相机 · 镜头 · 光圈 · 快门 · ISO · 尺寸，NAS 有哪项就显示哪项）和「打开原图」——
   原图走 `SYNO.Foto.Download` 的链接、交给系统程序打开，打不开就在窗口里说一句，不静默。
 - 网格密度：顶栏「小 / 中 / 大」三档（目标格宽 120 / 168 / 240 pt），切换后刚才在看的那张仍在第一行。
+- 缩略图磁盘缓存：键是 `unit_id` + 尺寸 + DSM 的 `cache_key`，存 `%APPDATA%\com.example.synphoneo\cache\`
+  （两级分片，临时文件 + rename 原子写入，截断的图丢弃重下）；默认 2 GiB、按最近访问淘汰，
+  屏幕上那一屏不淘汰；顶栏「清缓存」清空。**第二次启动缩略图请求为 0**。
 - 记住上次视图：密度、筛选条件、滚到哪个月的第几张，关掉再开原样回来；存在
   `%APPDATA%\com.example.synphoneo\view.json`（与会话同目录）。照片被删了（筛选后总数变小）也能恢复筛选，
   退回该月第一张而不是白屏。
@@ -232,8 +242,8 @@ cp nas.config.example.json nas.config.json
 ## 下次该做什么
 
 1. 真 NAS 上把 TOTP 和“重启免密码”跑一遍（需要用户自己输入 6 位码），并补上首屏数字。
-2. 缩略图缓存与视频（下一轮的两件）：真机上每次启动都会重下首屏（DSM 不给缓存头），可以自己在磁盘上按
-   `unit_id + cache_key` 存一份；视频走 `SYNO.Foto.Download` 那一套（`unit_id` + `video_convert`）。
+2. 视频（下一轮）：走 `SYNO.Foto.Download` 那一套（`unit_id` + `video_convert`），灯箱里播放。
+  缩略图缓存已经做了（见上），这一轮不需要再动它。
 3. 首屏还可以更快：先只拉 40 张上屏，再在后台补到 120；`List` 的 `estimatedItemSize`
    已按列宽算好，滚动时不用再估。
 4. 分页失败重试与断线提示现在只有一行红字，值得做成可重试的错误态。

@@ -9,6 +9,8 @@ export interface NasConfig {
   account: string;
   /** Photos per page; the grid loads one page at a time. */
   pageSize?: number;
+  /** How many bytes of thumbnails to keep on disk (default 2 GB). */
+  cacheBytes?: number;
 }
 
 /**
@@ -63,5 +65,11 @@ export async function loadConfig(): Promise<NasConfig> {
     ? Math.min(500, Math.floor(source.pageSize))
     : undefined;
 
-  return { url, account: requireString(source, "account"), pageSize };
+  // Thumbnail cache ceiling (nas.config.json `cacheBytes`, in bytes); a missing
+  // key or 0 leaves the 2 GB default.
+  const cacheBytes = typeof source.cacheBytes === "number" && source.cacheBytes > 0
+    ? Math.floor(source.cacheBytes)
+    : undefined;
+
+  return { url, account: requireString(source, "account"), pageSize, cacheBytes };
 }
