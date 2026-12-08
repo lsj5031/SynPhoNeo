@@ -554,5 +554,10 @@ wheelLineHeight = 一个 notch / 3          （3 行 = 1 notch）
 
 `test/lightbox-image.test.tsx` 4 条（打开即取 `xl` 且画出来、切一张时相邻已预取、连切 10 张每张都有内容、
 `xl` 取不到时用网格的 `m` 顶上并标「大图载入中…」）；`test/scroll.test.tsx` 3 条（一行 / 一屏三分之一、
-100% 与 200% 的屏占比、极小与极大窗口的边界）；`test/albums.test.tsx` 2 条；`test/facets-cache.test.tsx` 6 条。
-`nsh test .` → **140 tests: 140 passed**。
+100% 与 200% 的屏占比、极小与极大窗口的边界）；`test/albums.test.tsx` 2 条；`test/facets-cache.test.tsx` 6 条；
+`test/facets-panel.test.tsx` 2 条（`count_with_filter` 全部 500 时面板依然有数——只能来自磁盘；搜索、排序、
+选中置顶与 chip 清除）。
+`bash scripts/accept.sh` → `nsh check` 干净 + **142 tests: 142 passed 两遍** + junit。
+
+**另一条没被自动化证明的**：灯箱的滚轮缩放、拖拽平移、双击回 1:1 用的是平台 `<Scroll zoomable>`，
+测试环境没有滚轮/双击的注入接口，所以这三项只有代码与真窗口截图（照片确实画出来了），手势本身要手验。

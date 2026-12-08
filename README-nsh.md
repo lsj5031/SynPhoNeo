@@ -44,7 +44,7 @@ nsh run            # 开发模式，真实窗口，改代码热重载
 
 ```bash
 nsh check client-nsh     # 类型检查
-nsh test client-nsh      # 全部测试（打桩 NAS，140 条）
+nsh test client-nsh      # 全部测试（打桩 NAS，142 条）
 client-nsh/scripts/accept.sh                   # 一条命令：check + test + out/junit.xml
 ACCEPT_SHOTS=1 client-nsh/scripts/accept.sh    # 再顺带重拍真实窗口截图
 ```
