@@ -25,8 +25,10 @@ export interface PhotoFilter {
 
 export interface FolderNode {
   id: number;
+  /** The NAS reports the whole path, not just the segment: `/2017/01`. */
   name: string;
-  itemCount: number;
+  /** The parent folder's id; 0 when the NAS did not say. */
+  parentId: number;
 }
 
 export interface TagNode {
@@ -96,6 +98,25 @@ export function filterParams(filter: PhotoFilter): Record<string, string> {
   if (filter.folderId !== undefined) params.folder_filter = JSON.stringify([filter.folderId]);
   if (filter.tagIds.length > 0) params.general_tag = JSON.stringify([...filter.tagIds]);
   return params;
+}
+
+/** `"/2017/01"` → `"01"`: the part a tree row shows, indented by depth. */
+export function folderLeaf(name: string): string {
+  const parts = name.split("/").filter((part) => part !== "");
+  return parts.length === 0 ? name : parts[parts.length - 1];
+}
+
+/** How deep a folder sits: `/2017` → 0, `/2017/01` → 1. */
+export function folderDepth(name: string): number {
+  return Math.max(0, name.split("/").filter((part) => part !== "").length - 1);
+}
+
+/** The paths above a folder, outermost first: `/2017/01` → `["/2017"]`. */
+export function folderAncestors(name: string): string[] {
+  const parts = name.split("/").filter((part) => part !== "");
+  const out: string[] = [];
+  for (let count = 1; count < parts.length; count++) out.push(`/${parts.slice(0, count).join("/")}`);
+  return out;
 }
 
 /** The label a chip shows for the current filter, or "" when it is off. */

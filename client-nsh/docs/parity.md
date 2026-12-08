@@ -33,10 +33,10 @@
 | 按月分节 + sticky 月份条 | `web/src/features/timeline/monthHeader.ts` + `layout.ts` 的稀疏布局 | 已做未验证 | 向下滚过一个月边界时顶部月份文本改变；任一时刻屏幕上只有一个月份标题（列表里的表头只占空间、写字的是唯一的 sticky 覆盖层）；没有拍摄日期的照片排在最后的「未知日期」（`test/timeline.test.tsx`、`test/timeline-model.test.tsx`） |
 | 右侧可拖时间轴 | `web/src/features/axis/AxisBar.tsx` + `axisModel.ts`，按张数比例映射 | 已做未验证 | 拖到 2023 松手后视口顶部落在 2023 第一张，误差 ≤1 行（244 pt）；某年 100 张、另一年 5,000 张时刻度长度比 ≈1:50（±10%）；拖动过程中不发 list 请求，松手才加载目标页（`test/timeline.test.tsx`、`test/timeline-model.test.tsx`） |
 | 虚拟滚动（长列表只建可见行） | `web/src/features/timeline/pageCache.ts` + 视口 ±1 屏 | 已做未验证 | 20,067 张的分布滚到底再回顶不出现空白段、不跳位（`test/timeline.test.tsx`）；任意时刻只建视口 ±3 行的格子，不随总数增长 |
-| 顶部视图切换（时间线 / 文件夹） | `web/src/app/TopBar.tsx` 的 `ViewSwitch` | 未做 | 点「文件夹」后网格换成文件夹网格，再点「时间线」回到原滚动位置 |
-| 文件夹视图（左树 + 右网格） | `web/src/features/folders/FolderTree.tsx`、`FolderGrid.tsx`、`FolderView.tsx` | 未做 | 展开三层只发 3 次 `Browse.Folder list`（重复展开不再发）；切文件夹后首屏 120 张 ≤1.5s |
+| 顶部视图切换（时间线 / 文件夹） | `web/src/app/TopBar.tsx` 的 `ViewSwitch` | 已做并验证 | 顶栏「文件夹」在网格左侧打开文件夹树，再点一次收起；网格、月份条、右侧时间轴都还是时间线，只是被选中的文件夹过滤了（`test/folders.test.tsx`） |
+| 文件夹视图（左树 + 右网格） | `web/src/features/folders/FolderTree.tsx`、`FolderGrid.tsx`、`FolderView.tsx` | 已做并验证 | 树是懒加载的：一次只拉一层（`Browse.Folder list id=<父>`），重复展开不再发；每层 3 个并发地请求 `count_with_filter`，节点右边就是选中它之后的总数（真机 `/2017`=300、`/2017/01`=28，见 `docs/api-probe.md` §9）；默认只展开第一个有照片的顶层目录；照片数为 0 的节点置灰、写「空文件夹」，点开是「空文件夹」不是空白网格；`Browse.Folder` 报错时树里写明原因，网格照常可用（`test/folders.test.tsx`） |
 | 筛选：日期区间 | `web/src/features/filters/DimensionPopovers.tsx` 的日期面板，`officialFilter.ts` 编成 `time=[{start_time,end_time}]` | 已做未验证 | 填 2023-04-01…2023-04-30 后总数变成 322（真机 count 同条件）；月份条只剩 2023 年 4 月、时间轴只剩 2023；清空回到 20,067（`test/filter.test.tsx`、`test/filter-model.test.tsx`） |
-| 筛选：文件夹（递归） | `ChipBar.tsx` 的文件夹 chip，`folder_filter=[id]` | 已做未验证 | 选 `/2017` 后总数 = 300（真机同值），列表请求带 `folder_filter`；子文件夹里的照片也算在内（`test/filter.test.tsx`） |
+| 筛选：文件夹（递归） | `ChipBar.tsx` 的文件夹 chip，`folder_filter=[id]` | 已做并验证 | 选 `/2017` 后总数 = 300（真机同值，2026-12-08 复测仍是 300），列表请求带 `folder_filter`；树里点选即可叠加日期/标签；子文件夹里的照片也算在内（`test/filter.test.tsx`） |
 | 筛选：标签 | `ChipBar.tsx` 的标签 chip，`general_tag=[id]` | 已做未验证 | 选一个标签后总数变成带该标签的张数，请求带 `general_tag`；本 NAS 没有标签数据，所以这一条只在打桩数据上验证（`test/filter.test.tsx`） |
 | 筛选：相册 | `ChipBar.tsx` 的相册 chip，`album_id=[id]` | 不做（原因见下） | — |
 | 筛选：人物 / 相机 / 镜头 / 评分 / 类型 | 各自的 chip，`person` / `camera` / `lens` / `rating` / `item_type` | 未做 | 真机上 `camera` 可用（佳能 4,057 张），`person` 与 `rating` 本库无可用数据；参数已记在 `docs/api-probe.md`，下一轮可直接接 |

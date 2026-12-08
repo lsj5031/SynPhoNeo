@@ -9,6 +9,8 @@ import { exifLine } from "./exif";
 import {
   dayLabel,
   dayStart,
+  folderAncestors,
+  folderLeaf,
   hasConditions,
   isKeywordMode,
   NO_FILTER,
@@ -16,6 +18,13 @@ import {
   type PhotoFilter,
   type TagNode,
 } from "./filter";
+import {
+  FOLDER_ROOT,
+  folderCountText,
+  folderNamed,
+  sortFolders,
+  visibleTreeRows,
+} from "./foldertree";
 import {
   DENSITY_TILE,
   itemAtRow,
@@ -121,9 +130,18 @@ export function Library(props: {
   const toDraft = signal("");
   /** A keyword request is on the wire (the NAS takes 2–5 s for one). */
   const searching = signal(false);
-  const folders = signal<FolderNode[]>([]);
   const tags = signal<TagNode[]>([]);
   const panel = signal<"none" | "folder" | "tags">("none");
+  // The folder tree: one level per request, the counts counted per node, because
+  // the NAS sends neither children in bulk nor an item_count (api-probe.md §9).
+  const treeChildren = signal<Record<number, FolderNode[]>>({});
+  const treeExpanded = signal<number[]>([]);
+  const treeCounts = signal<Record<number, number | null>>({});
+  const treeErrors = signal<Record<number, string>>({});
+  const treeBusy = signal<number[]>([]);
+  const treeRootError = signal("");
+  /** The selected folder's path; kept so the chip can name it before the tree is open. */
+  const folderPath = signal("");
   const density = signal<Density>("medium");
   const exifFields = signal<Record<string, string>>({});
   const originalError = signal("");
@@ -140,6 +158,10 @@ export function Library(props: {
   let provisionalPainted = false;
   /** The view a restart asked for, applied once its rows exist. */
   let pendingRestore: RememberedView | null = null;
+  /** Folders whose count is on the wire. */
+  const counting = new Set<number>();
+  /** The tree seeds itself once per session, not once per open. */
+  let treeSeeded = false;
   const gridWidth = signal(1200);
   const firstThumbAt = signal(0);
   // The grid is its own virtual list: these three say which rows exist right now.
@@ -192,7 +214,8 @@ export function Library(props: {
   const open = computed(() => viewer() !== null);
   const countLabel = computed(() => {
     if (searching()) return "搜索中…";
-    if (total() === 0) return "载入中…";
+    // A folder (or a filter) with nothing in it is not still loading.
+    if (total() === 0) return loading() ? "载入中…" : "0 张";
     const loaded = loadedCount();
     if (loaded === 0) return `${formatCount(total())} 张`;
     return `${formatCount(loaded)} / ${formatCount(total())} 张`;
@@ -215,9 +238,10 @@ export function Library(props: {
   const folderLabel = computed(() => {
     const id = filter().folderId;
     if (id === undefined) return "文件夹";
-    const found = folders().find((folder) => folder.id === id);
-    return found === undefined ? `文件夹：${id}` : `文件夹：${found.name}`;
+    if (folderPath() !== "") return `文件夹：${folderPath()}`;
+    return `文件夹：${id}`;
   });
+  const treeRowsNow = computed(() => visibleTreeRows(treeChildren(), treeExpanded()));
 
   function rowHeight(row: TimelineRow): number {
     return row.kind === "header" ? HEADER_HEIGHT : tileSize();
@@ -532,7 +556,10 @@ export function Library(props: {
     void store.save({
       version: 1,
       density: density(),
-      filter: filter(),
+      filter: {
+        ...filter(),
+        folderName: filter().folderId !== undefined && folderPath() !== "" ? folderPath() : undefined,
+      },
       year: anchor.year,
       month: anchor.month,
       itemIndex: anchor.itemIndex,
@@ -579,12 +606,116 @@ export function Library(props: {
     keywordDraft.set("");
     fromDraft.set("");
     toDraft.set("");
+    folderPath.set("");
     panel.set("none");
     void reload(NO_FILTER);
   }
 
-  function toggleFolder(id: number) {
-    void reload({ ...filter(), folderId: filter().folderId === id ? undefined : id });
+  /** A folder's number: what selecting it would show (`Browse.Item count`). */
+  async function loadTreeCounts(nodes: readonly FolderNode[]) {
+    const queue = [...nodes];
+    const worker = async () => {
+      for (;;) {
+        const node = queue.shift();
+        if (node === undefined) return;
+        if (treeCounts()[node.id] !== undefined || counting.has(node.id)) continue;
+        counting.add(node.id);
+        try {
+          const count = await props.client().folderCount(node.id);
+          console.log(`[folders] ${node.name} = ${count}`);
+          treeCounts.update((current) => ({ ...current, [node.id]: count }));
+        } catch (error) {
+          if (error instanceof SessionExpiredError) {
+            props.onSessionExpired();
+            return;
+          }
+          treeErrors.update((current) => ({ ...current, [node.id]: messageOf(error) }));
+        } finally {
+          counting.delete(node.id);
+        }
+      }
+    };
+    // Three at a time: a count is cheap on the NAS, but it is still a request.
+    await Promise.all([worker(), worker(), worker()]);
+  }
+
+  /** One level of the tree, asked for the first time it is opened. */
+  async function loadTreeLevel(parentId: number) {
+    if (treeChildren()[parentId] !== undefined || treeBusy().includes(parentId)) return;
+    treeBusy.update((list) => [...list, parentId]);
+    try {
+      const list = sortFolders(await props.client().folders(parentId));
+      console.log(`[folders] level ${parentId}: ${list.length} folders`);
+      treeChildren.update((current) => ({ ...current, [parentId]: list }));
+      await loadTreeCounts(list);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        props.onSessionExpired();
+        return;
+      }
+      const text = messageOf(error);
+      console.error(`[folders] ${parentId}: ${text}`);
+      if (parentId === FOLDER_ROOT) treeRootError.set(text);
+      else treeErrors.update((current) => ({ ...current, [parentId]: text }));
+    } finally {
+      treeBusy.update((list) => list.filter((id) => id !== parentId));
+    }
+  }
+
+  /** Opens a node and brings its children in. */
+  async function openTreeFolder(id: number) {
+    treeExpanded.update((list) => (list.includes(id) ? list : [...list, id]));
+    await loadTreeLevel(id);
+  }
+
+  function toggleTreeFolder(id: number) {
+    if (treeExpanded().includes(id)) treeExpanded.update((list) => list.filter((entry) => entry !== id));
+    else void openTreeFolder(id);
+  }
+
+  /**
+   * First open: the top level, then only the first folder that holds photos — not
+   * the whole tree. A remembered folder is opened down to instead.
+   */
+  async function seedTree() {
+    if (treeSeeded) return;
+    treeSeeded = true;
+    await loadTreeLevel(FOLDER_ROOT);
+    const roots = treeChildren()[FOLDER_ROOT] ?? [];
+    const remembered = folderPath();
+    if (remembered !== "") {
+      await revealTreeFolder(remembered);
+      return;
+    }
+    await loadTreeCounts(roots);
+    const first = roots.find((node) => (treeCounts()[node.id] ?? 0) > 0);
+    if (first !== undefined) void openTreeFolder(first.id);
+  }
+
+  /** Expands down a folder path, one level at a time (a restart comes back to it). */
+  async function revealTreeFolder(path: string) {
+    let parentId = FOLDER_ROOT;
+    for (const step of [...folderAncestors(path), path]) {
+      await loadTreeLevel(parentId);
+      const node = folderNamed(treeChildren()[parentId] ?? [], step);
+      if (node === undefined) return;
+      treeExpanded.update((list) => (list.includes(node.id) ? list : [...list, node.id]));
+      parentId = node.id;
+    }
+    // The remembered folder itself is open too: its content is what the grid shows.
+    await loadTreeLevel(parentId);
+  }
+
+  /** Choosing a folder only sets `folderId`: dates, tags and the keyword stay on. */
+  function selectFolder(node: FolderNode) {
+    folderPath.set(node.name);
+    void openTreeFolder(node.id);
+    void reload({ ...filter(), folderId: node.id });
+  }
+
+  function clearFolder() {
+    folderPath.set("");
+    void reload({ ...filter(), folderId: undefined });
   }
 
   function toggleTag(id: number) {
@@ -618,6 +749,14 @@ export function Library(props: {
     toDraft.set("");
     firstLoadPending = true;
     provisionalPainted = false;
+    treeChildren.set({});
+    treeExpanded.set([]);
+    treeCounts.set({});
+    treeErrors.set({});
+    treeRootError.set("");
+    counting.clear();
+    treeSeeded = false;
+    folderPath.set("");
     void loadPickerOptions();
     void bootstrap();
   });
@@ -645,6 +784,9 @@ export function Library(props: {
       return;
     }
     density.set(remembered.density);
+    folderPath.set(remembered.filter.folderName ?? "");
+    // A restart inside a folder opens the tree down to it, so the panel is ready.
+    if (remembered.filter.folderId !== undefined && remembered.filter.folderName !== undefined) void seedTree();
     keywordDraft.set(remembered.filter.keyword);
     fromDraft.set(remembered.filter.from === undefined ? "" : dayLabel(remembered.filter.from));
     toDraft.set(remembered.filter.to === undefined ? "" : dayLabel(remembered.filter.to));
@@ -655,13 +797,11 @@ export function Library(props: {
   /** Folder and tag names for the bar; both are cheap and only needed once. */
   async function loadPickerOptions() {
     try {
-      const client = props.client();
-      const [folderList, tagList] = await Promise.all([client.folders(), client.tags()]);
-      folders.set(folderList);
-      tags.set(tagList);
+      tags.set(await props.client().tags());
     } catch (error) {
-      // A library without folders or tags is fine; the bar simply shows none.
-      console.log(`[filter] pickers unavailable: ${messageOf(error)}`);
+      // A library without tags is fine; the bar simply shows none. Folders are the
+      // tree's business, and its own failure is shown in the tree.
+      console.log(`[filter] tags unavailable: ${messageOf(error)}`);
     }
   }
 
@@ -867,10 +1007,14 @@ export function Library(props: {
         <Button
           testID="folder-toggle"
           size="sm"
-          variant="secondary"
-          onPress={() => panel.set(panel() === "folder" ? "none" : "folder")}
+          variant={panel() === "folder" ? "default" : "secondary"}
+          onPress={() => {
+            const open = panel() !== "folder";
+            panel.set(open ? "folder" : "none");
+            if (open) void seedTree();
+          }}
         >
-          {folderLabel()}
+          文件夹
         </Button>
         <If when={tags().length > 0}>
           <Button
@@ -883,31 +1027,17 @@ export function Library(props: {
           </Button>
         </If>
         <View style={{ flex: 1 }} />
+        <If when={filter().folderId !== undefined}>
+          <Button testID="folder-chip" size="sm" variant="default" onPress={clearFolder}>
+            {folderLabel()} ×
+          </Button>
+        </If>
         <If when={hasConditions(filter())}>
           <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
             清空
           </Button>
         </If>
       </View>
-
-      <If when={panel() === "folder"}>
-        <View
-          testID="folder-panel"
-          class="border-b border-border"
-          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6 }}
-        >
-          {folders().map((folder) => (
-            <Button
-              testID={`folder-chip-${folder.id}`}
-              size="sm"
-              variant={filter().folderId === folder.id ? "default" : "secondary"}
-              onPress={() => toggleFolder(folder.id)}
-            >
-              {folder.name}
-            </Button>
-          ))}
-        </View>
-      </If>
 
       <If when={panel() === "tags"}>
         <View
@@ -929,6 +1059,100 @@ export function Library(props: {
       </If>
 
       <View style={{ flex: 1, flexDirection: "row" }}>
+        <If when={panel() === "folder"}>
+          <View testID="folder-panel" class="border-r border-border" style={{ width: 224 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingVertical: 8 }}>
+              <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+                文件夹
+              </Text>
+              <View style={{ flex: 1 }} />
+              <If when={treeBusy().length > 0 && treeRowsNow().length === 0}>
+                <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                  载入中…
+                </Text>
+              </If>
+            </View>
+
+            <If when={treeRootError() !== ""}>
+              <Text testID="folder-error" class="text-destructive" style={{ fontSize: 11, paddingHorizontal: 10 }}>
+                文件夹读不到：{treeRootError()}
+              </Text>
+            </If>
+
+            <Scroll testID="folder-tree" style={{ flex: 1 }}>
+              {treeRowsNow().map(({ node, depth }) => {
+                const count = treeCounts()[node.id];
+                const error = treeErrors()[node.id] ?? "";
+                const open = treeExpanded().includes(node.id);
+                const selected = filter().folderId === node.id;
+                return (
+                  <View>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        paddingLeft: 4 + depth * 14,
+                        paddingRight: 8,
+                      }}
+                    >
+                      <Button
+                        testID={`folder-toggle-${node.id}`}
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => toggleTreeFolder(node.id)}
+                      >
+                        {open ? "▾" : "▸"}
+                      </Button>
+                      <View
+                        testID={`folder-node-${node.id}`}
+                        role="button"
+                        accessibilityLabel={node.name}
+                        onPress={() => selectFolder(node)}
+                        style={{
+                          flex: 1,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          paddingVertical: 5,
+                          paddingHorizontal: 6,
+                          borderRadius: 4,
+                        }}
+                        class={selected ? "bg-muted" : undefined}
+                        hoverStyle={{ opacity: 0.8 }}
+                      >
+                        <Text
+                          testID={`folder-name-${node.id}`}
+                          class={count === 0 ? "text-muted-foreground" : "text-foreground"}
+                          style={{ fontSize: 12, fontWeight: selected ? "600" : "400" }}
+                        >
+                          {folderLeaf(node.name)}
+                        </Text>
+                        <View style={{ flex: 1 }} />
+                        <Text
+                          testID={`folder-count-${node.id}`}
+                          class="text-muted-foreground"
+                          style={{ fontSize: 11 }}
+                        >
+                          {folderCountText(count ?? null, error)}
+                        </Text>
+                      </View>
+                    </View>
+                    <If when={error !== ""}>
+                      <Text
+                        testID={`folder-node-error-${node.id}`}
+                        class="text-destructive"
+                        style={{ fontSize: 10, paddingLeft: 30 + depth * 14, paddingBottom: 4 }}
+                      >
+                        {error}
+                      </Text>
+                    </If>
+                  </View>
+                );
+              })}
+            </Scroll>
+          </View>
+        </If>
+
         <View
           style={{ flex: 1 }}
           onLayout={(event) => {
@@ -1010,7 +1234,11 @@ export function Library(props: {
           <If when={total() === 0 && !loading() && errorText() === ""}>
             <View style={{ position: "absolute", top: 80, left: 0, right: 0, alignItems: "center" }}>
               <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-                {hasConditions(filter()) ? "没有符合筛选条件的照片" : "这个库里没有照片"}
+                {filter().folderId !== undefined
+                  ? "空文件夹"
+                  : hasConditions(filter())
+                    ? "没有符合筛选条件的照片"
+                    : "这个库里没有照片"}
               </Text>
             </View>
           </If>

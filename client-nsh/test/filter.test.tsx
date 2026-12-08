@@ -69,12 +69,19 @@ test("a folder narrows to its own photos, and the bar says which", async () => {
 
   await app.press("id:folder-toggle");
   await app.waitFor("id:folder-panel", { timeout: 10_000 });
-  await app.press("id:folder-chip-101");
+  // The tree opens /2026 by itself; 101 is one of its months.
+  await app.waitFor("id:folder-node-101", { timeout: 10_000 });
+  await app.press("id:folder-node-101");
   // Every third fixture item is in folder 101: 80 of 240.
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
-  expect(app.texts()).toContain("文件夹：家庭照片");
+  expect(app.texts()).toContain("文件夹：/2026/家庭照片");
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
-  expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "folder_filter")).toBe(JSON.stringify([101]));
+  // The tree's own counts carry other folder ids too; the list is what the grid got.
+  const lists = app.requests().filter((request) => (request.body ?? "").includes("list_with_filter"));
+  expect(lists.length).toBeGreaterThan(0);
+  for (const request of lists) {
+    expect(new URLSearchParams(request.body ?? "").get("folder_filter")).toBe(JSON.stringify([101]));
+  }
 });
 
 test("a tag narrows to the photos that carry it", async () => {
@@ -95,7 +102,8 @@ test("a date range and a folder stack (AND), and clearing puts everything back",
   await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
   await app.press("id:folder-toggle");
   await app.waitFor("id:folder-panel", { timeout: 10_000 });
-  await app.press("id:folder-chip-101");
+  await app.waitFor("id:folder-node-101", { timeout: 10_000 });
+  await app.press("id:folder-node-101");
   // 2023-03's 120 items, every third one: 40.
   await app.waitUntil(() => app.texts().includes("40 / 40 张"), { timeout: 10_000 });
   const both = app.requests().filter((request) => (request.body ?? "").includes("count_with_filter"));

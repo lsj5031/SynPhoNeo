@@ -37,12 +37,47 @@ export const THUMB_ENDPOINT = `GET ${FIXTURE_ORIGIN}/webapi/entry.cgi*`;
 export const OTP_CODE = "123456";
 export const WRONG_OTP_CODE = "000000";
 
-/** The three folders the stub reports; every third item is in one of them. */
-export const FOLDERS = [
-  { id: 101, name: "家庭照片" },
-  { id: 102, name: "旅行" },
-  { id: 103, name: "截图" },
+/**
+ * The folder tree the stub reports, in the shape the real NAS sends (probed
+ * 2026-12-08, docs/api-probe.md §9): `name` is the whole path, `parent` the parent's
+ * id, and there is NO `item_count` — the client counts a node with Browse.Item.
+ * Every third item is in one of the three month folders; `104` is empty.
+ */
+export const FOLDER_ROOT_ID = 1000;
+export const TOP_FOLDERS = [
+  { id: 90, name: "/2026", parentId: FOLDER_ROOT_ID },
+  { id: 104, name: "/空文件夹", parentId: FOLDER_ROOT_ID },
 ] as const;
+export const CHILD_FOLDERS: Readonly<Record<number, { id: number; name: string; parentId: number }[]>> = {
+  90: [
+    { id: 101, name: "/2026/家庭照片", parentId: 90 },
+    { id: 102, name: "/2026/旅行", parentId: 90 },
+    { id: 103, name: "/2026/截图", parentId: 90 },
+  ],
+};
+/** The three folders that hold photos; every third item is in one of them. */
+export const FOLDERS = [
+  { id: 101, name: "/2026/家庭照片" },
+  { id: 102, name: "/2026/旅行" },
+  { id: 103, name: "/2026/截图" },
+] as const;
+
+/** id → parent, for the recursive `folder_filter` the NAS really does. */
+const FOLDER_PARENT = new Map<number, number>();
+for (const node of TOP_FOLDERS) FOLDER_PARENT.set(node.id, node.parentId);
+for (const nodes of Object.values(CHILD_FOLDERS)) {
+  for (const node of nodes) FOLDER_PARENT.set(node.id, node.parentId);
+}
+
+/** Is `folderId` this item's folder, or a folder above it? */
+function inSubtree(folderId: number, wanted: number): boolean {
+  let id: number | undefined = folderId;
+  while (id !== undefined && id !== FOLDER_ROOT_ID) {
+    if (id === wanted) return true;
+    id = FOLDER_PARENT.get(id);
+  }
+  return false;
+}
 
 /** The one general tag the stub reports; every fifth item carries it. */
 export const TAG = { id: 201, name: "家人" } as const;
@@ -82,6 +117,8 @@ export interface StubOptions {
   expire?: boolean;
   /** Answer 119 to a call whose URL carries no `_sid`: what a cleared session sends. */
   requireSid?: boolean;
+  /** Answer 801 to `Browse.Folder list`: the tree must say why, not show nothing. */
+  folderError?: boolean;
 }
 
 type Bucket = { year: number; month: number; count: number };
@@ -174,7 +211,7 @@ function parseFilter(params: URLSearchParams): StubFilter {
 function matches(index: number, time: number, filter: StubFilter): boolean {
   if (filter.from !== undefined && time < filter.from) return false;
   if (filter.to !== undefined && time > filter.to) return false;
-  if (filter.folderId !== undefined && FOLDERS[index % FOLDERS.length].id !== filter.folderId) return false;
+  if (filter.folderId !== undefined && !inSubtree(FOLDERS[index % FOLDERS.length].id, filter.folderId)) return false;
   if (filter.tagIds.length > 0) {
     const tagId = index % 5 === 0 ? TAG.id : null;
     if (tagId === null || !filter.tagIds.includes(tagId)) return false;
@@ -273,14 +310,20 @@ export function dsmRoutes(options: StubOptions = {}) {
       if (options.expire === true) return { body: sessionExpired };
 
       if (api === "SYNO.Foto.Browse.Folder" && method === "list") {
+        if (options.folderError === true) return { body: { success: false, error: { code: 801 } } };
+        const parentId = Number(params.get("id") ?? 0);
+        const level = parentId === 0 ? TOP_FOLDERS : (CHILD_FOLDERS[parentId] ?? []);
         return {
           body: {
             success: true,
             data: {
-              list: FOLDERS.map((folder) => ({
-                id: folder.id,
-                name: folder.name,
-                item_count: times.filter((_, index) => index % FOLDERS.length === FOLDERS.indexOf(folder)).length,
+              list: level.map((node) => ({
+                id: node.id,
+                name: node.name,
+                parent: node.parentId,
+                owner_user_id: 2,
+                passphrase: "",
+                shared: false,
               })),
             },
           },

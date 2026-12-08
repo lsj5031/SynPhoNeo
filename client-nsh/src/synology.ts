@@ -44,6 +44,8 @@ export interface PhotoItem {
   /** The pixel size the NAS reports, when the row carried `resolution`. */
   width?: number;
   height?: number;
+  /** The folder the photo is filed in, as the row reports `folder_id`. */
+  folderId?: number;
 }
 
 export class SynologyError extends Error {
@@ -149,6 +151,7 @@ interface OfficialRow {
   filename?: unknown;
   type?: unknown;
   time?: unknown;
+  folder_id?: unknown;
   additional?: {
     thumbnail?: { cache_key?: unknown; unit_id?: unknown; sm?: unknown; m?: unknown; xl?: unknown };
     resolution?: { width?: unknown; height?: unknown };
@@ -175,6 +178,7 @@ export function mapRow(row: unknown): PhotoItem {
     },
     width: asNumber(source.additional?.resolution?.width),
     height: asNumber(source.additional?.resolution?.height),
+    folderId: asNumber(source.folder_id),
   };
 }
 
@@ -379,7 +383,12 @@ export class SynologyPhotos {
     return list.map(mapRow);
   }
 
-  /** Top-level folders, for the folder filter (the NAS reads a filter recursively). */
+  /**
+   * One level of folders (the NAS reads a folder filter recursively, so the tree is
+   * only for choosing). Probed 2026-12-08: rows carry `id`, `name` (the full path),
+   * `parent` and no `item_count` — a node's number has to be counted, see
+   * `folderCount`.
+   */
   async folders(parentId = 0): Promise<FolderNode[]> {
     const data = (await this.request("SYNO.Foto.Browse.Folder", FOLDER_VERSION, "list", {
       id: String(parentId),
@@ -388,14 +397,19 @@ export class SynologyPhotos {
     })) as { list?: unknown } | null;
 
     const list = (data ?? {}).list;
-    if (!Array.isArray(list)) return [];
+    if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的文件夹列表格式不对");
     const nodes: FolderNode[] = [];
-    for (const entry of list as { id?: unknown; name?: unknown; item_count?: unknown }[]) {
+    for (const entry of list as { id?: unknown; name?: unknown; parent?: unknown }[]) {
       const id = asNumber(entry?.id);
       if (id === undefined) continue;
-      nodes.push({ id, name: asString(entry?.name), itemCount: asNumber(entry?.item_count) ?? 0 });
+      nodes.push({ id, name: asString(entry?.name), parentId: asNumber(entry?.parent) ?? parentId });
     }
     return nodes;
+  }
+
+  /** A folder's photos, subfolders included — what selecting it shows in the grid. */
+  async folderCount(folderId: number): Promise<number> {
+    return await this.count({ ...NO_FILTER, folderId });
   }
 
   /** General tags, for the tag filter. Empty on a library nobody tagged. */

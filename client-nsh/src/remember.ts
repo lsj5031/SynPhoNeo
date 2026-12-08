@@ -31,6 +31,8 @@ export interface RememberedView {
     from?: number;
     to?: number;
     folderId?: number;
+    /** The folder's path, so the chip can name it before the tree is loaded. */
+    folderName?: string;
     tagIds: number[];
     keyword: string;
   };
@@ -100,6 +102,7 @@ function looksValid(value: unknown): value is RememberedView {
   for (const key of ["from", "to", "folderId"]) {
     if (f[key] !== undefined && !finite(f[key])) return false;
   }
+  if (f.folderName !== undefined && typeof f.folderName !== "string") return false;
   return true;
 }
 
