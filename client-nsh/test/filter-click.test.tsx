@@ -24,6 +24,12 @@ async function signIn(network: ReturnType<typeof dsmRoutes>) {
 async function pickCamera(app: Awaited<ReturnType<typeof signIn>>, id = 180) {
   await app.press("id:camera-toggle");
   await app.waitFor(`id:camera-option-${id}`, { timeout: 10_000 });
+  // A node that mounted this frame has no box yet; a press without a box lands
+  // top-left, on the toolbar, and the click looks swallowed. Wait for the box.
+  await app.waitUntil(() => {
+    const box = app.layout(`id:camera-option-${id}`);
+    return box !== null && box.width > 0 && box.height > 0;
+  }, { timeout: 10_000 });
   await app.press(`id:camera-option-${id}`);
 }
 

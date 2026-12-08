@@ -39,6 +39,10 @@ test("a filter, then an album: the album's own photos, and the filter waits", as
   // A camera first: 60 of the library's 240 photos.
   await app.press("id:camera-toggle");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
+  await app.waitUntil(() => {
+    const box = app.layout("id:camera-option-180");
+    return box !== null && box.width > 0 && box.height > 0;
+  }, { timeout: 10_000 });
   await app.press("id:camera-option-180");
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 20_000 });
   expect(app.shows("id:chip-camera")).toBe(true);
@@ -63,9 +67,15 @@ test("a filter, then an album: the album's own photos, and the filter waits", as
   expect(app.texts()).toContain("199 张");
   expect(app.texts().some((text) => text.includes(`相册：${ALBUMS[0].name} · 199 张`))).toBe(true);
 
-  // This DSM cannot narrow an album (§15), so the row is not offered at all.
+  // This DSM cannot narrow an album (§15), so the row is not here at all --
+  // and the screen does not say why in words (§9.1: no copy for limits).
   expect(app.shows("id:filter-bar")).toBe(false);
-  expect(app.shows("id:album-filter-note")).toBe(true);
+  expect(app.shows("id:album-filter-note")).toBe(false);
+  expect(app.texts().some((text) => text.includes("不能筛选"))).toBe(false);
+  // No empty slot is left where the row would be: the grid starts under the header.
+  const header = app.layout("id:album-title");
+  const grid = app.layout("id:album-photos");
+  if (header !== null && grid !== null) expect(grid.y - (header.y + header.height)).toBeLessThan(40);
 
   // Going back to the chooser and in again fetches the album's first page again:
   // no list from the last visit stands in for it.

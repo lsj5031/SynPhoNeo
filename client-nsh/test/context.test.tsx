@@ -88,6 +88,12 @@ test("a chosen camera shows at once; the count catches up behind it", async () =
 
   await app.press("id:camera-toggle");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
+  // Press a button that has a box: one that mounted this frame has none yet, and
+  // a press without a box lands top-left, on the toolbar, not on the option.
+  await app.waitUntil(() => {
+    const box = app.layout("id:camera-option-180");
+    return box !== null && box.width > 0 && box.height > 0;
+  }, { timeout: 10_000 });
   await app.press("id:camera-option-180");
 
   // Well inside the 3 s the count takes: the chip and the title are already the
@@ -110,9 +116,9 @@ test("an empty search says what was searched and offers the way out", async () =
   await app.submit("id:keyword-input");
 
   await app.waitFor("id:empty-hint", { timeout: 20_000 });
-  // Not a bare 0: the word, why it matched nothing, and one next step.
+  // Not a bare 0: the word and one next step. No copy about how search works.
   expect(app.texts().some((text) => text.includes("没有找到「no-such-name」"))).toBe(true);
-  expect(app.texts().some((text) => text.includes("搜索只看 NAS 给的文件名"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("搜索只看 NAS 给的文件名"))).toBe(false);
   expect(app.shows("id:empty-clear")).toBe(true);
 
   // The same button ends the search, with undo behind it.

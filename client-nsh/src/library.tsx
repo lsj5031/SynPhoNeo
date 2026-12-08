@@ -634,7 +634,7 @@ export function Library(props: {
     if (isKeywordMode(current)) {
       return {
         title: `没有找到「${current.keyword.trim()}」`,
-        detail: "搜索只看 NAS 给的文件名，要连字符也得对上。换个词，或者清空搜索回到全部照片。",
+        detail: "换个词，或者清空搜索回到全部照片。",
         tone: "empty" as const,
       };
     }
@@ -2847,10 +2847,6 @@ export function Library(props: {
                   </View>
                   <Text testID="album-count" class="text-muted-foreground" style={type("body")}>
                     {`${formatCount(albumTotal())} 张`}
-                  </Text>
-                  {/* One line, no reason: the filter row is not here because it cannot work. */}
-                  <Text testID="album-filter-note" class="text-muted-foreground" style={type("muted")}>
-                    相册里不能筛选
                   </Text>
                 </View>
 
