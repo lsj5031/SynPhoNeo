@@ -91,3 +91,34 @@ focal_length_group, folder_filter, general_tag, geocoding, iso, item_type, lens,
 - **相机 / 镜头 / 光圈 / ISO**：真机上确实能过滤（相机 4,057 张），但不在本轮最小版本内；
   参数与 `Search.Filter` 的取法都记在上面，下一轮可以直接接。
 - **客户端本地过滤**：不做到。两万条全拉下来在客户端筛既慢又不一致（分页、排序都会对不上服务端的 count）。
+
+## 6. 共享空间：没有参数，是另一套接口
+
+第五轮要做的「个人 / 共享空间切换」，先在真机上找参数（2026-12-08，同一会话）：
+
+| 请求 | 结果 |
+| --- | --- |
+| `SYNO.Foto.Browse.Item count` | 20,067 |
+| `… count` + `space=shared` | 20,067（参数被忽略） |
+| `… count` + `shared=1` | 20,067 |
+| `… count` + `space=1` | 20,067 |
+| `SYNO.FotoTeam.Browse.Item count` | **801**（`success: true`，账号无共享空间权限） |
+
+结论：`Browse.Item` 没有空间参数，DSM 的共享空间是**另一族接口**（`SYNO.FotoTeam.*`），
+Web 版的网关也是这么做的——`gateway/src/routes/shared.ts` 的 `apiFor` 按空间换前缀，
+不是给同一个接口加参数。所以客户端这一行改成「不做（DSM 无对应接口）」，而不是假装切了一下。
+要做的话得整套 `FotoTeam` 前缀 + 权限探测，属于另一轮的活。
+
+## 7. EXIF 与「原图」
+
+| 请求 | 结果 |
+| --- | --- |
+| `Browse.Item get_exif id=[260945]` | `list[0].exif` = `Manufacturer=FUJIFILM`、`Model=X-T5`、`Lens Model=XF 23mm`、`Date and Time`、`Orientation`… |
+| `get_exif id=260945`（标量） | `list: []`——id **必须**是数组 |
+| `SYNO.Foto.Download v2 download unit_id=[260729]` | `image/jpeg`，61,959 B（POST 表单） |
+| 同一 URL 用 GET + `_sid` | 64,664 B 的 JPEG（可直接交给系统打开） |
+
+本库的 EXIF 只有厂商/机型/镜头/时间，**没有**光圈、快门、ISO——所以灯箱那一行是
+「取到什么显示什么」：有就按 `相机 · 镜头 · f/2.8 · 1/250s · ISO 400 · 尺寸` 排，
+没有的字段直接不出现，也不写「—」占位。光圈/快门/ISO 的键名（`F Number`、`Exposure Time`、`ISO`）
+按 DSM 的命名接上了，遇到带这些字段的库就会显示。

@@ -135,15 +135,21 @@ export function contentHeight(rows: readonly TimelineRow[], tileSize: number): n
   return height;
 }
 
-/** The row the viewport's top edge is in, by binary search over the starts. */
+/**
+ * The row the viewport's top edge is in, by binary search over the starts. A
+ * fractional row height comes back from the platform a hair below the value the
+ * app asked to scroll to (567.33331 for 567.33333); half a point of slack keeps
+ * the row that was scrolled to, instead of the one above it.
+ */
 export function rowAtOffset(starts: readonly number[], y: number): number {
   if (starts.length === 0) return 0;
-  if (y <= starts[0]) return 0;
+  const SLACK = 0.5;
+  if (y <= starts[0] + SLACK) return 0;
   let low = 0;
   let high = starts.length - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (starts[mid] <= y) low = mid;
+    if (starts[mid] <= y + SLACK) low = mid;
     else high = mid - 1;
   }
   return low;

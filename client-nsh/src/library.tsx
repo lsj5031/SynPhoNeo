@@ -2,10 +2,12 @@
 // year axis on the right, and a virtualised list that only builds the rows near the
 // viewport. Layout math lives in timeline.ts; this file is the view and paging.
 
-import { computed, effect, Image, keymap, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { computed, effect, Image, keymap, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
+import { exifLine } from "./exif";
 import {
+  dayLabel,
   dayStart,
   hasConditions,
   isKeywordMode,
@@ -14,8 +16,16 @@ import {
   type PhotoFilter,
   type TagNode,
 } from "./filter";
+import {
+  DENSITY_TILE,
+  itemAtRow,
+  restoreRow,
+  type Density,
+  type RememberedView,
+  type RememberStore,
+} from "./remember";
 import { formatCount, messageOf, startedAt } from "./shared";
-import { SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem } from "./synology";
+import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem } from "./synology";
 import {
   buildRows,
   clamp01,
@@ -32,7 +42,6 @@ import type { MonthBucket } from "./synology";
 
 const PAD = 16;
 const GAP = 8;
-const MIN_TILE = 168;
 const MAX_COLUMNS = 10;
 const STICKY_HEIGHT = 30;
 const HEADER_HEIGHT = 34;
@@ -81,6 +90,10 @@ export function Library(props: {
   /** Changes when a new session starts, so the timeline loads again. */
   epoch: () => number;
   onSessionExpired: () => void;
+  /** Where density, filter and the top photo are kept between runs. */
+  remember?: RememberStore;
+  /** Sign out: clear the session and go back to the password step. */
+  onLogout?: () => void;
 }) {
   const sections = signal<TimelineSection[]>([]);
   const rows = signal<TimelineRow[]>([]);
@@ -101,8 +114,16 @@ export function Library(props: {
   const folders = signal<FolderNode[]>([]);
   const tags = signal<TagNode[]>([]);
   const panel = signal<"none" | "folder" | "tags">("none");
+  const density = signal<Density>("medium");
+  const exifFields = signal<Record<string, string>>({});
+  const originalError = signal("");
   const keywordMode = computed(() => isKeywordMode(filter()));
   let keywordTimer: ReturnType<typeof setTimeout> | undefined;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The photo the grid must keep at the top across a density change. */
+  let pendingAnchor: number | null = null;
+  /** The view a restart asked for, applied once its rows exist. */
+  let pendingRestore: RememberedView | null = null;
   const gridWidth = signal(1200);
   const firstThumbAt = signal(0);
   // The grid is its own virtual list: these three say which rows exist right now.
@@ -118,7 +139,7 @@ export function Library(props: {
   const sid = computed(() => props.client().sessionId);
   const pageSize = computed(() => props.client().pageSize);
   const columns = computed(() =>
-    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((gridWidth() - 2 * PAD + GAP) / (MIN_TILE + GAP)))),
+    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((gridWidth() - 2 * PAD + GAP) / (DENSITY_TILE[density()] + GAP)))),
   );
   const tileSize = computed(() => (gridWidth() - 2 * PAD - (columns() - 1) * GAP) / columns());
   const spans = computed(() => yearSpans(sections(), rows()));
@@ -253,7 +274,10 @@ export function Library(props: {
     if (all.length === 0) return;
     if (event.size.height > 0 && event.size.height !== viewHeight()) viewHeight.set(event.size.height);
     const row = rowAtOffset(starts(), event.offset.y);
-    if (row !== windowStart()) windowStart.set(row);
+    if (row !== windowStart()) {
+      windowStart.set(row);
+      scheduleSave();
+    }
     touchRow(row);
 
     // The next screenful, too: a fast fling should not show placeholders for long.
@@ -327,6 +351,13 @@ export function Library(props: {
     const item = itemAt(index);
     return item === undefined ? "" : thumbUrl(base(), sid(), item, item.ready.xl ? "xl" : "m");
   });
+  /** The pixel size the row reported, for the EXIF line's last field. */
+  const viewerSize = computed(() => {
+    const index = viewer();
+    const item = index === null ? undefined : itemAt(index);
+    if (item?.width === undefined || item.height === undefined) return undefined;
+    return { width: item.width, height: item.height };
+  });
 
   /** The whole timeline for one filter; a keyword is its own (slow) path. */
   async function reload(next: PhotoFilter) {
@@ -371,6 +402,7 @@ export function Library(props: {
       searching.set(false);
       loading.set(false);
     }
+    scheduleSave();
   }
 
   /** Applies the two date boxes; anything that is not `YYYY-MM-DD` is ignored. */
@@ -395,6 +427,64 @@ export function Library(props: {
       keywordTimer = undefined;
       void reload({ ...filter(), keyword: keywordDraft() });
     }, 300);
+  }
+
+  /** The photo at the top of the grid right now (for the density anchor). */
+  function topPhotoIndex(): number {
+    const all = rows();
+    const row = all[windowStart()];
+    if (row === undefined) return 0;
+    return row.kind === "photos" ? row.from : (sections()[row.section]?.offset ?? 0);
+  }
+
+  function saveViewNow() {
+    const store = props.remember;
+    if (store === undefined) return;
+    const all = rows();
+    if (all.length === 0) return;
+    const anchor = itemAtRow(all, sections(), windowStart());
+    void store.save({
+      version: 1,
+      density: density(),
+      filter: filter(),
+      year: anchor.year,
+      month: anchor.month,
+      itemIndex: anchor.itemIndex,
+    });
+  }
+
+  /** Writes are batched: a fling is one save, not one per frame. */
+  function scheduleSave() {
+    if (props.remember === undefined) return;
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = undefined;
+      saveViewNow();
+    }, 400);
+  }
+
+  /** Density keeps the first visible photo at the top, within a row. */
+  function setDensity(next: Density) {
+    if (density() === next) return;
+    pendingAnchor = topPhotoIndex();
+    density.set(next);
+    scheduleSave();
+  }
+
+  async function openOriginal() {
+    const index = viewer();
+    const item = index === null ? undefined : itemAt(index);
+    if (item === undefined) return;
+    originalError.set("");
+    try {
+      const result = await openUrl(originalUrl(base(), sid(), item));
+      if (!result.opened) {
+        // Never silent: with no app for the URL the user must hear about it.
+        originalError.set("打不开原图：系统里没有能打开它的应用");
+      }
+    } catch (error) {
+      originalError.set(`打不开原图：${messageOf(error)}`);
+    }
   }
 
   function clearFilter() {
@@ -439,8 +529,23 @@ export function Library(props: {
     fromDraft.set("");
     toDraft.set("");
     void loadPickerOptions();
-    void reload(NO_FILTER);
+    void bootstrap();
   });
+
+  /** First load: come back to the last view when there is one, else to the top. */
+  async function bootstrap() {
+    const remembered = await props.remember?.load();
+    if (remembered === null || remembered === undefined) {
+      await reload(NO_FILTER);
+      return;
+    }
+    density.set(remembered.density);
+    keywordDraft.set(remembered.filter.keyword);
+    fromDraft.set(remembered.filter.from === undefined ? "" : dayLabel(remembered.filter.from));
+    toDraft.set(remembered.filter.to === undefined ? "" : dayLabel(remembered.filter.to));
+    pendingRestore = remembered;
+    await reload(remembered.filter);
+  }
 
   /** Folder and tag names for the bar; both are cheap and only needed once. */
   async function loadPickerOptions() {
@@ -465,14 +570,59 @@ export function Library(props: {
     const current = sections();
     if (current.length === 0) return;
     const nextRows = buildRows(current, columnsNow);
+    const begins = rowStarts(nextRows, tileSize());
     const changedColumns = builtColumns !== -1 && builtColumns !== columnsNow;
+    const anchor = changedColumns ? pendingAnchor : null;
     builtColumns = columnsNow;
+    pendingAnchor = null;
     rows.set(nextRows);
-    starts.set(rowStarts(nextRows, tileSize()));
+    starts.set(begins);
     if (changedColumns) {
-      windowStart.set(0);
-      scrollRef?.scrollTo({ y: 0, animated: false });
+      // A density change keeps the photo that was at the top at the top.
+      const target =
+        anchor === null
+          ? 0
+          : restoreRow(nextRows, current, { year: 0, month: 0, itemIndex: anchor }, total()).row;
+      windowStart.set(target);
+      scrollRef?.scrollTo({ y: begins[target] ?? 0, animated: false });
+      console.log(`[density] anchor=${anchor} row=${target}`);
     }
+  });
+
+  // A remembered view waits for the rows it names to exist, then goes there.
+  effect(() => {
+    const all = rows();
+    const begins = starts();
+    if (pendingRestore === null || all.length === 0 || begins.length === 0) return;
+    const view = pendingRestore;
+    pendingRestore = null;
+    const target = restoreRow(all, sections(), view, total());
+    windowStart.set(target.row);
+    scrollRef?.scrollTo({ y: begins[target.row] ?? 0, animated: false });
+    touchRow(target.row);
+    scheduleSave();
+    console.log(`[remember] restored ${target.exact ? "the photo" : "its month"} at row ${target.row}`);
+  });
+
+  // EXIF for the lightbox: fetched when a photo opens, dropped when it closes.
+  effect(() => {
+    const index = viewer();
+    if (index === null) {
+      exifFields.set({});
+      originalError.set("");
+      return;
+    }
+    const item = itemAt(index);
+    if (item === undefined) return;
+    void (async () => {
+      try {
+        exifFields.set(await props.client().exif(item.id));
+      } catch (error) {
+        // A photo without EXIF still opens; the line just stays empty.
+        exifFields.set({});
+        console.log(`[exif] unavailable: ${messageOf(error)}`);
+      }
+    })();
   });
 
   effect(() => {
@@ -501,6 +651,37 @@ export function Library(props: {
           <Text class="text-destructive" style={{ fontSize: 12 }}>
             {errorText()}
           </Text>
+        </If>
+        <View style={{ flexDirection: "row", gap: 4 }}>
+          <Button
+            testID="density-small"
+            size="sm"
+            variant={density() === "small" ? "default" : "secondary"}
+            onPress={() => setDensity("small")}
+          >
+            小
+          </Button>
+          <Button
+            testID="density-medium"
+            size="sm"
+            variant={density() === "medium" ? "default" : "secondary"}
+            onPress={() => setDensity("medium")}
+          >
+            中
+          </Button>
+          <Button
+            testID="density-large"
+            size="sm"
+            variant={density() === "large" ? "default" : "secondary"}
+            onPress={() => setDensity("large")}
+          >
+            大
+          </Button>
+        </View>
+        <If when={props.onLogout !== undefined}>
+          <Button testID="logout" size="sm" variant="secondary" onPress={() => props.onLogout?.()}>
+            退出
+          </Button>
         </If>
         <Button
           size="sm"
@@ -769,6 +950,33 @@ export function Library(props: {
               style={{ width: "100%", height: "100%", objectFit: "contain" }}
             />
           </View>
+
+          <View
+            testID="exif-bar"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              paddingHorizontal: 16,
+              gap: 12,
+            }}
+          >
+            <Text testID="exif-line" class="text-on-media" style={{ fontSize: 12, flex: 1 }}>
+              {exifLine(exifFields(), viewerSize())}
+            </Text>
+            <Button testID="open-original" size="sm" variant="secondary" onPress={() => void openOriginal()}>
+              打开原图
+            </Button>
+          </View>
+
+          <If when={originalError() !== ""}>
+            <Text
+              testID="original-error"
+              class="text-destructive"
+              style={{ fontSize: 12, paddingHorizontal: 16 }}
+            >
+              {originalError()}
+            </Text>
+          </If>
 
           <View
             style={{

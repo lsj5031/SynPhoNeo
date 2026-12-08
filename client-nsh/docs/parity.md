@@ -43,12 +43,12 @@
 | 关键词搜索 | `web/src/app/TopBar.tsx` 的 `KeywordBox`，走 `Search.Search`（D3：独占，丢掉其他条件） | 已做未验证 | 输入即显示「搜索中…」，结果只发 `SYNO.Foto.Search.Search` 的 `count_item` / `list_item`；结果没有月份，时间轴隐藏；清空回到原时间线（`test/filter.test.tsx`） |
 | 顶部「约 N 项」 | `web/src/app/TopBar.tsx` 的 `CountSlot` | 已做并验证 | 首屏加载后显示「120 / 20,000 张」；筛选后数字等于筛选条件下的 count（`test/browse.test.tsx`） |
 | 灯箱：xl 大图 + 左右切 + Esc | `web/src/features/lightbox/Lightbox.tsx`，±2 预载 | 已做未验证 | 点开一张显示 `xl`；`→` 后标题变「2 / 120 · IMG_00002.jpg」，`←` 回到第一张，Esc 关闭且网格仍在（`test/browse.test.tsx`） |
-| 灯箱 EXIF 一行 | `web/src/features/lightbox/exifLine.ts` + `gateway/src/routes/exif.ts` | 未做 | 打开后显示「时间 · 相机 · 镜头 · 光圈 · 快门 · ISO」；缺字段跳过且不出现占位符 |
-| 灯箱「原图」 | `gateway/src/routes/media.ts` 的 `GET /api/original/:id` | 未做 | 点击后用系统浏览器打开原图 URL；RAW/HEIC 不试图在窗口内渲染 |
-| 共享空间切换 | `web/src/app/TopBar.tsx` 的 `SpaceSwitch`，每个请求带空间前缀 | 未做 | 切到「共享」后所有 Photos 请求带 shared 标记；空共享空间显示空态而不是报错 |
-| 网格密度切换 | `web/src/app/TopBar.tsx` 的 `DensitySwitch` | 未做 | 切换后一行格子数改变，重开应用仍是上次的密度 |
-| 记住上次视图/位置/筛选 | `web/src/app/remember.ts` | 未做 | 关闭再打开回到上次视图与位置（±1 屏）、上次的筛选 chip 仍在 |
-| 退出登录 | `web/src/app/TopBar.tsx` 的账号菜单 → `POST /api/logout` | 未做 | 退出后发一次 logout、会话文件被删除（再启动要输密码）、did 保留 |
+| 灯箱 EXIF 一行 | `web/src/features/lightbox/exifLine.ts` + `gateway/src/routes/exif.ts` | 已做未验证 | 打开后底部一行显示「相机 · 镜头 · 光圈 · 快门 · ISO · 尺寸」，取到什么显示什么（本 NAS 的 `get_exif` 只有厂商/机型/镜头，真机取到的就是 `X-T5 · XF 23mm`）；缺的字段跳过、不出占位符；EXIF 取不到不影响看图（`test/lightbox.test.tsx`） |
+| 灯箱「原图」 | `gateway/src/routes/media.ts` 的 `GET /api/original/:id` | 已做未验证 | 「打开原图」用系统默认程序打开 `SYNO.Foto.Download download` + `unit_id=[…]` 的链接（真机返回 `image/jpeg`）；系统没有能打开它的程序时底部显示「打不开原图：…」，不静默（`test/lightbox.test.tsx`） |
+| 共享空间切换 | `web/src/app/TopBar.tsx` 的 `SpaceSwitch`，每个请求带空间前缀 | 不做（DSM 无对应接口） | 探测过：`Browse.Item count/list` 加 `space=shared`、`shared=1`、`space=1` 都仍返回 20,067（参数被静默忽略）；共享空间在 DSM 里是另一套接口（`SYNO.FotoTeam.*`，`gateway/src/routes/shared.ts` 的 `apiFor`），本机 `SYNO.FotoTeam.Browse.Item count` → **801**，账号没有共享空间权限。没有可信的单参数切换，因此不做界面（见 `docs/api-probe.md` 第 6 节） |
+| 网格密度切换 | `web/src/app/TopBar.tsx` 的 `DensitySwitch` | 已做未验证 | 顶栏「小 / 中 / 大」三档改变一行格子数与格子大小（120 / 168 / 240 pt 目标宽）；切换后原来最上面那张仍在第一行（误差 ≤1 行），不改筛选、不回顶（`test/density.test.tsx`） |
+| 记住上次视图/位置/筛选 | `web/src/app/remember.ts` | 已做未验证 | 关掉再开回到上次的密度、筛选条件与「最上面那张」（哪个月、第几张），存在 `%APPDATA%\com.example.synphoneo\view.json`（与会话同目录，不进 `nas.config.json`）；筛选后照片已被删（total 变小）时仍恢复筛选，并回到该月第一张，不白屏（`test/remember.test.tsx`） |
+| 退出登录 | `web/src/app/TopBar.tsx` 的账号菜单 → `POST /api/logout` | 已做未验证 | 顶栏「退出」发一次 `SYNO.API.Auth logout`、删掉会话文件（sid 与 did 一起没了）、回到密码页；此后不再发任何 Photos 请求，带空 sid 的请求被 NAS 答 119（测试里 `requireSid` 打桩，`test/logout.test.tsx`） |
 | 缩略图缓存 | `gateway/src/routes/media.ts` 给缩略图加 `immutable` 头，浏览器自己缓存 | 未做 | 第二次启动的首屏缩略图网络请求数少于首屏格子数（其余从磁盘命中） |
 | 视频 | `gateway/src/routes/media.ts` 的 `/api/video/:id` + 灯箱播放 | 未做 | 视频格显示帧图；点开后能播放、能暂停，Esc 关闭后播放停止 |
 | 列表出错时的提示与重试 | `web/src/features/states/requestStates.ts` + `ui/Toast.tsx` | 已做未验证 | 列表返回 500 时显示错误文案，点「刷新」重新发 `offset=0` 的请求并清掉错误 |

@@ -1,0 +1,180 @@
+// The view the app comes back to: density, filter and the photo at the top of the
+// grid. It lives next to the session snapshot in the app data directory (not in
+// nas.config.json), as plain JSON — none of it is a secret, only the sid is.
+//
+// Restoring is tolerant on purpose: a filter is kept even when the library changed
+// under it, and a photo that is gone falls back to the first photo of its month,
+// never to a blank grid.
+
+import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
+import process from "process";
+import { firstPhotoRowOfSection, type TimelineRow, type TimelineSection } from "./timeline";
+
+export type Density = "small" | "medium" | "large";
+
+/** The tile width each density aims for; the column count follows from it. */
+export const DENSITY_TILE: Readonly<Record<Density, number>> = {
+  small: 120,
+  medium: 168,
+  large: 240,
+};
+
+export function isDensity(value: unknown): value is Density {
+  return value === "small" || value === "medium" || value === "large";
+}
+
+export interface RememberedView {
+  /** Bumped when the shape changes; an older file is ignored. */
+  version: 1;
+  density: Density;
+  filter: {
+    from?: number;
+    to?: number;
+    folderId?: number;
+    tagIds: number[];
+    keyword: string;
+  };
+  /** The month at the top of the grid. */
+  year: number;
+  month: number;
+  /** The photo at the top of the grid, as a global index in the timeline. */
+  itemIndex: number;
+}
+
+/** Where the view is written. The real one is the data directory; tests give a map. */
+export interface TextDisk {
+  read(path: string): Promise<string | null>;
+  write(path: string, text: string): Promise<void>;
+  remove(path: string): Promise<void>;
+}
+
+const DATA_DIR = process.dataDir ?? "";
+
+export const REMEMBER_PATH = DATA_DIR === "" ? "" : `${DATA_DIR}/view.json`;
+
+function parentOf(path: string): string {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return cut <= 0 ? "." : path.slice(0, cut);
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** Temp file then rename, as the session store does. */
+export const fileDisk: TextDisk = {
+  async read(path) {
+    try {
+      return decoder.decode(new Uint8Array(await readFile(path)));
+    } catch {
+      return null;
+    }
+  },
+  async write(path, text) {
+    await mkdir(parentOf(path), { recursive: true });
+    const temp = `${path}.tmp`;
+    await writeFile(temp, encoder.encode(text));
+    await rename(temp, path);
+  },
+  async remove(path) {
+    try {
+      await unlink(path);
+    } catch {
+      // Already gone.
+    }
+  },
+};
+
+function finite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function looksValid(value: unknown): value is RememberedView {
+  if (value === null || typeof value !== "object") return false;
+  const view = value as Record<string, unknown>;
+  if (view.version !== 1 || !isDensity(view.density)) return false;
+  if (!finite(view.year) || !finite(view.month) || !finite(view.itemIndex)) return false;
+  const filter = view.filter;
+  if (filter === null || typeof filter !== "object") return false;
+  const f = filter as Record<string, unknown>;
+  if (!Array.isArray(f.tagIds) || typeof f.keyword !== "string") return false;
+  for (const key of ["from", "to", "folderId"]) {
+    if (f[key] !== undefined && !finite(f[key])) return false;
+  }
+  return true;
+}
+
+export class RememberStore {
+  constructor(
+    private readonly file: string = REMEMBER_PATH,
+    private readonly disk: TextDisk = fileDisk,
+    /** Lets a fixture show what was saved last, without reading the disk. */
+    private readonly onSave?: (view: RememberedView) => void,
+  ) {}
+
+  get persistent(): boolean {
+    return this.file !== "";
+  }
+
+  async load(): Promise<RememberedView | null> {
+    if (this.file === "") return null;
+    const raw = await this.disk.read(this.file);
+    if (raw === null) return null;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return looksValid(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async save(view: RememberedView): Promise<void> {
+    if (this.file === "") return;
+    await this.disk.write(this.file, JSON.stringify(view));
+    this.onSave?.(view);
+  }
+
+  async clear(): Promise<void> {
+    if (this.file === "") return;
+    await this.disk.remove(this.file);
+  }
+}
+
+/**
+ * The row to show for a remembered view: the photo itself when it still exists,
+ * else the first photo of its month, else the top. `total` is the library's size
+ * NOW — a filter that grew or shrank is exactly when the photo may be gone.
+ */
+export function restoreRow(
+  rows: readonly TimelineRow[],
+  sections: readonly TimelineSection[],
+  view: Pick<RememberedView, "year" | "month" | "itemIndex">,
+  total: number,
+): { row: number; exact: boolean } {
+  if (view.itemIndex >= 0 && view.itemIndex < total) {
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      if (row.kind === "photos" && view.itemIndex >= row.from && view.itemIndex < row.from + row.count) {
+        return { row: index, exact: true };
+      }
+    }
+  }
+  const section = sections.findIndex((entry) => entry.year === view.year && entry.month === view.month);
+  if (section >= 0) return { row: firstPhotoRowOfSection(rows, section), exact: false };
+  return { row: 0, exact: false };
+}
+
+/** The photo at the top of the grid, for saving: the row's first item, or the section's. */
+export function itemAtRow(
+  rows: readonly TimelineRow[],
+  sections: readonly TimelineSection[],
+  rowIndex: number,
+): { year: number; month: number; itemIndex: number } {
+  const row = rows[rowIndex];
+  if (row === undefined) return { year: 0, month: 0, itemIndex: 0 };
+  const section = sections[row.section];
+  return {
+    year: section?.year ?? 0,
+    month: section?.month ?? 0,
+    itemIndex: row.kind === "photos" ? row.from : (section?.offset ?? 0),
+  };
+}

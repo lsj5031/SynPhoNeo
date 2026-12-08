@@ -21,6 +21,7 @@ const TIMELINE_VERSION = 6;
 const SEARCH_VERSION = 7;
 const FOLDER_VERSION = 2;
 const TAG_VERSION = 2;
+const DOWNLOAD_VERSION = 2;
 const THUMB_VERSION = 2;
 const USER_INFO_VERSION = 1;
 const DEVICE_NAME = "SynPhoNeo";
@@ -40,6 +41,9 @@ export interface PhotoItem {
   unitId: number;
   cacheKey: string;
   ready: { sm: boolean; m: boolean; xl: boolean };
+  /** The pixel size the NAS reports, when the row carried `resolution`. */
+  width?: number;
+  height?: number;
 }
 
 export class SynologyError extends Error {
@@ -101,6 +105,22 @@ const ERROR_TEXT: Record<number, string> = {
   801: "账号没有权限",
 };
 
+/**
+ * The original file's URL: `SYNO.Foto.Download download` keyed on the unit id, the
+ * probed spelling (docs/api-probe.md) — a GET with the sid in the query serves the
+ * bytes straight to whatever opens it.
+ */
+export function originalUrl(base: string, sid: string, item: PhotoItem): string {
+  const query = [
+    "api=SYNO.Foto.Download",
+    `version=${DOWNLOAD_VERSION}`,
+    "method=download",
+    `unit_id=${encodeURIComponent(JSON.stringify([item.unitId]))}`,
+    `_sid=${encodeURIComponent(sid)}`,
+  ].join("&");
+  return `${base}${ENTRY}?${query}`;
+}
+
 /** Thumbnail URL. The session id rides in the query, as the NAS requires for binary endpoints. */
 export function thumbUrl(base: string, sid: string, item: PhotoItem, size: ThumbSize): string {
   const query = [
@@ -131,6 +151,7 @@ interface OfficialRow {
   time?: unknown;
   additional?: {
     thumbnail?: { cache_key?: unknown; unit_id?: unknown; sm?: unknown; m?: unknown; xl?: unknown };
+    resolution?: { width?: unknown; height?: unknown };
   } | null;
 }
 
@@ -152,6 +173,8 @@ export function mapRow(row: unknown): PhotoItem {
       m: ready(thumb?.m),
       xl: ready(thumb?.xl),
     },
+    width: asNumber(source.additional?.resolution?.width),
+    height: asNumber(source.additional?.resolution?.height),
   };
 }
 
@@ -391,6 +414,32 @@ export class SynologyPhotos {
       tags.push({ id, name: asString(entry?.name) });
     }
     return tags;
+  }
+
+  /** The lightbox's EXIF: `get_exif` takes an ARRAY id (a scalar answers empty). */
+  async exif(itemId: number): Promise<Record<string, string>> {
+    const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, "get_exif", {
+      id: JSON.stringify([itemId]),
+    })) as { list?: unknown } | null;
+
+    const list = (data ?? {}).list;
+    const fields: Record<string, string> = {};
+    if (!Array.isArray(list)) return fields;
+    for (const entry of list as { exif?: unknown }[]) {
+      const rows = entry?.exif;
+      if (!Array.isArray(rows)) continue;
+      for (const pair of rows as { key?: unknown; value?: unknown }[]) {
+        const key = asString(pair?.key);
+        const value = typeof pair?.value === "string" ? pair.value : String(pair?.value ?? "");
+        if (key !== "" && value !== "") fields[key] = value;
+      }
+    }
+    return fields;
+  }
+
+  /** Best-effort: the NAS drops the sid; the app drops its copy either way. */
+  async logout(): Promise<void> {
+    await this.request(AUTH_API, AUTH_VERSION, "logout", {});
   }
 
   /** One JSON call. 119 and Auth codes are mapped exactly as `errorForNasCode` maps them. */

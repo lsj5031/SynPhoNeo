@@ -44,6 +44,17 @@ export const FOLDERS = [
 /** The one general tag the stub reports; every fifth item carries it. */
 export const TAG = { id: 201, name: "家人" } as const;
 
+/** The EXIF the stub serves: the shape probed on the NAS, plus the exposure trio. */
+export const EXIF_FIELDS = [
+  { key: "Manufacturer", value: "FUJIFILM" },
+  { key: "Model", value: "X-T5" },
+  { key: "Lens Model", value: "XF 23mm F1.4 R LM WR" },
+  { key: "F Number", value: "2.8" },
+  { key: "Exposure Time", value: "1/250" },
+  { key: "ISO", value: "400" },
+  { key: "Date and Time", value: "2026:08:28 23:37:34" },
+] as const;
+
 export type AuthScenario =
   /** No code yet → 403, then the code is required. */
   | "otp"
@@ -66,11 +77,14 @@ export interface StubOptions {
   buckets?: readonly { year: number; month: number; count: number }[];
   /** Answer 119 to every Photos call: the session was swept. */
   expire?: boolean;
+  /** Answer 119 to a call whose URL carries no `_sid`: what a cleared session sends. */
+  requireSid?: boolean;
 }
 
 type Bucket = { year: number; month: number; count: number };
 
 interface StubRequest {
+  url: string;
   body?: string | null;
 }
 
@@ -96,6 +110,8 @@ function itemRow(index: number, time: number) {
     time,
     folder_id: FOLDERS[index % FOLDERS.length].id,
     additional: {
+      // The real NAS reports the pixel size beside the thumbnail (probed 2026-12-08).
+      resolution: { width: 4032, height: 3024 },
       thumbnail: {
         unit_id: unit,
         cache_key: `${unit}_${time}`,
@@ -225,6 +241,8 @@ export function dsmRoutes(options: StubOptions = {}) {
       const method = params.get("method");
 
       if (api === "SYNO.API.Auth") {
+        // Signing out: the NAS drops the sid and says so.
+        if (method === "logout") return { body: { success: true, data: {} } };
         if (scenario === "bad-password") return { body: auth400 };
         if (scenario === "disabled") return { body: auth401 };
         if (scenario === "no-photos") return { body: auth402 };
@@ -237,6 +255,12 @@ export function dsmRoutes(options: StubOptions = {}) {
         }
         if (otp !== OTP_CODE) return { body: auth404 };
         return { body: authSuccess };
+      }
+
+      // With `requireSid` a request that carries no `_sid` on its URL is exactly
+      // what a cleared session sends, and DSM answers 119 to it.
+      if (options.requireSid === true && !/[?&]_sid=[^&]+/.test(request.url)) {
+        return { body: sessionExpired };
       }
 
       // Every Photos endpoint answers 119 when the session has been swept.
@@ -315,6 +339,16 @@ export function dsmRoutes(options: StubOptions = {}) {
         if (method === "count" || method === "count_with_filter") {
           return {
             body: { success: true, data: { ...browseCount.data, count: narrowed ? found.length : total } },
+          };
+        }
+        if (method === "get_exif") {
+          // The real NAS takes an ARRAY of ids and answers one entry per id.
+          const ids = JSON.parse(params.get("id") ?? "[]") as number[];
+          return {
+            body: {
+              success: true,
+              data: { list: ids.slice(0, 1).map((id) => ({ id, exif: EXIF_FIELDS })) },
+            },
           };
         }
         if (method === "list" || method === "list_with_filter") {

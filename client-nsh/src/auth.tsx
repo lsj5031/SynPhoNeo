@@ -7,6 +7,7 @@ import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
+import { RememberStore } from "./remember";
 import {
   appendHeartbeat,
   DID_MAX_AGE_MS,
@@ -22,8 +23,9 @@ const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 
 type Phase = "checking" | "password" | "otp" | "ready" | "error";
 
-export function AuthGate(props: { config: NasConfig; store?: SessionStore }) {
+export function AuthGate(props: { config: NasConfig; store?: SessionStore; remember?: RememberStore }) {
   const store = props.store ?? new SessionStore();
+  const remember = props.remember ?? new RememberStore();
   const client = signal<SynologyPhotos | null>(null);
   const phase = signal<Phase>("checking");
   const notice = signal("");
@@ -70,6 +72,32 @@ export function AuthGate(props: { config: NasConfig; store?: SessionStore }) {
         }
       })();
     }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  /**
+   * Sign out: the NAS session goes, the saved sid and did go with it, and the app
+   * is back at the password step — a restart must not walk in on its own.
+   */
+  async function signOut() {
+    if (busy) return;
+    const current = client();
+    stopHeartbeat();
+    phase.set("checking");
+    if (current !== null) {
+      try {
+        await current.logout();
+      } catch (error) {
+        // The local session goes regardless: a NAS that is unreachable now must
+        // not keep the app signed in.
+        console.log(`[auth] DSM logout failed: ${messageOf(error)}`);
+      }
+    }
+    saved = null;
+    await store.clear();
+    client.set(null);
+    password = "";
+    console.log("[auth] signed out: session and did cleared");
+    askForPassword("");
   }
 
   function askForPassword(message: string) {
@@ -282,6 +310,8 @@ export function AuthGate(props: { config: NasConfig; store?: SessionStore }) {
           client={() => client()!}
           epoch={epoch}
           onSessionExpired={() => askForPassword("登录已过期，请重新输入密码")}
+          remember={remember}
+          onLogout={() => void signOut()}
         />
       </If>
     </View>
