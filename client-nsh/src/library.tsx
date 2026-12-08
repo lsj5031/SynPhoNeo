@@ -1047,14 +1047,31 @@ export function Library(props: {
   async function clearCache() {
     const source = props.thumbs;
     if (source === undefined) return;
-    const removed = await source.clear();
+    // The cache steps aside for five seconds first, so the words on screen can be
+    // "撤销" rather than "再取一次": the bytes did not go anywhere yet.
+    const parking = await source.park();
     thumbTick.update((n) => n + 1);
     cacheClearedAt = Date.now();
-    // The screen's tiles went with the cache: fetch them again rather than leaving
-    // empty boxes until the user scrolls. Bytes cannot be un-deleted, so the toast
-    // does not promise an undo it cannot keep — it offers the re-fetch instead.
+    if (parking !== null) {
+      // The tiles already on screen keep their pictures (their URLs did not move).
+      showToast("已清空缓存", {
+        undoLabel: "撤销",
+        undo: () => {
+          void parking.restore().then(() => {
+            thumbTick.update((n) => n + 1);
+            source.want(collectVisible(), "m");
+          });
+        },
+        onGone: () => void parking.discard(),
+      });
+      return;
+    }
+    // No directory of its own, or the move was refused: delete, and say so.
+    const removed = await source.clear();
+    thumbTick.update((n) => n + 1);
+    console.log(`[thumbs] 缓存已直接清空：${removed} 条（无法挪开则不提供撤销）`);
     source.want(collectVisible(), "m");
-    showToast(`已清空缩略图缓存（${removed} 张）`, {
+    showToast("已清空缓存", {
       undoLabel: "再取一次",
       undo: () => source.want(collectVisible(), "m"),
     });
@@ -1495,6 +1512,18 @@ export function Library(props: {
     folderPath.set(node.name);
     void openTreeFolder(node.id);
     void reload({ ...filter(), folderId: node.id });
+    // The tree did its job: it gets out of the way of the photos it just chose.
+    panel.set("none");
+  }
+
+  /** The folder overlay, opened the same way by the button and the key. */
+  function toggleFolderPanel() {
+    const open = panel() !== "folder";
+    panel.set(open ? "folder" : "none");
+    if (open) {
+      view.set("timeline");
+      void seedTree();
+    }
   }
 
   function clearFolder() {
@@ -2018,6 +2047,7 @@ export function Library(props: {
         pageup: () => moveSelection(0, -rowsPerScreen()),
         pagedown: () => moveSelection(0, rowsPerScreen()),
         "/": () => keywordInput?.focus(),
+        f: () => toggleFolderPanel(),
       },
       { when: "notEditing" },
     );
@@ -2029,6 +2059,8 @@ export function Library(props: {
     keymap.bind(
       {
         escape: () => {
+          // The folder overlay sits over the grid, so Esc takes it away first.
+          if (panel() === "folder") return panel.set("none");
           if (paletteOpen()) return paletteOpen.set(false);
           if (settingsOpen()) return settingsOpen.set(false);
           if (helpOpen()) return helpOpen.set(false);
@@ -2224,14 +2256,7 @@ export function Library(props: {
             testID="folder-toggle"
             size="sm"
             variant={panel() === "folder" ? "default" : "secondary"}
-            onPress={() => {
-              const open = panel() !== "folder";
-              panel.set(open ? "folder" : "none");
-              if (open) {
-                view.set("timeline");
-                void seedTree();
-              }
-            }}
+            onPress={() => toggleFolderPanel()}
           >
             文件夹
           </Button>
@@ -2444,10 +2469,38 @@ export function Library(props: {
       </View>
       </View>
 
-      <View style={{ flex: 1, flexDirection: "row" }}>
+      <View style={{ flex: 1, flexDirection: "row", position: "relative" }}>
+        {/* The tree floats over the grid (layer 25, specs/synphoneo-ui.md): it is out
+            of the row, so the columns and every tile's place stay exactly as they
+            were. A press anywhere outside it, on the backdrop below, puts it away. */}
         <If when={panel() === "folder"}>
-          <View testID="folder-panel" class="border-r border-border" style={{ width: 224 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingVertical: 8 }}>
+          <View
+            testID="folder-backdrop"
+            style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 24 }}
+            onPress={() => panel.set("none")}
+          />
+        </If>
+        <View
+          testID="folder-panel"
+          class="bg-background border-border"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            bottom: 0,
+            width: 224,
+            // A View lays its children out in a row unless told otherwise.
+            flexDirection: "column",
+            zIndex: 25,
+            display: panel() === "folder" ? "flex" : "none",
+            borderRightWidth: 1,
+            borderTopWidth: 1,
+          }}
+        >
+            <View
+              testID="folder-overlay-heading"
+              style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingVertical: 8 }}
+            >
               <Text class="text-muted-foreground" style={type("muted", { fontWeight: 600 })}>
                 文件夹
               </Text>
@@ -2535,7 +2588,6 @@ export function Library(props: {
               })}
             </Scroll>
           </View>
-        </If>
 
         <View
           style={{ flex: 1 }}

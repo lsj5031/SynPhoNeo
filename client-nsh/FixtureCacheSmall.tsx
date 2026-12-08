@@ -5,7 +5,7 @@ import { Window } from "nsh/desktop";
 import { AuthGate } from "./src/auth";
 import { SessionStore } from "./src/session";
 import { storageDisk, ThumbCache } from "./src/thumbcache";
-import { ThumbService } from "./src/thumbs";
+import { sweepThumbCache, ThumbService } from "./src/thumbs";
 import { stubThumbLoad } from "./test/fixtures/jpeg";
 import { memoryDisk } from "./test/fixtures/memory-disk";
 
@@ -29,6 +29,7 @@ function Boot() {
   const ready = signal(false);
   effect(() => {
     void (async () => {
+      await sweepThumbCache();
       const now = Date.now();
       await session.save({
         url: config.url,

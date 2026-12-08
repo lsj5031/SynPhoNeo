@@ -12,6 +12,7 @@ import {
   DEFAULT_BUDGET_BYTES,
   ThumbCache,
   thumbKey,
+  type CacheParking,
   type ThumbStats,
 } from "./thumbcache";
 
@@ -62,6 +63,13 @@ export interface ThumbSource {
   protect(items: PhotoItem[], size: ThumbSize): void;
   stats(): ThumbStats;
   clear(): Promise<number>;
+  /** Sets the whole cache aside so a clear can be undone; `null` when it cannot. */
+  park(): Promise<CacheParking | null>;
+}
+
+/** Deletes what a previous run set aside for a five-second undo it never finished. */
+export async function sweepThumbCache(): Promise<void> {
+  await ThumbCache.sweepDisk(cacheDiskFor(ThumbCache.directory()));
 }
 
 /**
@@ -115,6 +123,14 @@ export class ThumbService implements ThumbSource {
 
   stats(): ThumbStats {
     return { ...this.options.cache.stats(), pending: this.queue.size, active: this.active, peakActive: this.peakActive };
+  }
+
+  /**
+   * The whole cache steps aside for a moment (see `ThumbCache.park`). The object
+   * URLs already handed to tiles stay valid, so an undo paints without a request.
+   */
+  park(): Promise<CacheParking | null> {
+    return this.options.cache.park();
   }
 
   /** The tile's source, or "" while it is not in memory yet. Never blocks. */

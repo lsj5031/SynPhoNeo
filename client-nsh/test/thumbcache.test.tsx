@@ -146,6 +146,65 @@ test("清缓存 empties the disk and the memory", async () => {
   expect([...disk.files.keys()].filter((name) => name.endsWith(".jpg"))).toEqual([]);
 });
 
+test("a clear can be taken back: the cache steps aside and comes home", async () => {
+  const disk = memoryCacheDisk();
+  const cache = new ThumbCache(disk, 1_000_000);
+  const key = thumbKey(item(7), "m");
+  await cache.put(key, fakeJpeg(900_007));
+  await cache.put(thumbKey(item(8), "m"), fakeJpeg(900_008));
+  const before = cache.stats();
+
+  let loads = 0;
+  const service = new ThumbService({
+    cache,
+    load: async (photo) => {
+      loads += 1;
+      return fakeJpeg(photo.unitId);
+    },
+  });
+  service.want([item(7)], "m");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(service.url(item(7), "m")).not.toBe("");
+  const loadsBefore = loads;
+
+  const parking = await cache.park();
+  expect(parking).not.toBe(null);
+  // Empty the moment it is moved: what the settings sheet reads as the size.
+  expect(cache.stats().entries).toBe(0);
+  expect(cache.stats().bytes).toBe(0);
+  expect(disk.parked.size).toBeGreaterThan(0);
+
+  await parking?.restore();
+  expect(cache.stats().entries).toBe(before.entries);
+  expect(cache.stats().bytes).toBe(before.bytes);
+  expect(await cache.get(key)).not.toBe(null);
+  // Not one thumbnail was asked for again: the tile's URL never left.
+  expect(loads).toBe(loadsBefore);
+  expect(disk.parked.size).toBe(0);
+});
+
+test("a set-aside cache is thrown away when its five seconds are not used", async () => {
+  const disk = memoryCacheDisk();
+  const cache = new ThumbCache(disk, 1_000_000);
+  await cache.put(thumbKey(item(9), "m"), fakeJpeg(900_009));
+
+  const parking = await cache.park();
+  expect(disk.parked.size).toBeGreaterThan(0);
+  await parking?.discard();
+  expect(disk.parked.size).toBe(0);
+  expect(disk.files.size).toBe(0);
+  expect(cache.stats().entries).toBe(0);
+});
+
+test("a leftover from a run that never finished is swept at start", async () => {
+  const disk = memoryCacheDisk();
+  disk.parked.set("aa/1.jpg", fakeJpeg(1));
+  disk.parked.set("index.json", fakeJpeg(2));
+
+  expect(await ThumbCache.sweepDisk(disk)).toBe(true);
+  expect(disk.parked.size).toBe(0);
+});
+
 test("a scroll drops what it went past from the queue", async () => {
   const disk = memoryCacheDisk();
   const cache = new ThumbCache(disk, 1_000_000);

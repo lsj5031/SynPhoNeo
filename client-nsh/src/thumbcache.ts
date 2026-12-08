@@ -9,7 +9,7 @@
 // app's key-value storage (the test runtime, which has no data directory). The
 // same code path runs on both.
 
-import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "fs/promises";
+import { mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from "fs/promises";
 import process from "process";
 import { Storage } from "nsh";
 import type { PhotoItem, ThumbSize } from "./synology";
@@ -28,6 +28,20 @@ export interface CacheDisk {
   rename(from: string, to: string): Promise<void>;
   remove(name: string): Promise<void>;
   list(): Promise<{ name: string; size: number }[]>;
+  /**
+   * Sets everything aside in one step, so clearing can be taken back: the whole
+   * directory is renamed beside itself (same volume). `null` when this disk has no
+   * directory to move, which is the app's fallback to a plain delete.
+   */
+  park?(): Promise<CacheParking | null>;
+  /** Deletes what a previous run set aside and never finished with. */
+  sweep?(): Promise<void>;
+}
+
+/** A cache that was set aside: put back where it was, or thrown away for good. */
+export interface CacheParking {
+  restore(): Promise<void>;
+  discard(): Promise<void>;
 }
 
 const encoder = new TextEncoder();
@@ -48,6 +62,13 @@ function binaryFrom(data: Uint8Array): string {
  */
 export function storageDisk(prefix = "thumb:"): CacheDisk {
   const keyOf = (name: string) => `${prefix}${name.replace(/\//g, ":")}`;
+  // Set aside keys: the same storage, another prefix. The test runtime has no
+  // directory to rename, so the move is a copy-and-remove here — the app's own
+  // behaviour (size 0, undo, five seconds) is the same either way.
+  const parkedPrefix = `${prefix.replace(/:$/, "")}-parked:`;
+  const parkedKeyOf = (key: string) => `${parkedPrefix}${key.slice(prefix.length)}`;
+  const parkedKeys = async (): Promise<string[]> =>
+    (await Storage.keys()).filter((key) => key.startsWith(parkedPrefix));
   return {
     async read(name) {
       const value = await Storage.getItem(keyOf(name));
@@ -83,7 +104,52 @@ export function storageDisk(prefix = "thumb:"): CacheDisk {
       }
       return out;
     },
+    async park() {
+      const keys = (await Storage.keys()).filter((key) => key.startsWith(prefix));
+      const moved: string[] = [];
+      for (const key of keys) {
+        const value = await Storage.getItem(key);
+        if (value === null) continue;
+        await Storage.setItem(parkedKeyOf(key), value);
+        moved.push(key);
+      }
+      for (const key of moved) await Storage.removeItem(key);
+      return {
+        async restore() {
+          for (const key of moved) {
+            const value = await Storage.getItem(parkedKeyOf(key));
+            if (value === null) continue;
+            await Storage.setItem(key, value);
+            await Storage.removeItem(parkedKeyOf(key));
+          }
+        },
+        async discard() {
+          for (const key of await parkedKeys()) await Storage.removeItem(key);
+        },
+      };
+    },
+    async sweep() {
+      for (const key of await parkedKeys()) await Storage.removeItem(key);
+    },
   };
+}
+
+/** Deletes a directory and everything under it (this runtime has no `rm`). */
+async function removeTree(path: string): Promise<void> {
+  let entries: string[];
+  try {
+    entries = await readdir(path);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const child = `${path}/${entry}`;
+    const info = await stat(child).catch(() => null);
+    if (info === null) continue;
+    if (info.isDirectory()) await removeTree(child);
+    else await unlink(child).catch(() => {});
+  }
+  await rmdir(path).catch(() => {});
 }
 
 /** The app's data directory: temp file then rename, so a half-written tile never lands. */
@@ -112,6 +178,32 @@ export function fileDisk(root: string): CacheDisk {
       } catch {
         // Already gone.
       }
+    },
+    async park() {
+      const aside = `${root}.clearing`;
+      // A leftover from a run that never finished is not worth keeping.
+      await removeTree(aside);
+      try {
+        await rename(root, aside);
+      } catch (error) {
+        // No directory yet (nothing was cached) is the same as an empty one.
+        const exists = (await stat(root).catch(() => null)) !== null;
+        if (exists) throw error;
+        await mkdir(aside, { recursive: true });
+      }
+      return {
+        async restore() {
+          // Tiles fetched during these five seconds lose to the whole cache.
+          await removeTree(root);
+          await rename(aside, root);
+        },
+        async discard() {
+          await removeTree(aside);
+        },
+      };
+    },
+    async sweep() {
+      await removeTree(`${root}.clearing`);
     },
     async list() {
       const out: { name: string; size: number }[] = [];
@@ -407,6 +499,55 @@ export class ThumbCache {
       total -= this.index[key].size;
       this.counters.evicted += 1;
       await this.forget(key);
+    }
+  }
+
+  /**
+   * Sets the whole cache aside and reports it empty at once. The bytes still exist
+   * (a directory rename beside itself, so nothing is copied), which is what makes
+   * `restore()` free: no thumbnail is fetched again. `null` means this disk cannot
+   * be parked and the caller has to fall back to `clear()`.
+   */
+  async park(): Promise<CacheParking | null> {
+    await this.loaded;
+    if (this.disk.park === undefined) return null;
+    let parking: CacheParking | null;
+    try {
+      parking = await this.disk.park();
+    } catch (error) {
+      console.log(`[thumbs] 缓存无法挪开，改为直接清空：${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+    if (parking === null) return null;
+    // A pending index write belongs to the cache that just left.
+    if (this.indexTimer !== undefined) {
+      clearTimeout(this.indexTimer);
+      this.indexTimer = undefined;
+    }
+    this.index = {};
+    this.memory.clear();
+    return {
+      restore: async () => {
+        await parking.restore();
+        this.index = {};
+        this.memory.clear();
+        // The files are the truth after a move: rebuild the index from them rather
+        // than trusting whichever index.json happened to be written in between.
+        await this.rebuildIndex().catch(() => {});
+      },
+      discard: () => parking.discard(),
+    };
+  }
+
+  /** Deletes a set-aside cache a previous run left behind (called once at start). */
+  static async sweepDisk(disk: CacheDisk): Promise<boolean> {
+    if (disk.sweep === undefined) return false;
+    try {
+      await disk.sweep();
+      return true;
+    } catch (error) {
+      console.log(`[thumbs] 清理上次残留失败：${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 

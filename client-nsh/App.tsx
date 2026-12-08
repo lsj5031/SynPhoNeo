@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AuthGate } from "./src/auth";
 import { CONFIG_HINT, ConfigMissingError, loadConfig, parseConfig, saveConfig, type NasConfig } from "./src/config";
 import { messageOf } from "./src/shared";
+import { sweepThumbCache } from "./src/thumbs";
 import { FONT_SANS, type } from "./src/typography";
 
 const PAD = 16;
@@ -23,6 +24,9 @@ function App() {
 
   async function boot() {
     try {
+      // A clear cache whose five seconds never finished left a directory aside:
+      // this start is what throws it away, so they cannot pile up.
+      await sweepThumbCache();
       config.set(await loadConfig());
       status.set("ready");
     } catch (error) {

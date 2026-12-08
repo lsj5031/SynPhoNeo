@@ -4,13 +4,17 @@ import type { CacheDisk } from "../../src/thumbcache";
 
 export function memoryCacheDisk() {
   const files = new Map<string, Uint8Array>();
+  // The set-aside copy a clear parks here for its five seconds.
+  const parked = new Map<string, Uint8Array>();
   const counters = { reads: 0, writes: 0, renames: 0, removes: 0 };
   const disk: CacheDisk & {
     files: Map<string, Uint8Array>;
+    parked: Map<string, Uint8Array>;
     counters: typeof counters;
     failRename: boolean;
   } = {
     files,
+    parked,
     counters,
     failRename: false,
     async read(name) {
@@ -36,6 +40,23 @@ export function memoryCacheDisk() {
     },
     async list() {
       return [...files.entries()].map(([name, data]) => ({ name, size: data.byteLength }));
+    },
+    async park() {
+      parked.clear();
+      for (const [name, data] of files) parked.set(name, data);
+      files.clear();
+      return {
+        async restore() {
+          for (const [name, data] of parked) files.set(name, data);
+          parked.clear();
+        },
+        async discard() {
+          parked.clear();
+        },
+      };
+    },
+    async sweep() {
+      parked.clear();
     },
   };
   return disk;

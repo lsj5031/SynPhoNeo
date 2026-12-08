@@ -35,6 +35,15 @@ test("login, code screen, grid and viewer", async () => {
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
   await app.screenshot("docs/screenshots/grid.png");
 
+  // 文件夹树是浮层：开与合的网格完全一样，这两张图就是那条证据。
+  await app.press("id:folder-toggle");
+  await app.waitFor("id:folder-panel", { timeout: 10_000 });
+  await app.waitFor("id:folder-node-90", { timeout: 10_000 });
+  await app.screenshot("docs/screenshots/folder-overlay-open.png");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:folder-panel"), { timeout: 10_000 });
+  await app.screenshot("docs/screenshots/folder-overlay-closed.png");
+
   // 相册：列表、相册里的真网格、以及同一盏灯箱。
   await app.press("id:view-albums");
   await app.waitFor("id:album-8", { timeout: 10_000 });

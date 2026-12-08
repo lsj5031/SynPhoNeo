@@ -127,9 +127,10 @@ test("an empty folder says so instead of showing a blank grid", async () => {
   await app.waitFor("text:空文件夹", { timeout: 10_000 });
   await app.press("id:folder-node-104");
   await app.waitUntil(() => app.texts().includes("0 张"), { timeout: 10_000 });
-  // The chip names it, the grid's hint says which kind of nothing this is.
+  // The chip names it (the overlay closed itself once the folder was chosen),
+  // and the grid's hint says which kind of nothing this is.
   expect(app.texts()).toContain("文件夹：/空文件夹");
-  expect(app.texts()).toContain("空文件夹");
+  expect(app.shows("id:folder-panel")).toBe(false);
   expect(app.count("id:tile")).toBe(0);
 });
 

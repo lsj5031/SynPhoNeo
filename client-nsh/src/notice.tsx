@@ -63,6 +63,11 @@ export interface Toast {
   /** The label of the button that takes it back; `撤销` unless the caller says otherwise. */
   undoLabel: string;
   undo?: () => void;
+  /**
+   * Runs when the toast goes away without the undo being taken — the five seconds
+   * ran out, or it was dismissed. It is where a deferred commit happens.
+   */
+  onGone?: () => void;
 }
 
 /** The toasts on screen now; empty most of the time. */
@@ -74,11 +79,14 @@ const timers = new Map<number, ReturnType<typeof setTimeout>>();
 /** How long an undo stays offered. The spec's number: five seconds. */
 export const TOAST_MS = 5000;
 
-export function dismissToast(id: number) {
+export function dismissToast(id: number, options?: { undone?: boolean }) {
   const timer = timers.get(id);
   if (timer !== undefined) clearTimeout(timer);
   timers.delete(id);
-  toasts.update((list) => list.filter((toast) => toast.id !== id));
+  const toast = toasts().find((entry) => entry.id === id);
+  toasts.update((list) => list.filter((entry) => entry.id !== id));
+  // Taken back, nothing is left to commit; gone on its own, the commit is due.
+  if (options?.undone !== true) toast?.onGone?.();
 }
 
 /**
@@ -86,9 +94,12 @@ export function dismissToast(id: number) {
  * what the button does; a toast without one (nothing can be restored) says so with
  * its own label instead of pretending.
  */
-export function showToast(text: string, options?: { undo?: () => void; undoLabel?: string; ms?: number }): number {
+export function showToast(
+  text: string,
+  options?: { undo?: () => void; undoLabel?: string; ms?: number; onGone?: () => void },
+): number {
   const id = nextToast++;
-  const toast: Toast = { id, text, undo: options?.undo, undoLabel: options?.undoLabel ?? "撤销" };
+  const toast: Toast = { id, text, undo: options?.undo, undoLabel: options?.undoLabel ?? "撤销", onGone: options?.onGone };
   toasts.update((list) => [...list, toast]);
   timers.set(
     id,
@@ -128,7 +139,7 @@ export function ToastHost() {
               variant="secondary"
               onPress={() => {
                 const undo = toast.undo;
-                dismissToast(toast.id);
+                dismissToast(toast.id, { undone: true });
                 undo?.();
               }}
             >

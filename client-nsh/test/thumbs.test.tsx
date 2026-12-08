@@ -73,7 +73,7 @@ test("scrolling past 200 photos and back asks for nothing twice", async () => {
   expect(app.count("id:tile")).toBeGreaterThan(0);
 }, 120_000);
 
-test("清缓存 empties the disk and the grid fetches again", async () => {
+test("清空缓存 says 撤销, and taking it back asks the NAS for nothing", async () => {
   const app = await open("../FixtureCacheSmall.tsx", {
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
@@ -86,14 +86,62 @@ test("清缓存 empties the disk and the grid fetches again", async () => {
   await app.press("id:settings-open");
   await app.waitFor("id:setting-cache-clear", { timeout: 20_000 });
   await app.press("id:setting-cache-clear");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("已清空缩略图缓存")), { timeout: 20_000 });
+  // The one line the user sees, and the size reading zero at once.
+  await app.waitUntil(() => app.texts().includes("已清空缓存"), { timeout: 20_000 });
+  expect(app.texts()).toContain("撤销");
+  await app.waitUntil(() => (cacheState(app).entries ?? -1) === 0, { timeout: 10_000 });
   await app.press("id:settings-close");
-  // The screen asks for its tiles again rather than showing empty boxes…
-  await app.waitUntil(() => thumbRequests(app.requests()).length > before, { timeout: 20_000 });
-  // …and what comes back is cached, so the cache is not left empty.
-  await app.waitUntil(() => (cacheState(app).entries ?? 0) > 0, { timeout: 20_000 });
-  expect(app.count("id:tile")).toBeGreaterThan(5);
+
+  // Taken back inside the five seconds: the size comes home…
+  await app.press("id:toast-undo");
+  await app.waitUntil(() => (cacheState(app).entries ?? 0) > 0, { timeout: 10_000 });
+  // …the tiles never left (no placeholder), and nothing was fetched again.
+  expect(app.count("id:tile-loading")).toBe(0);
+  expect(thumbRequests(app.requests()).length).toBe(before);
   expect(app.texts()).not.toContain("登录已过期，请重新输入密码");
+}, 60_000);
+
+test("five seconds later the set-aside cache is deleted", async () => {
+  const app = await open("../FixtureCacheSmall.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:tile", { timeout: 20_000 });
+  await app.waitUntil(() => (cacheState(app).entries ?? 0) >= 5, { timeout: 20_000 });
+
+  await app.press("id:settings-open");
+  await app.waitFor("id:setting-cache-clear", { timeout: 20_000 });
+  await app.press("id:setting-cache-clear");
+  await app.waitUntil(() => app.texts().includes("已清空缓存"), { timeout: 20_000 });
+  await app.press("id:settings-close");
+
+  // Set aside first…
+  const parked = () => Object.keys(app.storage()).filter((key) => key.startsWith("thumb-parked:"));
+  expect(parked().length).toBeGreaterThan(0);
+
+  // …and gone once the toast has run out (the toast's own five seconds).
+  await app.waitUntil(() => parked().length === 0, { timeout: 15_000 });
+  expect(cacheState(app).entries ?? -1).toBe(0);
+}, 60_000);
+
+test("a set-aside cache left by an earlier run is swept at the next start", async () => {
+  // What a quit in the middle of those five seconds leaves on disk.
+  const storage: Record<string, string> = {
+    "thumb-parked:900001-m-abc01234.jpg": "AAAA",
+    "thumb-parked:index.json": "e30=",
+  };
+  const app = await open("../FixtureCache.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    storage,
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:tile", { timeout: 20_000 });
+
+  await app.waitUntil(
+    () => Object.keys(app.storage()).every((key) => !key.startsWith("thumb-parked:")),
+    { timeout: 10_000 },
+  );
+  expect(Object.keys(app.storage()).filter((key) => key.startsWith("thumb-parked:"))).toEqual([]);
 }, 60_000);
 
 test("signing out keeps the cache: the photos are this machine's", async () => {
