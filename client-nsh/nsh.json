@@ -1,0 +1,23 @@
+{
+  "name": "SynPhoNeo",
+  "id": "com.example.synphoneo",
+  "version": "0.1.0",
+  "build": 1,
+  "theme": "./theme.json",
+  "resolve": {
+    "alias": {
+      "@": "./"
+    }
+  },
+  "window": {
+    "title": "SynPhoNeo",
+    "defaultSize": { "width": 1280, "height": 860 },
+    "minSize": { "width": 720, "height": 480 }
+  },
+  "capabilities": {
+    "network": { "hosts": ["*"] },
+    "fs": { "read": ["${pluginDir}"] },
+    "windows": { "kinds": ["normal"], "max": 1 },
+    "application": true
+  }
+}
