@@ -34,6 +34,10 @@ export interface RememberedView {
     /** The folder's path, so the chip can name it before the tree is loaded. */
     folderName?: string;
     tagIds: number[];
+    /** Camera, lens and type: the ids `Search.Filter` hands out. */
+    cameraId?: number;
+    lensId?: number;
+    itemType?: number;
     keyword: string;
   };
   /** The month at the top of the grid. */
@@ -99,7 +103,7 @@ function looksValid(value: unknown): value is RememberedView {
   if (filter === null || typeof filter !== "object") return false;
   const f = filter as Record<string, unknown>;
   if (!Array.isArray(f.tagIds) || typeof f.keyword !== "string") return false;
-  for (const key of ["from", "to", "folderId"]) {
+  for (const key of ["from", "to", "folderId", "cameraId", "lensId", "itemType"]) {
     if (f[key] !== undefined && !finite(f[key])) return false;
   }
   if (f.folderName !== undefined && typeof f.folderName !== "string") return false;

@@ -19,8 +19,20 @@ export interface PhotoFilter {
   folderId?: number;
   /** General tag ids. */
   tagIds: number[];
+  /** One camera from `Search.Filter`'s `camera` facet (the NAS reads it as `camera=[id]`). */
+  cameraId?: number;
+  /** One lens from the same facet, already narrowed by the chosen camera. */
+  lensId?: number;
+  /** 0 photo, 1 video, from the `item_type` facet. */
+  itemType?: number;
   /** Keywords only; empty means "not a keyword search". */
   keyword: string;
+}
+
+/** One option of a facet: `Search.Filter` sends `id` + `name`, the count we ask for. */
+export interface FacetNode {
+  id: number;
+  name: string;
 }
 
 export interface FolderNode {
@@ -77,6 +89,9 @@ export function hasConditions(filter: PhotoFilter): boolean {
     filter.from !== undefined ||
     filter.to !== undefined ||
     filter.folderId !== undefined ||
+    filter.cameraId !== undefined ||
+    filter.lensId !== undefined ||
+    filter.itemType !== undefined ||
     filter.tagIds.length > 0 ||
     isKeywordMode(filter)
   );
@@ -97,6 +112,11 @@ export function filterParams(filter: PhotoFilter): Record<string, string> {
   }
   if (filter.folderId !== undefined) params.folder_filter = JSON.stringify([filter.folderId]);
   if (filter.tagIds.length > 0) params.general_tag = JSON.stringify([...filter.tagIds]);
+  // The three dimensions `Search.Filter` advertises, in its own spelling
+  // (probed 2026-12-08, docs/api-probe.md §10): arrays of ids, like the others.
+  if (filter.cameraId !== undefined) params.camera = JSON.stringify([filter.cameraId]);
+  if (filter.lensId !== undefined) params.lens = JSON.stringify([filter.lensId]);
+  if (filter.itemType !== undefined) params.item_type = JSON.stringify([filter.itemType]);
   return params;
 }
 
@@ -129,6 +149,9 @@ export function filterSummary(filter: PhotoFilter): string {
   }
   if (filter.folderId !== undefined) parts.push(`文件夹 ${filter.folderId}`);
   if (filter.tagIds.length > 0) parts.push(`${filter.tagIds.length} 个标签`);
+  if (filter.cameraId !== undefined) parts.push(`相机 ${filter.cameraId}`);
+  if (filter.lensId !== undefined) parts.push(`镜头 ${filter.lensId}`);
+  if (filter.itemType !== undefined) parts.push(filter.itemType === 1 ? "视频" : "照片");
   if (isKeywordMode(filter)) parts.push(`“${filter.keyword.trim()}”`);
   return parts.join(" · ");
 }

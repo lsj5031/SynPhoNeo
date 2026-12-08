@@ -124,9 +124,9 @@ test("a keyword says it is searching, then shows the hits (and no year axis)", a
   await app.type("id:keyword-input", "IMG_0001");
   // Immediately, before the 300 ms debounce and the NAS answer.
   await app.waitFor("text:搜索中…", { timeout: 1000 });
-  // IMG_00010…IMG_00019: ten fixture photos.
-  await app.waitUntil(() => app.texts().includes("10 / 10 张"), { timeout: 20_000 });
-  expect(app.count("id:tile")).toBe(10);
+  // IMG_00010…IMG_00019: ten items, but index 18 is a video (VID_00019), so 9.
+  await app.waitUntil(() => app.texts().includes("9 / 9 张"), { timeout: 20_000 });
+  expect(app.count("id:tile")).toBe(9);
   expect(monthLabels(app)).toEqual(["搜索结果"]);
   // Search results have no months, so no axis either.
   expect(app.count("id:timeline-axis")).toBe(0);

@@ -7,6 +7,7 @@ import type { NasConfig } from "./config";
 import {
   filterParams,
   NO_FILTER,
+  type FacetNode,
   type FolderNode,
   type PhotoFilter,
   type TagNode,
@@ -20,6 +21,7 @@ const ITEM_VERSION = 7;
 const TIMELINE_VERSION = 6;
 const SEARCH_VERSION = 7;
 const FOLDER_VERSION = 2;
+const FILTER_VERSION = 4;
 const TAG_VERSION = 2;
 const DOWNLOAD_VERSION = 2;
 const THUMB_VERSION = 2;
@@ -410,6 +412,38 @@ export class SynologyPhotos {
   /** A folder's photos, subfolders included — what selecting it shows in the grid. */
   async folderCount(folderId: number): Promise<number> {
     return await this.count({ ...NO_FILTER, folderId });
+  }
+
+  /**
+   * The camera / lens / type facets and their options, from `Search.Filter list`
+   * (probed 2026-12-08, docs/api-probe.md §10). With a camera, the NAS itself
+   * narrows `lens` to the lenses that camera used — the linkage is server side.
+   * Options carry no counts: those are separate `count_with_filter` calls.
+   */
+  async facets(cameraId?: number): Promise<{ cameras: FacetNode[]; lenses: FacetNode[]; types: FacetNode[] }> {
+    const params: Record<string, string> = {};
+    if (cameraId !== undefined) params.camera = JSON.stringify([cameraId]);
+    const data = (await this.request("SYNO.Foto.Search.Filter", FILTER_VERSION, "list", params)) as {
+      camera?: unknown;
+      lens?: unknown;
+      item_type?: unknown;
+    } | null;
+
+    const read = (value: unknown): FacetNode[] => {
+      if (!Array.isArray(value)) return [];
+      const out: FacetNode[] = [];
+      for (const entry of value as { id?: unknown; name?: unknown }[]) {
+        const id = asNumber(entry?.id);
+        if (id === undefined) continue;
+        out.push({ id, name: asString(entry?.name) });
+      }
+      return out;
+    };
+    return {
+      cameras: read(data?.camera),
+      lenses: read(data?.lens),
+      types: read(data?.item_type),
+    };
   }
 
   /** General tags, for the tag filter. Empty on a library nobody tagged. */

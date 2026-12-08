@@ -182,3 +182,69 @@ Web 版的网关也是这么做的——`gateway/src/routes/shared.ts` 的 `apiF
 
 （`/2018` 的 3,007 与第五节里「≤2020-12-31 → 5,419 = 300+3,007+906+1,206」一致，
 说明顶层节点的递归计数就是那个年份的全部照片。）
+
+## 10. 相机 / 镜头 / 类型（2026-12-08）
+
+探测脚本同 §9（`facets.mjs`、`facets2.mjs`），用应用自己落盘的会话。
+
+### facets 从哪来
+
+`SYNO.API.Info?query=all` 里**没有** `Browse.Camera` / `Browse.Lens` 这类接口；相机、镜头、
+类型都来自 **`SYNO.Foto.Search.Filter list`**（版本 4，`docs/README` 叫它 facets 源）：
+返回 `aperture, camera, exposure_time_group, favorite, flash, focal_length_group, folder_filter,
+general_tag, geocoding, iso, item_type, lens, person, rating, time` 十五个维度。
+
+- 选项只给 **`id` + `name`**，**不带张数**（`[{"id":180,"name":"Canon EOS R6"}, …]`）——每个选项
+  的张数要自己用 `count_with_filter` 问一次。
+- **镜头按相机联动是服务端做的**：同一个接口带 `camera=[180]` 再问一次，`lens` 只剩
+  `[{"id":89,"name":"RF 24-70mm"}]`。带相机时 `item_type` 也会被收窄（只回有数据的类型），
+  所以客户端的相机/类型下拉始终用**不带 camera 的那一次**结果，只有镜头跟着相机重取。
+- `Browse.Item` 的行里**没有**相机/镜头/评分字段；`additional: ["camera","lens"]` 直接报
+  `{"code":120,"errors":{"name":"additional","reason":"condition"}}`。所以「逐张核对相机」做不到，
+  只能靠服务端 count 与请求参数验证。
+
+### 可用 id、名字与张数（本库）
+
+| 相机 id | 名字 | `camera=[id]` 的 count | 它的镜头 |
+| --- | --- | --- | --- |
+| 180 | Canon EOS R6 | **4,057** | RF 24-70mm (89) = 4,057 |
+| 181 | X-T5 | **4,046** | XF 23mm (90) = 4,046 |
+| 182 | ILCE-7M4 | **3,926** | FE 35mm F1.4 GM (78) = 3,926 |
+| 183 | NIKON D5500 | **4,011** | AF-S DX 18-140mm (91) = 4,011 |
+| 179 | Pixel 5 | **3,964** | 无（`camera=179` 时 `lens` 是空数组） |
+
+五次相加 20,004 = 全部照片数，说明视频没有相机。镜头单独过滤与相机一致（每个镜头只属于一台相机）。
+
+### 类型（`item_type`）
+
+facets 只给两档：`[{"id":0,"name":"photo"},{"id":1,"name":"video"}]`。
+
+| `item_type` | count | 说明 |
+| --- | --- | --- |
+| `[0]` | **20,004** | 照片 |
+| `[1]` | **63** | 视频（行里 `type: "video"`，文件名 `VID_*.mp4`） |
+| `[2]` / `[3]` | 0 | 没有连拍/实况这类额外分档 |
+
+### 组合（用来核对 UI 的数字）
+
+| 条件 | count |
+| --- | --- |
+| `camera=[180]` + `item_type=[1]` | **0**（视频没有相机 → 空结果） |
+| `camera=[180]` + `lens=[89]` | 4,057（与只有相机一样） |
+| `lens=[89]` + `item_type=[0]` | 4,057 |
+| `camera=[180]` + `folder_filter=[10370]` | **57** |
+
+### 评分：再确认一次
+
+`rating=[1,2,3,4,5]` 返回 **5 行**，而每行只有 `id, filename, filesize, time, indexed_time,
+owner_user_id, folder_id, type, additional`——**没有 `rating`**，`additional` 也不收 `rating`
+（同 `camera` 一样报 120）。结论：过滤成立但结果无法逐张核对，**不做**（`parity.md` 写明原因）。
+
+### 客户端怎么用
+
+- `SynologyPhotos.facets(cameraId?)` → `{cameras, lenses, types}`（纯 id+name）；
+- 每个选项一次 `count_with_filter`（相机、类型用不带其他条件的，镜头带上所选相机），
+  三个并发、按会话缓存；`[facets]` 日志记下每层拿到的数量；
+- 真机复测（2026-12-08，恢复 `cameraId=180` + `lensId=89` + `itemType=0` 的视图）：
+  `count=4,057`、`lenses=1`；`cameraId=180` + `itemType=1`：`count=0`（空结果）；只选视频：
+  `count=63`。

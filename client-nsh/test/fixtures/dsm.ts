@@ -82,6 +82,50 @@ function inSubtree(folderId: number, wanted: number): boolean {
 /** The one general tag the stub reports; every fifth item carries it. */
 export const TAG = { id: 201, name: "家人" } as const;
 
+/**
+ * The camera / lens / type facets, in the real shape (id + name, no counts), with
+ * the counts this library's 240 items add up to — the tests assert these numbers,
+ * and the stub's count endpoint computes them from the same items:
+ *
+ *  - every 4th item (0, 4, 8…) came from camera 180, lens 89: 60 photos
+ *  - every 4th starting at 2 (2, 6, 10…), but not the videos: camera 181, lens 90: 40
+ *  - every 12th starting at 6 is a video (6, 18, 30…): 20, and a video has no camera
+ *  - camera 179 is a phone that never recorded here: 0
+ */
+export const FACET_CAMERAS = [
+  { id: 180, name: "Canon EOS R6", count: 60 },
+  { id: 181, name: "X-T5", count: 40 },
+  { id: 179, name: "Pixel 5", count: 0 },
+] as const;
+export const FACET_LENSES = [
+  { id: 89, name: "RF 24-70mm", cameraId: 180, count: 60 },
+  { id: 90, name: "XF 23mm", cameraId: 181, count: 40 },
+] as const;
+export const FACET_TYPES = [
+  { id: 0, name: "photo", count: 220 },
+  { id: 1, name: "video", count: 20 },
+] as const;
+
+/** A video every 12th item starting at index 6. */
+function isVideo(index: number): boolean {
+  return index % 12 === 6;
+}
+
+/** Which camera took the item: 180 / 181, or none (videos and every 2nd photo). */
+function cameraOf(index: number): number | undefined {
+  if (isVideo(index)) return undefined;
+  if (index % 4 === 0) return 180;
+  if (index % 4 === 2) return 181;
+  return undefined;
+}
+
+function lensOf(index: number): number | undefined {
+  const camera = cameraOf(index);
+  if (camera === 180) return 89;
+  if (camera === 181) return 90;
+  return undefined;
+}
+
 /** The EXIF the stub serves: the shape probed on the NAS, plus the exposure trio. */
 export const EXIF_FIELDS = [
   { key: "Manufacturer", value: "FUJIFILM" },
@@ -143,10 +187,11 @@ function itemTimes(buckets: readonly Bucket[], total: number): number[] {
 /** One Browse.Item row, in the shape of test/fixtures/browse-item-list.json. */
 function itemRow(index: number, time: number) {
   const unit = 900000 + index;
+  const video = isVideo(index);
   return {
     id: 800000 + index,
-    filename: `IMG_${String(index + 1).padStart(5, "0")}.jpg`,
-    type: "photo",
+    filename: `${video ? "VID" : "IMG"}_${String(index + 1).padStart(5, "0")}.${video ? "mp4" : "jpg"}`,
+    type: video ? "video" : "photo",
     time,
     folder_id: FOLDERS[index % FOLDERS.length].id,
     additional: {
@@ -177,6 +222,9 @@ interface StubFilter {
   from?: number;
   to?: number;
   folderId?: number;
+  cameraId?: number;
+  lensId?: number;
+  itemType?: number;
   tagIds: number[];
   keyword: string;
 }
@@ -199,10 +247,16 @@ function parseFilter(params: URLSearchParams): StubFilter {
   const tags = parseJsonArray(params.get("general_tag")).filter(
     (entry): entry is number => typeof entry === "number",
   );
+  const camera = parseJsonArray(params.get("camera"))[0];
+  const lens = parseJsonArray(params.get("lens"))[0];
+  const type = parseJsonArray(params.get("item_type"))[0];
   return {
     from: typeof range?.start_time === "number" ? range.start_time : undefined,
     to: typeof range?.end_time === "number" ? range.end_time : undefined,
     folderId: typeof folder === "number" ? folder : undefined,
+    cameraId: typeof camera === "number" ? camera : undefined,
+    lensId: typeof lens === "number" ? lens : undefined,
+    itemType: typeof type === "number" ? type : undefined,
     tagIds: tags,
     keyword: (params.get("keyword") ?? "").trim().toLowerCase(),
   };
@@ -212,12 +266,20 @@ function matches(index: number, time: number, filter: StubFilter): boolean {
   if (filter.from !== undefined && time < filter.from) return false;
   if (filter.to !== undefined && time > filter.to) return false;
   if (filter.folderId !== undefined && !inSubtree(FOLDERS[index % FOLDERS.length].id, filter.folderId)) return false;
+  if (filter.cameraId !== undefined && cameraOf(index) !== filter.cameraId) return false;
+  if (filter.lensId !== undefined && lensOf(index) !== filter.lensId) return false;
+  if (filter.itemType !== undefined) {
+    const type = isVideo(index) ? 1 : 0;
+    if (type !== filter.itemType) return false;
+  }
   if (filter.tagIds.length > 0) {
     const tagId = index % 5 === 0 ? TAG.id : null;
     if (tagId === null || !filter.tagIds.includes(tagId)) return false;
   }
   if (filter.keyword !== "") {
-    const name = `img_${String(index + 1).padStart(5, "0")}.jpg`;
+    // The same names the rows carry: videos are VID_…, photos IMG_… (real NAS).
+    const prefix = isVideo(index) ? "vid" : "img";
+    const name = `${prefix}_${String(index + 1).padStart(5, "0")}.${isVideo(index) ? "mp4" : "jpg"}`;
     if (!name.includes(filter.keyword)) return false;
   }
   return true;
@@ -335,14 +397,20 @@ export function dsmRoutes(options: StubOptions = {}) {
       }
 
       if (api === "SYNO.Foto.Search.Filter" && method === "list") {
+        // With a camera the NAS narrows the lenses to the ones it used (probed).
+        const only = Number(JSON.parse(params.get("camera") ?? "[]")[0] ?? 0);
+        const lenses = only === 0
+          ? FACET_LENSES.map((lens) => ({ id: lens.id, name: lens.name }))
+          : FACET_LENSES.filter((lens) => lens.cameraId === only).map((lens) => ({ id: lens.id, name: lens.name }));
         return {
           body: {
             success: true,
             data: {
               general_tag: [{ id: TAG.id, name: TAG.name }],
               person: [],
-              camera: [],
-              lens: [],
+              camera: FACET_CAMERAS.map((camera) => ({ id: camera.id, name: camera.name })),
+              lens: lenses,
+              item_type: FACET_TYPES.map((type) => ({ id: type.id, name: type.name })),
               rating: [],
             },
           },
@@ -368,6 +436,9 @@ export function dsmRoutes(options: StubOptions = {}) {
           filter.from !== undefined ||
           filter.to !== undefined ||
           filter.folderId !== undefined ||
+          filter.cameraId !== undefined ||
+          filter.lensId !== undefined ||
+          filter.itemType !== undefined ||
           filter.tagIds.length > 0;
         if (!narrowed) return { body: timelineBody(buckets) };
         const found = matching(times, { ...filter, keyword: "" });
@@ -380,6 +451,9 @@ export function dsmRoutes(options: StubOptions = {}) {
           filter.from !== undefined ||
           filter.to !== undefined ||
           filter.folderId !== undefined ||
+          filter.cameraId !== undefined ||
+          filter.lensId !== undefined ||
+          filter.itemType !== undefined ||
           filter.tagIds.length > 0;
         const found = matching(times, { ...filter, keyword: "" });
         if (method === "count" || method === "count_with_filter") {

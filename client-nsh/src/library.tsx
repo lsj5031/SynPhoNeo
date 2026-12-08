@@ -14,6 +14,7 @@ import {
   hasConditions,
   isKeywordMode,
   NO_FILTER,
+  type FacetNode,
   type FolderNode,
   type PhotoFilter,
   type TagNode,
@@ -131,7 +132,14 @@ export function Library(props: {
   /** A keyword request is on the wire (the NAS takes 2–5 s for one). */
   const searching = signal(false);
   const tags = signal<TagNode[]>([]);
-  const panel = signal<"none" | "folder" | "tags">("none");
+  const panel = signal<"none" | "folder" | "tags" | "camera" | "lens" | "type">("none");
+  // The camera / lens / type facets; options carry no counts, so each one is
+  // counted once per session (`facetCounts`) with its own count_with_filter.
+  const cameras = signal<FacetNode[]>([]);
+  const lenses = signal<FacetNode[]>([]);
+  const types = signal<FacetNode[]>([]);
+  const facetCounts = signal<Record<string, number>>({});
+  const facetError = signal("");
   // The folder tree: one level per request, the counts counted per node, because
   // the NAS sends neither children in bulk nor an item_count (api-probe.md §9).
   const treeChildren = signal<Record<number, FolderNode[]>>({});
@@ -160,6 +168,8 @@ export function Library(props: {
   let pendingRestore: RememberedView | null = null;
   /** Folders whose count is on the wire. */
   const counting = new Set<number>();
+  /** Facet options whose count is on the wire. */
+  const countingFacets = new Set<string>();
   /** The tree seeds itself once per session, not once per open. */
   let treeSeeded = false;
   const gridWidth = signal(1200);
@@ -242,6 +252,85 @@ export function Library(props: {
     return `文件夹：${id}`;
   });
   const treeRowsNow = computed(() => visibleTreeRows(treeChildren(), treeExpanded()));
+
+  /** Count cache keys: a lens is counted inside the camera that was chosen. */
+  function cameraKey(id: number): string {
+    return `camera:${id}`;
+  }
+  function lensKey(id: number, cameraId?: number): string {
+    return `lens:${id}@${cameraId ?? 0}`;
+  }
+  function typeKey(id: number): string {
+    return `type:${id}`;
+  }
+  function facetCountText(key: string): string {
+    const value = facetCounts()[key];
+    return value === undefined ? "…" : formatCount(value);
+  }
+  /** The NAS names the type facet `photo` / `video`; the bar says what people say. */
+  function typeName(node: FacetNode): string {
+    if (node.id === 0) return "照片";
+    if (node.id === 1) return "视频";
+    return node.name;
+  }
+
+  /** One chip per active condition; each clears only its own. */
+  const chips = computed(() => {
+    const current = filter();
+    const list: { key: string; label: string; clear: () => void }[] = [];
+    if (current.from !== undefined || current.to !== undefined) {
+      const from = current.from === undefined ? "最早" : dayLabel(current.from);
+      const to = current.to === undefined ? "最新" : dayLabel(current.to);
+      list.push({
+        key: "date",
+        label: `${from} … ${to}`,
+        clear: () => {
+          fromDraft.set("");
+          toDraft.set("");
+          void reload({ ...filter(), from: undefined, to: undefined });
+        },
+      });
+    }
+    if (current.folderId !== undefined) list.push({ key: "folder", label: folderLabel(), clear: clearFolder });
+    if (current.cameraId !== undefined) {
+      const camera = cameras().find((entry) => entry.id === current.cameraId);
+      list.push({
+        key: "camera",
+        label: `相机：${camera === undefined ? current.cameraId : camera.name}`,
+        clear: () => {
+          if (current.cameraId !== undefined) selectCamera(current.cameraId);
+        },
+      });
+    }
+    if (current.lensId !== undefined) {
+      const lens = lenses().find((entry) => entry.id === current.lensId);
+      list.push({
+        key: "lens",
+        label: `镜头：${lens === undefined ? current.lensId : lens.name}`,
+        clear: () => {
+          if (current.lensId !== undefined) selectLens(current.lensId);
+        },
+      });
+    }
+    if (current.itemType !== undefined) {
+      const type = types().find((entry) => entry.id === current.itemType);
+      list.push({
+        key: "type",
+        label: `类型：${type === undefined ? current.itemType : typeName(type)}`,
+        clear: () => {
+          if (current.itemType !== undefined) selectType(current.itemType);
+        },
+      });
+    }
+    if (current.tagIds.length > 0) {
+      list.push({
+        key: "tags",
+        label: `标签 ${current.tagIds.length} 个`,
+        clear: () => void reload({ ...filter(), tagIds: [] }),
+      });
+    }
+    return list;
+  });
 
   function rowHeight(row: TimelineRow): number {
     return row.kind === "header" ? HEADER_HEIGHT : tileSize();
@@ -718,6 +807,20 @@ export function Library(props: {
     void reload({ ...filter(), folderId: undefined });
   }
 
+  /** Anything narrowing besides the folder: an empty grid is then not an empty folder. */
+  function hasNonFolderCondition(): boolean {
+    const current = filter();
+    return (
+      current.from !== undefined ||
+      current.to !== undefined ||
+      current.tagIds.length > 0 ||
+      current.cameraId !== undefined ||
+      current.lensId !== undefined ||
+      current.itemType !== undefined ||
+      isKeywordMode(current)
+    );
+  }
+
   function toggleTag(id: number) {
     const current = filter().tagIds;
     const next = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id];
@@ -757,6 +860,13 @@ export function Library(props: {
     counting.clear();
     treeSeeded = false;
     folderPath.set("");
+    cameras.set([]);
+    lenses.set([]);
+    types.set([]);
+    facetCounts.set({});
+    facetError.set("");
+    countingFacets.clear();
+    void loadFacets();
     void loadPickerOptions();
     void bootstrap();
   });
@@ -791,6 +901,8 @@ export function Library(props: {
     fromDraft.set(remembered.filter.from === undefined ? "" : dayLabel(remembered.filter.from));
     toDraft.set(remembered.filter.to === undefined ? "" : dayLabel(remembered.filter.to));
     pendingRestore = remembered;
+    // A remembered camera narrows the lens options again.
+    if (remembered.filter.cameraId !== undefined) void loadFacets(remembered.filter.cameraId);
     await reload(remembered.filter);
   }
 
@@ -803,6 +915,80 @@ export function Library(props: {
       // tree's business, and its own failure is shown in the tree.
       console.log(`[filter] tags unavailable: ${messageOf(error)}`);
     }
+  }
+
+  /** The camera / lens / type options; with a camera, the NAS narrows the lenses. */
+  async function loadFacets(cameraId?: number) {
+    try {
+      const result = await props.client().facets(cameraId);
+      if (cameraId === undefined) {
+        cameras.set(result.cameras);
+        types.set(result.types);
+      }
+      lenses.set(result.lenses);
+      facetError.set("");
+      if (cameraId !== undefined) {
+        // A lens the chosen camera never used cannot be ANDed with it.
+        const lens = filter().lensId;
+        if (lens !== undefined && !result.lenses.some((entry) => entry.id === lens)) {
+          void reload({ ...filter(), lensId: undefined });
+        }
+      }
+      console.log(
+        `[facets] ${cameraId === undefined ? "all" : `camera ${cameraId}`}: cameras=${result.cameras.length} lenses=${result.lenses.length} types=${result.types.length}`,
+      );
+      void loadFacetCounts(cameraId);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        props.onSessionExpired();
+        return;
+      }
+      facetError.set(messageOf(error));
+      console.error(`[facets] ${messageOf(error)}`);
+    }
+  }
+
+  /** One count per option, three at a time; a count is the option used on its own. */
+  async function loadFacetCounts(cameraId?: number) {
+    const jobs: { key: string; filter: PhotoFilter }[] = [];
+    for (const camera of cameras()) jobs.push({ key: cameraKey(camera.id), filter: { ...NO_FILTER, cameraId: camera.id } });
+    for (const type of types()) jobs.push({ key: typeKey(type.id), filter: { ...NO_FILTER, itemType: type.id } });
+    for (const lens of lenses()) {
+      jobs.push({ key: lensKey(lens.id, cameraId), filter: { ...NO_FILTER, cameraId, lensId: lens.id } });
+    }
+
+    const queue = jobs.filter((job) => facetCounts()[job.key] === undefined && !countingFacets.has(job.key));
+    const worker = async () => {
+      for (;;) {
+        const job = queue.shift();
+        if (job === undefined) return;
+        countingFacets.add(job.key);
+        try {
+          const value = await props.client().count(job.filter);
+          facetCounts.update((current) => ({ ...current, [job.key]: value }));
+        } catch (error) {
+          console.error(`[facets] count ${job.key}: ${messageOf(error)}`);
+        } finally {
+          countingFacets.delete(job.key);
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  }
+
+  /** Camera / lens / type: one choice each, a second press clears it. */
+  function selectCamera(id: number) {
+    const cameraId = filter().cameraId === id ? undefined : id;
+    void reload({ ...filter(), cameraId, lensId: cameraId === undefined ? filter().lensId : undefined });
+    void loadFacets(cameraId);
+  }
+
+  function selectLens(id: number) {
+    void reload({ ...filter(), lensId: filter().lensId === id ? undefined : id });
+  }
+
+  function selectType(id: number) {
+    void reload({ ...filter(), itemType: filter().itemType === id ? undefined : id });
   }
 
   // The rows are built here and nowhere else: a new row array after mount makes the
@@ -1016,6 +1202,30 @@ export function Library(props: {
         >
           文件夹
         </Button>
+        <Button
+          testID="camera-toggle"
+          size="sm"
+          variant={filter().cameraId !== undefined ? "default" : "secondary"}
+          onPress={() => panel.set(panel() === "camera" ? "none" : "camera")}
+        >
+          相机
+        </Button>
+        <Button
+          testID="lens-toggle"
+          size="sm"
+          variant={filter().lensId !== undefined ? "default" : "secondary"}
+          onPress={() => panel.set(panel() === "lens" ? "none" : "lens")}
+        >
+          镜头
+        </Button>
+        <Button
+          testID="type-toggle"
+          size="sm"
+          variant={filter().itemType !== undefined ? "default" : "secondary"}
+          onPress={() => panel.set(panel() === "type" ? "none" : "type")}
+        >
+          类型
+        </Button>
         <If when={tags().length > 0}>
           <Button
             testID="tag-toggle"
@@ -1027,17 +1237,102 @@ export function Library(props: {
           </Button>
         </If>
         <View style={{ flex: 1 }} />
-        <If when={filter().folderId !== undefined}>
-          <Button testID="folder-chip" size="sm" variant="default" onPress={clearFolder}>
-            {folderLabel()} ×
-          </Button>
-        </If>
         <If when={hasConditions(filter())}>
           <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
             清空
           </Button>
         </If>
       </View>
+
+      <If when={chips().length > 0}>
+        <View
+          testID="filter-chips"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: PAD, paddingBottom: 6 }}
+        >
+          {chips().map((chip) => (
+            <Button
+              testID={chip.key === "folder" ? "folder-chip" : `chip-${chip.key}`}
+              size="sm"
+              variant="secondary"
+              onPress={chip.clear}
+            >
+              {chip.label} ×
+            </Button>
+          ))}
+        </View>
+      </If>
+
+      <If when={panel() === "camera" || panel() === "lens" || panel() === "type"}>
+        <View
+          testID={`${panel()}-panel`}
+          class="border-b border-border"
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6 }}
+        >
+          <If when={facetError() !== ""}>
+            <Text testID="facet-error" class="text-destructive" style={{ fontSize: 11 }}>
+              {panel() === "camera" || panel() === "lens" ? "相机/镜头读不到：" : "类型读不到："}
+              {facetError()}
+            </Text>
+          </If>
+          <If when={panel() === "camera"}>
+            {cameras().map((camera) => (
+              <Button
+                testID={`camera-option-${camera.id}`}
+                size="sm"
+                variant={filter().cameraId === camera.id ? "default" : "secondary"}
+                onPress={() => selectCamera(camera.id)}
+              >
+                <Text testID={`camera-option-text-${camera.id}`}>
+                  {`${camera.name} · ${facetCountText(cameraKey(camera.id))}`}
+                </Text>
+              </Button>
+            ))}
+            <If when={cameras().length === 0 && facetError() === ""}>
+              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                没有相机信息
+              </Text>
+            </If>
+          </If>
+          <If when={panel() === "lens"}>
+            {lenses().map((lens) => (
+              <Button
+                testID={`lens-option-${lens.id}`}
+                size="sm"
+                variant={filter().lensId === lens.id ? "default" : "secondary"}
+                onPress={() => selectLens(lens.id)}
+              >
+                <Text testID={`lens-option-text-${lens.id}`}>
+                  {`${lens.name} · ${facetCountText(lensKey(lens.id, filter().cameraId))}`}
+                </Text>
+              </Button>
+            ))}
+            <If when={lenses().length === 0 && facetError() === ""}>
+              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                {filter().cameraId === undefined ? "没有镜头信息" : "这台相机没有镜头信息"}
+              </Text>
+            </If>
+          </If>
+          <If when={panel() === "type"}>
+            {types().map((type) => (
+              <Button
+                testID={`type-option-${type.id}`}
+                size="sm"
+                variant={filter().itemType === type.id ? "default" : "secondary"}
+                onPress={() => selectType(type.id)}
+              >
+                <Text testID={`type-option-text-${type.id}`}>
+                  {`${typeName(type)} · ${facetCountText(typeKey(type.id))}`}
+                </Text>
+              </Button>
+            ))}
+            <If when={types().length === 0 && facetError() === ""}>
+              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                没有类型信息
+              </Text>
+            </If>
+          </If>
+        </View>
+      </If>
 
       <If when={panel() === "tags"}>
         <View
@@ -1232,14 +1527,21 @@ export function Library(props: {
           </If>
 
           <If when={total() === 0 && !loading() && errorText() === ""}>
-            <View style={{ position: "absolute", top: 80, left: 0, right: 0, alignItems: "center" }}>
-              <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
-                {filter().folderId !== undefined
+            <View
+              style={{ position: "absolute", top: 80, left: 0, right: 0, alignItems: "center", gap: 8 }}
+            >
+              <Text testID="empty-hint" class="text-muted-foreground" style={{ fontSize: 13 }}>
+                {filter().folderId !== undefined && !hasNonFolderCondition()
                   ? "空文件夹"
                   : hasConditions(filter())
-                    ? "没有符合筛选条件的照片"
+                    ? "没有符合条件的照片"
                     : "这个库里没有照片"}
               </Text>
+              <If when={hasConditions(filter())}>
+                <Button testID="empty-clear" size="sm" variant="secondary" onPress={clearFilter}>
+                  清空所有条件
+                </Button>
+              </If>
             </View>
           </If>
         </View>

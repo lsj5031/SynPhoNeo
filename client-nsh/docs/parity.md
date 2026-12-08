@@ -39,7 +39,11 @@
 | 筛选：文件夹（递归） | `ChipBar.tsx` 的文件夹 chip，`folder_filter=[id]` | 已做并验证 | 选 `/2017` 后总数 = 300（真机同值，2026-12-08 复测仍是 300），列表请求带 `folder_filter`；树里点选即可叠加日期/标签；子文件夹里的照片也算在内（`test/filter.test.tsx`） |
 | 筛选：标签 | `ChipBar.tsx` 的标签 chip，`general_tag=[id]` | 已做未验证 | 选一个标签后总数变成带该标签的张数，请求带 `general_tag`；本 NAS 没有标签数据，所以这一条只在打桩数据上验证（`test/filter.test.tsx`） |
 | 筛选：相册 | `ChipBar.tsx` 的相册 chip，`album_id=[id]` | 不做（原因见下） | — |
-| 筛选：人物 / 相机 / 镜头 / 评分 / 类型 | 各自的 chip，`person` / `camera` / `lens` / `rating` / `item_type` | 未做 | 真机上 `camera` 可用（佳能 4,057 张），`person` 与 `rating` 本库无可用数据；参数已记在 `docs/api-probe.md`，下一轮可直接接 |
+| 筛选：相机 | `ChipBar.tsx` 的相机下拉，`Search.Filter list` 的 `camera` facet + `camera=[id]` | 已做并验证 | 下拉里每台相机后面是它的张数（真机 Canon EOS R6 4,057、X-T5 4,046、ILCE-7M4 3,926、NIKON D5500 4,011、Pixel 5 3,964，相加 20,004 = 照片总数）；选中后网格、月份条、时间轴一起重算，顶栏出现「相机：…」可单独清除；真机复测 `cameraId=180` → count 4,057（`test/facets.test.tsx`；数字见 `docs/api-probe.md` §10） |
+| 筛选：镜头（按相机联动） | 同上，`lens` facet；带 `camera` 再问一次由 NAS 收窄 | 已做并验证 | 选项是镜头的张数；选了相机后再打开镜头下拉，只剩这台相机用过的镜头——真机 `camera=180` 时 `lens` 只有 RF 24-70mm（4 个 → 1 个），本库的 Pixel 5 一个镜头都没有、下拉里写明「这台相机没有镜头信息」；联动靠服务端，不是客户端猜（`test/facets.test.tsx`） |
+| 筛选：类型（照片 / 视频） | `item_type` facet + `item_type=[id]` | 已做并验证 | 只有两档：照片 20,004、视频 63（`[2]`/`[3]` 都是 0，没有连拍分档）；选中后 total 真的变，真机只选视频 → 63（`test/facets.test.tsx`） |
+| 筛选：评分 | `rating=[1..5]` | 不做（响应无评分字段，无法核对结果） | 再确认一次：`rating=[1,2,3,4,5]` 返回 5 行，但每行都没有 `rating` 字段，`additional` 也不收 `rating`（报 120）。过滤成立但结果无法逐张核对，所以不做界面（见 `docs/api-probe.md` §10） |
+| 筛选：人物 | `person=[id]` | 不做（本库没有人物数据） | `Browse.Person list` 返回空数组，`person=[假 id]` 报 `120 person_policy`；没有可选项可做（见 `docs/api-probe.md` 第 2 节） |
 | 关键词搜索 | `web/src/app/TopBar.tsx` 的 `KeywordBox`，走 `Search.Search`（D3：独占，丢掉其他条件） | 已做未验证 | 输入即显示「搜索中…」，结果只发 `SYNO.Foto.Search.Search` 的 `count_item` / `list_item`；结果没有月份，时间轴隐藏；清空回到原时间线（`test/filter.test.tsx`） |
 | 顶部「约 N 项」 | `web/src/app/TopBar.tsx` 的 `CountSlot` | 已做并验证 | 首屏加载后显示「120 / 20,000 张」；筛选后数字等于筛选条件下的 count（`test/browse.test.tsx`） |
 | 灯箱：xl 大图 + 左右切 + Esc | `web/src/features/lightbox/Lightbox.tsx`，±2 预载 | 已做未验证 | 点开一张显示 `xl`；`→` 后标题变「2 / 120 · IMG_00002.jpg」，`←` 回到第一张，Esc 关闭且网格仍在（`test/browse.test.tsx`） |
