@@ -107,13 +107,14 @@ export const FACET_TYPES = [
 ] as const;
 
 /**
- * The albums `Browse.Album list` reports, in the probed shape (docs/api-probe.md §11):
+ * The albums `Browse.Album list` reports, in the probed shape (docs/api-probe.md §14):
  * a name, the NAS's own `item_count`, and a cover thumbnail with its own unit id.
+ * `firstIndex` is where this stub's album starts in the library's item list.
  */
 export const ALBUMS = [
-  { id: 8, name: "Big Fur and Little Fur", itemCount: 199, coverUnitId: 236872 },
-  { id: 7, name: "v", itemCount: 8, coverUnitId: 236873 },
-  { id: 1, name: "Z5 selected", itemCount: 779, coverUnitId: 236874 },
+  { id: 8, name: "Big Fur and Little Fur", itemCount: 199, coverUnitId: 236872, firstIndex: 0 },
+  { id: 7, name: "v", itemCount: 8, coverUnitId: 236873, firstIndex: 200 },
+  { id: 1, name: "Z5 selected", itemCount: 779, coverUnitId: 236874, firstIndex: 300 },
 ] as const;
 
 /** Which items are videos: by default every 12th from index 6, or exactly N spread out. */
@@ -594,6 +595,30 @@ export function dsmRoutes(options: StubOptions = {}) {
       }
 
       if (api === "SYNO.Foto.Browse.Item") {
+        // An album's photos: the NAS takes `album_id` as a SCALAR (docs/api-probe.md
+        // §14). The array spelling is accepted and silently ignored — the whole
+        // library comes back — so this stub ignores it the same way.
+        const albumParam = params.get("album_id");
+        const albumId = albumParam === null || albumParam === "" || albumParam.startsWith("[") ? null : albumParam;
+        if (albumId !== null) {
+          const album = ALBUMS.find((entry) => String(entry.id) === albumId);
+          const count = album === undefined ? 0 : album.itemCount;
+          if (method === "count" || method === "count_with_filter") {
+            return { body: { success: true, data: { ...browseCount.data, count } } };
+          }
+          if (method === "list" || method === "list_with_filter") {
+            const offset = Number(params.get("offset") ?? 0);
+            const limit = Number(params.get("limit") ?? 120);
+            const first = album?.firstIndex ?? 0;
+            const end = Math.min(total, first + count);
+            const from = Math.min(first + offset, end);
+            const indices = rangeOf(from, limit, end);
+            return {
+              body: { success: true, data: { list: indices.map((index) => itemRow(index, times[index], videos, durationMs)) } },
+            };
+          }
+        }
+
         const filter = parseFilter(params);
         const narrowed =
           filter.from !== undefined ||

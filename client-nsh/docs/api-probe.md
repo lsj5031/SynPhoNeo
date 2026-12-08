@@ -404,6 +404,9 @@ open('SynPhoNeo.exe','rb').read() → subsystem = 2   # 2 = IMAGE_SUBSYSTEM_WIND
 
 ## 13. 相册：列表有，相册里的照片没有（2026-12-09 复探）
 
+> **这一节 13.3 / 13.4 的结论是错的，已由 §14 纠正**：相册内容一直有接口，我们只是把
+> `album_id` 发成了 JSON 数组。相册列表（13.1）与封面（13.2）的部分仍然有效。
+
 上一轮（§2 表格）只测了 `album_id` 作为**筛选参数**被忽略，结论写成「相册维度做不了」。这一轮把相册本身
 当对象又探了一次，结论更细：**相册能列出来，列不出里面有什么**。
 
@@ -465,3 +468,92 @@ start_time, temporary_shared, type, version
 - 点进相册看照片：**做不了**——没有「列相册内容」的方法，筛选参数也被忽略。客户端因此不画假网格，
   明说原因，并给一个「在 NAS 网页版里打开」的出路。
 - 要真做相册内浏览，只能等 DSM 侧出现对应方法，或者改由网关去抓网页版接口（不在这一轮范围）。
+
+## 14. 相册内的照片：`album_id` 用标量（2026-12-08 复现，纠正 §13）
+
+### 14.1 错在哪
+
+§13 把「列不出相册内容」归因于 DSM 没有方法。真正的原因是**参数拼写**：`album_id` 必须是
+**标量**（`album_id=8`）。发成 JSON 数组 `album_id=[8]` 时 NAS 直接回 **120**（`errors.name =
+"album_id"`），`album_ids=[8]` / `album=[8]` 则回 200 但**静默忽略**（返回整库 87,733 行）。
+上一轮只看到「整库」和「103」，就写成了「不支持」。
+
+### 14.2 证据来源
+
+**我们自己的网页版没有相册内浏览**，所以没有可照抄的组件：
+
+- `web/src/App.tsx:104-112`：只有两个视图，`timeline` 与 `folder`（各一个 `RetainedView`），
+  没有 album 视图。
+- `web/src/api/client.ts:173-282`：端点只有 `/api/{facets,buckets,items,count,folders,exif,thumb,original,video}`，
+  没有相册条目端点。
+- `web/src/features/filters/ChipBar.tsx:32`：相册只是一个**筛选维度**；选中后
+  `gateway/src/officialFilter.ts:83-90`（D31）以 400 拒绝，从不发往 NAS。
+
+请求形状的证据来自**官方 Synology Photos 网页客户端**的抓包记录
+（[cirrusphotos/SYNOLOGY_PHOTOS_API.md](https://github.com/finia2NA/cirrusphotos/blob/main/docs/SYNOLOGY_PHOTOS_API.md)，
+Synology Photos 1.9.1-10928，2026-10-06，`albumsoverviewandopening.har`）：打开相册走
+`Browse.Item list` + 标量 `album_id`，不是 timeline 接口。这台机器上的复现见 14.3–14.4。
+
+### 14.3 请求（真机，2026-12-08）
+
+```
+POST {nas}/webapi/entry.cgi?_sid=<sid>
+Content-Type: application/x-www-form-urlencoded
+User-Agent: SynPhoNeo-Native
+
+api=SYNO.Foto.Browse.Item
+version=7
+method=list
+album_id=8                     ← 标量，不能是 [8]
+offset=0
+limit=2
+sort_by=takentime
+sort_direction=desc
+additional=["thumbnail","resolution","orientation","video_meta"]
+```
+
+`sort_by` / `sort_direction` / `additional` 与时间线完全一样；`additional` 至少要 `thumbnail`，
+否则行里没有 `unit_id` / `cache_key`，缩略图无从取。
+
+### 14.4 返回（HTTP 200）
+
+```json
+{"success":true,"data":{"list":[
+  {"id":237465,"filename":"IMG_20260713_133834_1.MOV","type":"video","time":1783949914,
+   "folder_id":...,"additional":{"resolution":{"width":1920,"height":1080},
+   "thumbnail":{"unit_id":237465,"cache_key":"237465_1783909236",
+                "sm":"ready","m":"ready","xl":"ready"}}}
+]}}
+```
+
+- 行字段与时间线同一套：`id` / `filename` / `type` / `time` / `folder_id` / `additional`。
+- **缩略图取 `additional.thumbnail.unit_id`（不是行 `id`）+ `cache_key`**，照 §8 拼
+  `SYNO.Foto.Thumbnail get &type=unit`。首张的 `size=xl` 实测 **HTTP 200 `image/jpeg`，599,621 B**。
+- 张数用 `method=count` + 同一个标量 `album_id`：**199**（相册行的 `item_count` 也是 199；
+  整库是 87,733）。`count_with_filter` 带 `album_id` 返回的是 107,800，不是相册数，别用。
+- 分页：`offset=195&limit=10` → 4 行（199 张的尾巴），`offset=500` → `list: []`。
+
+### 14.5 各拼写对照（v7，`Browse.Item`）
+
+| 参数 | 结果 |
+| --- | --- |
+| `album_id=8`（标量）+ `count` | 200，`count: 199` ✅ |
+| `album_id=8`（标量）+ `list` | 200，只回相册里的行 ✅ |
+| `album_id=[8]` | **120**，`errors.name = "album_id"` |
+| `album_ids=[8]` | 200，整库（静默忽略） |
+| `album=[8]` | 200，整库（静默忽略） |
+| `Browse.Album/NormalAlbum/ConditionAlbum list_item` v1–v5 | **103**，方法不存在（`Album` 的 maxVersion 就是 5） |
+| `Browse.Album get` + `additional=["item"]` | 120，这个 additional 不被接受 |
+| `GET /photo/`、`/photo/webapi/entry.cgi` | 404 / 403（nginx）——这台 NAS 的网页版不在这个路径，抓不到它的 bundle |
+
+### 14.6 差异与没做的
+
+- **排序**：客户端固定 `takentime desc`；相册行自带 `sort_by` / `sort_direction`（现在都是
+  `"default"`），没读，所以相册内自定义排序不会跟官方一致。
+- **封面**：仍是 `type=unit` 取相册行的 `additional.thumbnail`（§13.2；`type=album` 是 404）。
+- **密码 / 共享相册**：相册行有 `passphrase`、`shared`、`temporary_shared` 字段。官方 API
+  文档说共享相册要带 `passphrase`；这台机器上 3 个相册都是 `shared: false`、`passphrase: ""`，
+  **没有验证过**，客户端也不读、不存这个字段。
+- **条件相册**：库里没有实例，`list_item` 也不存在，未验证。
+- **相册内没有月份分组、轴与筛选**：这一版只做网格（缩略图、滚动加载、灯箱复用 `xl` 与缩放）。
+- **`web/` 与 gateway 没改**：D31 仍然按 400 拒绝 `albumIds`，本轮只改 nsh 客户端。

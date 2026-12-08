@@ -534,11 +534,9 @@ export class SynologyPhotos {
   }
 
   /**
-   * The albums `Browse.Album list` reports. Probed 2026-12-08 (docs/api-probe.md §11):
-   * the list is there — name, `item_count` and a cover thumbnail — but **no method
-   * lists what is inside an album** on this DSM build (`list_item` answers 103, and
-   * `Browse.Item` silently ignores `album_id` / `album` / `album_filter`), so an album
-   * is a label and a cover here, not a way into its photos.
+   * The albums `Browse.Album list` reports. Probed 2026-12-08 (docs/api-probe.md §14):
+   * name, the NAS's own `item_count`, and a cover thumbnail shaped exactly like a
+   * photo's. What is inside one is `albumPage` below.
    */
   async albums(): Promise<AlbumNode[]> {
     const data = (await this.request("SYNO.Foto.Browse.Album", ALBUM_VERSION, "list", {
@@ -568,6 +566,28 @@ export class SynologyPhotos {
       });
     }
     return out;
+  }
+
+  /**
+   * One page of an album's photos. Probed 2026-12-08 (docs/api-probe.md §14): the
+   * same `Browse.Item list` the timeline uses, with `album_id` as a **scalar**. The
+   * array spelling (`album_id=[8]`) is accepted and silently ignored — it answers the
+   * whole library, which is exactly what made an earlier round call this impossible;
+   * `count` with the scalar answers the album's own `item_count` (199 of 87,733).
+   */
+  async albumPage(albumId: number, offset: number, limit: number): Promise<PhotoItem[]> {
+    const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, "list", {
+      album_id: String(albumId),
+      offset: String(offset),
+      limit: String(limit),
+      sort_by: "takentime",
+      sort_direction: "desc",
+      additional: JSON.stringify(PAGE_ADDITIONAL),
+    })) as { list?: unknown } | null;
+
+    const list = (data ?? {}).list;
+    if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的相册内容格式不对");
+    return list.map(mapRow);
   }
 
   /** General tags, for the tag filter. Empty on a library nobody tagged. */

@@ -259,9 +259,19 @@ export function Library(props: {
   const albumsLoading = signal(false);
   const albumsLoaded = signal(false);
   const albumError = signal("");
-  /** The album whose detail is open; this DSM cannot list what is inside one. */
+  /** The album whose detail is open; its photos are listed under it. */
   const albumOpen = signal<number | null>(null);
   const albumWebError = signal("");
+  /** The open album's photos, in the order the NAS lists them (newest first). */
+  const albumPhotos = signal<PhotoItem[]>([]);
+  /** What the album holds: its row's `item_count`, the NAS's own number. */
+  const albumTotal = signal(0);
+  const albumPhotosBusy = signal(false);
+  const albumPhotosError = signal("");
+  /** The lightbox was opened from an album grid rather than the timeline. */
+  const viewerFromAlbum = signal(false);
+  /** Numbers each album request, so a page for an album no longer open is dropped. */
+  let albumRequest = 0;
   /** The lightbox's zoom: 1 shows the photo whole, up to MAX_ZOOM. */
   const viewerZoom = signal(1);
   /** Why the `<Image>` itself refused the source (no cache, a dead URL). */
@@ -501,6 +511,17 @@ export function Library(props: {
   const openAlbum = computed(() => {
     const id = albumOpen();
     return id === null ? undefined : albums().find((album) => album.id === id);
+  });
+
+  /** The open album's grid, as wide as the timeline's: rows of loaded photos. */
+  const albumRows = computed(() => {
+    const list = albumPhotos();
+    const per = Math.max(1, columns());
+    const out: Array<Array<{ item: PhotoItem; index: number }>> = [];
+    for (let at = 0; at < list.length; at += per) {
+      out.push(list.slice(at, at + per).map((item, offset) => ({ item, index: at + offset })));
+    }
+    return out;
   });
 
   /** One chip per active condition; each clears only its own. */
@@ -851,14 +872,14 @@ export function Library(props: {
     const index = viewer();
     if (index === null) return;
     const next = index + delta;
-    if (next < 0 || next >= total()) return;
+    if (next < 0 || next >= viewerTotal()) return;
     viewer.set(next);
-    ensureItems(next - 2, next + 2);
+    ensureViewerItems(next);
 
     // The neighbours go through the cache too: a revisit asks the NAS for nothing.
     const neighbours: PhotoItem[] = [];
     for (const look of [next + 1, next - 1]) {
-      const item = itemAt(look);
+      const item = viewerItemAt(look);
       if (item !== undefined) neighbours.push(item);
     }
     props.thumbs?.want(neighbours, "m");
@@ -897,16 +918,41 @@ export function Library(props: {
     scrollRef?.scrollTo({ y, animated: false });
   }
 
+  /**
+   * The lightbox's photo: the album's own list when it was opened from an album
+   * grid, the timeline's pages otherwise. One index, two sources — so stepping,
+   * zoom, EXIF and the original all stay the code that was already proven.
+   */
+  function viewerItemAt(index: number): PhotoItem | undefined {
+    if (viewerFromAlbum()) return albumPhotos()[index];
+    return itemAt(index);
+  }
+  /** How many photos the lightbox can step through. */
+  const viewerTotal = computed(() =>
+    viewerFromAlbum() ? Math.max(albumTotal(), albumPhotos().length) : total(),
+  );
+  /** How many of those are on hand (an album arrives a page at a time). */
+  const viewerLoaded = computed(() => (viewerFromAlbum() ? albumPhotos().length : loadedCount()));
+
+  /** Keeps the photos beside the lightbox's own on hand: a page either way. */
+  function ensureViewerItems(index: number) {
+    if (viewerFromAlbum()) {
+      if (index >= albumPhotos().length) void loadAlbumPhotos(index);
+      return;
+    }
+    ensureItems(index - 2, index + 2);
+  }
+
   const viewerLabel = computed(() => {
     const index = viewer();
     if (index === null) return "";
-    const item = itemAt(index);
-    const count = formatCount(loadedCount());
+    const item = viewerItemAt(index);
+    const count = formatCount(viewerLoaded());
     return item === undefined ? `${index + 1} / ${count}` : `${index + 1} / ${count} · ${item.filename}`;
   });
   const viewerItem = computed(() => {
     const index = viewer();
-    return index === null ? undefined : itemAt(index);
+    return index === null ? undefined : viewerItemAt(index);
   });
   /** Only a video row plays here; a live photo still opens as its still. */
   const viewerIsVideo = computed(() => viewerItem()?.type === "video");
@@ -1016,7 +1062,7 @@ export function Library(props: {
   /** The pixel size the row reported, for the EXIF line's last field. */
   const viewerSize = computed(() => {
     const index = viewer();
-    const item = index === null ? undefined : itemAt(index);
+    const item = index === null ? undefined : viewerItemAt(index);
     if (item?.width === undefined || item.height === undefined) return undefined;
     return { width: item.width, height: item.height };
   });
@@ -1222,18 +1268,23 @@ export function Library(props: {
   effect(() => {
     const index = viewer();
     if (index === null) return;
-    const item = itemAt(index);
+    const item = viewerItemAt(index);
     if (item === undefined) return;
-    ensureItems(index - 2, index + 2);
+    ensureViewerItems(index);
     const source = props.thumbs;
     if (source === undefined) return;
     source.want([item], "xl", 0);
     const near: PhotoItem[] = [];
     for (const at of [index + 1, index - 1]) {
-      const other = itemAt(at);
+      const other = viewerItemAt(at);
       if (other !== undefined) near.push(other);
     }
     if (near.length > 0) source.want(near, "xl", 1);
+  });
+
+  // Closing the lightbox leaves the album grid it came from: the scope goes with it.
+  effect(() => {
+    if (viewer() === null && viewerFromAlbum()) viewerFromAlbum.set(false);
   });
 
   // A newly opened photo starts at 1:1 and without the last one's error.
@@ -1287,7 +1338,7 @@ export function Library(props: {
 
   async function openOriginal() {
     const index = viewer();
-    const item = index === null ? undefined : itemAt(index);
+    const item = index === null ? undefined : viewerItemAt(index);
     if (item === undefined) return;
     originalError.set("");
     try {
@@ -1562,6 +1613,11 @@ export function Library(props: {
     albumError.set("");
     albumOpen.set(null);
     albumWebError.set("");
+    albumPhotos.set([]);
+    albumTotal.set(0);
+    albumPhotosError.set("");
+    albumRequest += 1;
+    viewerFromAlbum.set(false);
     facetCachedAt.set(0);
     facetSort.set("count");
     facetQuery.set("");
@@ -1755,6 +1811,72 @@ export function Library(props: {
     }
   }
 
+  /**
+   * Opens an album on its own grid. The count comes from the album's row (the NAS
+   * counted it), the photos from `Browse.Item list` with a scalar `album_id` — the
+   * request docs/api-probe.md §14 records, and the only spelling this DSM honours.
+   */
+  async function openAlbumAt(id: number) {
+    albumOpen.set(id);
+    albumPhotos.set([]);
+    albumPhotosError.set("");
+    albumTotal.set(albums().find((album) => album.id === id)?.itemCount ?? 0);
+    viewerFromAlbum.set(false);
+    viewer.set(null);
+    await loadAlbumPhotos(0);
+  }
+
+  /**
+   * One page of the open album, appended in order. A page already on the wire holds
+   * the next one back, so a fast scroll asks the NAS once per page, never twice.
+   */
+  async function loadAlbumPhotos(offset: number) {
+    const album = albumOpen();
+    if (album === null || albumPhotosBusy()) return;
+    if (offset < albumPhotos().length) return;
+    if (albumPhotos().length >= albumTotal() && offset > 0) return;
+    albumPhotosBusy.set(true);
+    albumPhotosError.set("");
+    const request = ++albumRequest;
+    let more = false;
+    try {
+      const page = await props.client().albumPage(album, offset, pageSize());
+      if (request !== albumRequest) return;
+      albumPhotos.update((list) => [...list, ...page]);
+      if (page.length > 0) props.thumbs?.want(page, "m", 0);
+      // A short page is the album's end, whatever the row's count said.
+      if (page.length < pageSize()) albumTotal.set(albumPhotos().length);
+      // A window taller than one page would otherwise sit on empty space.
+      const rowsNow = Math.ceil(albumPhotos().length / Math.max(1, columns()));
+      more =
+        page.length > 0 &&
+        albumPhotos().length < albumTotal() &&
+        rowsNow * (tileSize() + GAP) < (viewHeight() > 0 ? viewHeight() : 600);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        props.onSessionExpired();
+        return;
+      }
+      if (request !== albumRequest) return;
+      albumPhotosError.set(messageOf(error));
+      console.error(`[albums] ${messageOf(error)}`);
+    } finally {
+      if (request === albumRequest) {
+        albumPhotosBusy.set(false);
+        if (more) void loadAlbumPhotos(albumPhotos().length);
+      }
+    }
+  }
+
+  /** The album grid asks for the next page before its last row is reached. */
+  function onAlbumScroll(event: { offset: { y: number }; size: { height: number } }) {
+    if (albumPhotos().length >= albumTotal()) return;
+    const rowsCount = Math.ceil(albumPhotos().length / Math.max(1, columns()));
+    const content = rowsCount * (tileSize() + GAP) + 2 * PAD;
+    if (event.offset.y + event.size.height < content - tileSize() * 2) return;
+    void loadAlbumPhotos(albumPhotos().length);
+  }
+
   /** The way into an album this build cannot list: the NAS's own web UI. */
   async function openAlbumWeb() {
     albumWebError.set("");
@@ -1854,7 +1976,7 @@ export function Library(props: {
       originalError.set("");
       return;
     }
-    const item = itemAt(index);
+    const item = viewerItemAt(index);
     if (item === undefined) return;
     void (async () => {
       try {
@@ -2450,7 +2572,7 @@ export function Library(props: {
                     <Pressable
                       testID={`album-${album.id}`}
                       label={album.name}
-                      onPress={() => albumOpen.set(album.id)}
+                      onPress={() => void openAlbumAt(album.id)}
                       style={{ width: 196, gap: 6, padding: 6, borderRadius: 8 }}
                     >
                       <Image
@@ -2459,9 +2581,21 @@ export function Library(props: {
                         fadeDuration={120}
                         style={{ width: 184, height: 184, borderRadius: 6, objectFit: "cover" }}
                       />
-                      <Text testID={`album-name-${album.id}`} class="text-foreground" style={type("body", { fontWeight: 600 })}>
-                        {album.name}
-                      </Text>
+                      <View
+                        tooltip={
+                          <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                            <Text style={{ color: colors.background, fontSize: 12 }}>{album.name}</Text>
+                          </Tooltip>
+                        }
+                      >
+                        <Text
+                          testID={`album-name-${album.id}`}
+                          class="text-foreground"
+                          style={type("body", { fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" })}
+                        >
+                          {album.name}
+                        </Text>
+                      </View>
                       <Text class="text-muted-foreground" style={type("muted")}>
                         {formatCount(album.itemCount)} 张
                       </Text>
@@ -2497,12 +2631,14 @@ export function Library(props: {
             </If>
 
             <If when={albumOpen() !== null}>
-              <Scroll testID="album-detail" style={{ flex: 1 }}>
-                <View style={{ padding: PAD, gap: 10 }}>
+              <View testID="album-detail" style={{ flex: 1 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: PAD, paddingBottom: 8 }}>
                   <Button testID="album-back" size="sm" variant="secondary" onPress={() => albumOpen.set(null)}>
                     ← 所有相册
                   </Button>
+                  {/* A long name is cut in the middle and shown whole on hover (rule 7). */}
                   <View
+                    style={{ flex: 1 }}
                     tooltip={
                       <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
                         <Text style={{ color: colors.background, fontSize: 12 }}>{openAlbum()?.name ?? ""}</Text>
@@ -2513,24 +2649,93 @@ export function Library(props: {
                       {openAlbum()?.name ?? ""}
                     </Text>
                   </View>
-                  <Text class="text-muted-foreground" style={type("body")}>
-                    {`${formatCount(openAlbum()?.itemCount ?? 0)} 张`}
+                  <Text testID="album-count" class="text-muted-foreground" style={type("body")}>
+                    {`${formatCount(albumTotal())} 张`}
                   </Text>
-                  {/* Said plainly: this build of Photos has no method for an album's
-                      items (docs/api-probe.md §11), so there is no grid to open. */}
-                  <Text testID="album-note" class="text-muted-foreground" style={type("body")}>
-                    这台 DSM 不提供「列出相册内照片」的接口（Album list_item 返回 103，Browse.Item 忽略 album_id），所以这里只能列出相册本身。相册里的照片请在 NAS 的网页版里看。
-                  </Text>
+                </View>
+
+                {/* One notice, one place, one next step (rule 7). */}
+                <If when={albumPhotosError() !== ""}>
+                  <Notice
+                    testID="album-photos-error"
+                    tone="error"
+                    title="相册里的照片读不到"
+                    detail={albumPhotosError()}
+                    action={{
+                      label: "重试",
+                      testID: "album-photos-retry",
+                      onPress: () => {
+                        albumPhotos.set([]);
+                        albumTotal.set(openAlbum()?.itemCount ?? albumTotal());
+                        void loadAlbumPhotos(0);
+                      },
+                    }}
+                    style={{ padding: PAD }}
+                  />
+                </If>
+                <If when={albumPhotosBusy() && albumPhotos().length === 0 && albumPhotosError() === ""}>
+                  <Notice
+                    testID="album-photos-loading"
+                    tone="loading"
+                    title="正在读相册里的照片…"
+                    detail={`${formatCount(albumTotal())} 张会一页一页回来。`}
+                    style={{ padding: PAD }}
+                  />
+                </If>
+                <If when={!albumPhotosBusy() && albumTotal() === 0 && albumPhotosError() === ""}>
+                  <Notice
+                    testID="album-photos-empty"
+                    title="这个相册是空的"
+                    detail="往相册里加几张照片，回来按重试。"
+                    action={{ label: "重试", testID: "album-photos-retry", onPress: () => void loadAlbumPhotos(0) }}
+                    style={{ padding: PAD }}
+                  />
+                </If>
+
+                {/* The album's own grid: its photos, the same tiles and the same
+                    lightbox as the timeline, a page at a time as it scrolls. */}
+                <Scroll
+                  testID="album-photos"
+                  style={{ flex: 1 }}
+                  wheelLineHeight={wheelLineHeight(tileSize(), viewHeight())}
+                  onScroll={onAlbumScroll}
+                >
+                  <View style={{ padding: PAD, paddingTop: 0, gap: GAP }}>
+                    {albumRows().map((row) => {
+                      const cells = row.map((cell) => (
+                        <Tile
+                          item={cell.item}
+                          index={cell.index}
+                          src={thumbSrc(cell.item, "m")}
+                          onOpen={(at) => {
+                            viewerFromAlbum.set(true);
+                            viewer.set(at);
+                          }}
+                          onFirstImage={() => undefined}
+                        />
+                      ));
+                      for (let fill = row.length; fill < columns(); fill++) {
+                        cells.push(<View style={{ flex: 1 }} />);
+                      }
+                      return (
+                        <View style={{ flexDirection: "row", gap: GAP, height: tileSize() }}>{cells}</View>
+                      );
+                    })}
+                  </View>
+                </Scroll>
+
+                {/* The way out of a broken grid, kept small: the NAS's own page. */}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}>
                   <Button testID="album-web" size="sm" variant="secondary" onPress={() => void openAlbumWeb()}>
                     在 NAS 网页版里打开
                   </Button>
                   <If when={albumWebError() !== ""}>
-                    <Text testID="album-web-error" class="text-destructive" style={type("body")}>
+                    <Text testID="album-web-error" class="text-destructive" style={type("muted")}>
                       {albumWebError()}
                     </Text>
                   </If>
                 </View>
-              </Scroll>
+              </View>
             </If>
           </If>
           </View>

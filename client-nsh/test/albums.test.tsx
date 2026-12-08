@@ -1,13 +1,13 @@
-// 相册: what the NAS reports, and what this DSM cannot do.
+// 相册: the list, the grid inside one, and the lightbox that steps through it.
 //
-// Probed 2026-12-08 (docs/api-probe.md §11): `Browse.Album list` answers with the
-// albums — a name, the NAS's own `item_count` and a cover thumbnail — and no method
-// lists an album's photos (`Album list_item` → 103 at every version; `Browse.Item`
-// silently ignores `album_id` / `album` / `album_filter`). The view therefore lists
-// the albums and says so, instead of drawing an empty grid over a dead end.
+// Probed 2026-12-08 (docs/api-probe.md §14): `Browse.Item list` with `album_id` as a
+// SCALAR answers the album's photos, and `count` answers exactly its `item_count`
+// (199 of 87,733). The array spelling this client used to send (`album_id=[8]`) is
+// accepted and silently ignored — it answers the whole library, which is what an
+// earlier round (and D31) mistook for "this DSM cannot list an album".
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
-import { ALBUMS, dsmRoutes } from "./fixtures/dsm";
+import { ALBUMS, dsmRoutes, paramOf } from "./fixtures/dsm";
 
 async function signIn() {
   const app = await open("../FixtureApp.tsx", {
@@ -43,25 +43,58 @@ test("the 相册 view lists every album with its count and its cover", async () 
   expect(app.shows("id:album-grid")).toBe(false);
 });
 
-test("an album opens on what it holds, and on the honest reason there is no grid", async () => {
+test("an album opens on its own grid, and a tile opens the lightbox", async () => {
   const app = await signIn();
 
   await app.press("id:view-albums");
   await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
   await app.press(`id:album-${ALBUMS[0].id}`);
 
-  await app.waitFor("id:album-note", { timeout: 10_000 });
+  await app.waitFor("id:album-photos", { timeout: 10_000 });
+  await app.waitUntil(() => app.shows("id:tile"), { timeout: 15_000 });
+
+  // The title keeps the name and the NAS's count; the photos are the album's own.
   expect(app.texts()).toContain(ALBUMS[0].name);
   expect(app.texts()).toContain("199 张");
-  // The sentence names the probe's finding, not a guess.
-  expect(app.texts().some((text) => text.includes("Album list_item 返回 103"))).toBe(true);
+  // The scalar spelling is what the NAS honours (an array would answer the library).
+  expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "album_id")).toBe("8");
 
-  // The way out of a dead end: the NAS's own web UI.
-  await app.press("id:album-web");
-  const opened = app.openedUrls();
-  expect(opened).toHaveLength(1);
-  expect(opened[0]).toContain("/photo/");
+  // A tile opens the same lightbox the timeline uses, with the album's photos
+  // behind it: no count from the rest of the library leaks in.
+  await app.press("id:tile >> nth=0");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("IMG_00001.jpg")), { timeout: 10_000 });
+  await app.waitUntil(() => app.texts().some((text) => /^1 \/ \d+ · IMG_00001\.jpg$/.test(text)), {
+    timeout: 10_000,
+  });
+  expect(app.texts().some((text) => text.includes("20,000"))).toBe(false);
 
-  await app.press("id:album-back");
-  await app.waitFor("id:album-grid", { timeout: 10_000 });
+  await app.keyboard.press("right");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("IMG_00002.jpg")), { timeout: 10_000 });
+
+  // Esc leaves the lightbox on the album's grid, not on the album list.
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("Esc 退出")));
+  expect(app.shows("id:album-photos")).toBe(true);
+});
+
+test("scrolling the album grid asks for its next page", async () => {
+  const app = await signIn();
+
+  const albumOffsets = () =>
+    app
+      .requests()
+      .filter((request) => (request.body ?? "").includes("SYNO.Foto.Browse.Item"))
+      .filter((request) => (request.body ?? "").includes("album_id=8"))
+      .filter((request) => (request.body ?? "").includes("method=list"))
+      .map((request) => Number(new URLSearchParams(request.body ?? "").get("offset") ?? -1));
+
+  await app.press("id:view-albums");
+  await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
+  await app.press(`id:album-${ALBUMS[0].id}`);
+  await app.waitFor("id:album-photos", { timeout: 10_000 });
+  await app.waitUntil(() => albumOffsets().includes(0), { timeout: 15_000 });
+
+  await app.scroll("id:album-photos", 2600);
+  await app.waitUntil(() => albumOffsets().includes(120), { timeout: 10_000 });
+  expect(albumOffsets()).toEqual([0, 120]);
 });

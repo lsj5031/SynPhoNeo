@@ -35,6 +35,26 @@ test("login, code screen, grid and viewer", async () => {
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
   await app.screenshot("docs/screenshots/grid.png");
 
+  // 相册：列表、相册里的真网格、以及同一盏灯箱。
+  await app.press("id:view-albums");
+  await app.waitFor("id:album-8", { timeout: 10_000 });
+  await app.screenshot("docs/screenshots/album-list.png");
+  await app.press("id:album-8");
+  await app.waitFor("id:album-photos", { timeout: 10_000 });
+  await app.waitUntil(() => app.shows("id:tile"), { timeout: 15_000 });
+  // The tiles exist before their bytes do: a screenshot taken now would be empty boxes.
+  await app.waitFor("id:tile-image", { timeout: 15_000 });
+  await app.wait(1200);
+  await app.screenshot("docs/screenshots/album-grid.png");
+  await app.press("id:tile >> nth=0");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("IMG_00001.jpg")), { timeout: 10_000 });
+  await app.waitFor("id:viewer-image", { timeout: 15_000 });
+  await app.wait(600);
+  await app.screenshot("docs/screenshots/album-grid-viewer.png");
+  await app.keyboard.press("escape");
+  await app.press("id:view-timeline");
+  await app.waitFor("id:photo-grid", { timeout: 10_000 });
+
   // The month bar, the toolbar icons and a filter panel's Chinese (type names and
   // counts) in one frame: what the fonts have to keep readable.
   await app.press("id:type-toggle");
