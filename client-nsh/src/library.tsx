@@ -268,8 +268,11 @@ export function Library(props: {
   const albumTotal = signal(0);
   const albumPhotosBusy = signal(false);
   const albumPhotosError = signal("");
-  /** The lightbox was opened from an album grid rather than the timeline. */
-  const viewerFromAlbum = signal(false);
+  /**
+   * The list the lightbox steps through: the album grid that opened it, or the
+   * timeline. The opener says which, and only the opener changes it.
+   */
+  const viewerScope = signal<"timeline" | "album">("timeline");
   /** Numbers each album request, so a page for an album no longer open is dropped. */
   let albumRequest = 0;
   /** The lightbox's zoom: 1 shows the photo whole, up to MAX_ZOOM. */
@@ -823,6 +826,7 @@ export function Library(props: {
   function openSelected() {
     const index = selected();
     if (index < 0 || index >= total()) return;
+    viewerScope.set("timeline");
     viewer.set(index);
   }
 
@@ -924,19 +928,19 @@ export function Library(props: {
    * zoom, EXIF and the original all stay the code that was already proven.
    */
   function viewerItemAt(index: number): PhotoItem | undefined {
-    if (viewerFromAlbum()) return albumPhotos()[index];
+    if (viewerScope() === "album") return albumPhotos()[index];
     return itemAt(index);
   }
   /** How many photos the lightbox can step through. */
   const viewerTotal = computed(() =>
-    viewerFromAlbum() ? Math.max(albumTotal(), albumPhotos().length) : total(),
+    viewerScope() === "album" ? Math.max(albumTotal(), albumPhotos().length) : total(),
   );
   /** How many of those are on hand (an album arrives a page at a time). */
-  const viewerLoaded = computed(() => (viewerFromAlbum() ? albumPhotos().length : loadedCount()));
+  const viewerLoaded = computed(() => (viewerScope() === "album" ? albumPhotos().length : loadedCount()));
 
   /** Keeps the photos beside the lightbox's own on hand: a page either way. */
   function ensureViewerItems(index: number) {
-    if (viewerFromAlbum()) {
+    if (viewerScope() === "album") {
       if (index >= albumPhotos().length) void loadAlbumPhotos(index);
       return;
     }
@@ -1299,11 +1303,6 @@ export function Library(props: {
     if (near.length > 0) source.want(near, "xl", 1);
   });
 
-  // Closing the lightbox leaves the album grid it came from: the scope goes with it.
-  effect(() => {
-    if (viewer() === null && viewerFromAlbum()) viewerFromAlbum.set(false);
-  });
-
   // A newly opened photo starts at 1:1 and without the last one's error.
   effect(() => {
     const index = viewer();
@@ -1646,7 +1645,7 @@ export function Library(props: {
     albumTotal.set(0);
     albumPhotosError.set("");
     albumRequest += 1;
-    viewerFromAlbum.set(false);
+    viewerScope.set("timeline");
     facetCachedAt.set(0);
     facetSort.set("count");
     facetQuery.set("");
@@ -1850,9 +1849,21 @@ export function Library(props: {
     albumPhotos.set([]);
     albumPhotosError.set("");
     albumTotal.set(albums().find((album) => album.id === id)?.itemCount ?? 0);
-    viewerFromAlbum.set(false);
+    viewerScope.set("timeline");
     viewer.set(null);
     await loadAlbumPhotos(0);
+  }
+
+  /**
+   * Opens the lightbox on the album photo with this `unit_id`, wherever it sits in
+   * the album's list: a tile's place in a row is not what names a photo, and it is
+   * the one thing that stays right when a page lands while the user is pressing.
+   */
+  function openAlbumViewer(unitId: number) {
+    const at = albumPhotos().findIndex((photo) => photo.unitId === unitId);
+    if (at < 0) return;
+    viewerScope.set("album");
+    viewer.set(at);
   }
 
   /**
@@ -2759,10 +2770,7 @@ export function Library(props: {
                           item={cell.item}
                           index={cell.index}
                           src={thumbSrc(cell.item, "m")}
-                          onOpen={(at) => {
-                            viewerFromAlbum.set(true);
-                            viewer.set(at);
-                          }}
+                          onOpen={() => openAlbumViewer(cell.item.unitId)}
                           onFirstImage={() => undefined}
                         />
                       ));
@@ -2823,6 +2831,7 @@ export function Library(props: {
                       selected={selected() === at}
                       onOpen={(openAt) => {
                         selected.set(openAt);
+                        viewerScope.set("timeline");
                         viewer.set(openAt);
                       }}
                       onFirstImage={markFirstImage}
