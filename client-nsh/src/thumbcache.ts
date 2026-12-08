@@ -190,6 +190,10 @@ export interface ThumbStats {
   written: number;
   evicted: number;
   dropped: number;
+  /** Requests waiting for a slot (filled in by the service that owns the queue). */
+  pending?: number;
+  active?: number;
+  peakActive?: number;
 }
 
 export class ThumbCache {

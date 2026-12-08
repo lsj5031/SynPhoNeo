@@ -28,6 +28,7 @@ import { formatCount, messageOf, startedAt } from "./shared";
 import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem, type ThumbSize } from "./synology";
 import type { ThumbService } from "./thumbs";
 import {
+  bucketsOfItems,
   buildRows,
   clamp01,
   firstPhotoRowOfSection,
@@ -77,6 +78,7 @@ function Tile(props: {
     >
       <If when={props.src !== ""}>
         <Image
+          testID="tile-image"
           src={props.src}
           fadeDuration={120}
           onLoad={props.onFirstImage}
@@ -133,6 +135,9 @@ export function Library(props: {
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** The photo the grid must keep at the top across a density change. */
   let pendingAnchor: number | null = null;
+  /** The first load runs before the NAS's months are known: it may paint early. */
+  let firstLoadPending = false;
+  let provisionalPainted = false;
   /** The view a restart asked for, applied once its rows exist. */
   let pendingRestore: RememberedView | null = null;
   const gridWidth = signal(1200);
@@ -374,10 +379,10 @@ export function Library(props: {
     return source.url(item, size);
   }
 
-  /** The rows on screen (and a screen ahead): load and protect their thumbnails. */
-  function collectVisible(): PhotoItem[] {
+  /** Every loaded photo in these rows, in grid order. */
+  function itemsOfRows(entries: Array<{ row: TimelineRow }>): PhotoItem[] {
     const items: PhotoItem[] = [];
-    for (const entry of windowRows()) {
+    for (const entry of entries) {
       if (entry.row.kind !== "photos") continue;
       for (let at = entry.row.from; at < entry.row.from + entry.row.count; at++) {
         const item = itemAt(at);
@@ -385,6 +390,22 @@ export function Library(props: {
       }
     }
     return items;
+  }
+
+  /** The rows fully inside the viewport: these are asked for first. */
+  function visibleRows(): Array<{ row: TimelineRow; index: number }> {
+    const all = rows();
+    const begins = starts();
+    if (all.length === 0) return [];
+    const first = Math.max(0, Math.min(windowStart(), all.length - 1));
+    const viewport = viewHeight() > 0 ? viewHeight() : tileSize() * 5;
+    const last = Math.min(all.length - 1, rowAtOffset(begins, (begins[first] ?? 0) + viewport));
+    return all.slice(first, last + 1).map((row, offset) => ({ row, index: first + offset }));
+  }
+
+  /** Everything the window keeps: the viewport plus its overscan. */
+  function collectVisible(): PhotoItem[] {
+    return itemsOfRows(windowRows());
   }
 
   async function clearCache() {
@@ -429,7 +450,21 @@ export function Library(props: {
         sticky.set("搜索结果");
         console.log(`[filter] keyword → ${count} 条 · ${Date.now() - startedAt}ms`);
       } else {
-        const [count, buckets] = await Promise.all([client.count(next), client.buckets(next)]);
+        // The months are what a cold NAS is slow at (7.5 s on 2026-12-08): ask for
+        // them and for the first page at the same time, and let the grid draw the
+        // photos it has while it waits.
+        if (firstLoadPending) ensureItems(0, pageSize() - 1);
+        const [count, buckets] = await Promise.all([
+          client.count(next).then((value) => {
+            console.log(`[perf] count ${Date.now() - startedAt}ms=${value}`);
+            return value;
+          }),
+          client.buckets(next).then((value) => {
+            console.log(`[perf] months ${Date.now() - startedAt}ms=${value.length}`);
+            return value;
+          }),
+        ]);
+        const anchor = rows().length > 0 ? topPhotoIndex() : null;
         total.set(count);
         const dated = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
         const unknown = Math.max(0, count - dated);
@@ -437,6 +472,9 @@ export function Library(props: {
           `[perf] timeline ${Date.now() - startedAt}ms total=${count} months=${buckets.length} undated=${unknown}`,
         );
         applySections(buckets, unknown);
+        // What was painted from the provisional months keeps its photo at the top.
+        if (anchor !== null) pendingAnchor = anchor;
+        firstLoadPending = false;
       }
       ensureItems(0, pageSize() - 1);
     } catch (error) {
@@ -519,6 +557,8 @@ export function Library(props: {
     scheduleSave();
   }
 
+  /** Keeps the photo at the top anchored across a rebuild. */
+
   async function openOriginal() {
     const index = viewer();
     const item = index === null ? undefined : itemAt(index);
@@ -576,8 +616,25 @@ export function Library(props: {
     keywordDraft.set("");
     fromDraft.set("");
     toDraft.set("");
+    firstLoadPending = true;
+    provisionalPainted = false;
     void loadPickerOptions();
     void bootstrap();
+  });
+
+  // A cold NAS takes seconds to report the months; the first page is enough to
+  // draw. Group its photos by month, paint them, and swap the real sections in
+  // when they land — never a blank grid while the NAS thinks.
+  effect(() => {
+    const first = pages()[0];
+    if (!firstLoadPending || provisionalPainted || first === undefined || first.length === 0) return;
+    if (keywordMode() || sections().length > 0) return;
+    const buckets = bucketsOfItems(first);
+    if (buckets.length === 0) return;
+    provisionalPainted = true;
+    applySections(buckets, 0);
+    total.set(Math.max(total(), first.length));
+    console.log(`[perf] provisional ${Date.now() - startedAt}ms items=${first.length} months=${buckets.length}`);
   });
 
   /** First load: come back to the last view when there is one, else to the top. */
@@ -620,20 +677,18 @@ export function Library(props: {
     const nextRows = buildRows(current, columnsNow);
     const begins = rowStarts(nextRows, tileSize());
     const changedColumns = builtColumns !== -1 && builtColumns !== columnsNow;
-    const anchor = changedColumns ? pendingAnchor : null;
+    // A density change or the provisional → real section swap: the photo that was
+    // at the top stays at the top (within a row).
+    const anchor = pendingAnchor;
     builtColumns = columnsNow;
     pendingAnchor = null;
     rows.set(nextRows);
     starts.set(begins);
-    if (changedColumns) {
-      // A density change keeps the photo that was at the top at the top.
-      const target =
-        anchor === null
-          ? 0
-          : restoreRow(nextRows, current, { year: 0, month: 0, itemIndex: anchor }, total()).row;
+    if (anchor !== null) {
+      const target = restoreRow(nextRows, current, { year: 0, month: 0, itemIndex: anchor }, total()).row;
       windowStart.set(target);
       scrollRef?.scrollTo({ y: begins[target] ?? 0, animated: false });
-      console.log(`[density] anchor=${anchor} row=${target}`);
+      console.log(`[grid] anchor=${anchor} row=${target}${changedColumns ? " (density)" : ""}`);
     }
   });
 
@@ -664,14 +719,17 @@ export function Library(props: {
     })();
   });
 
-  // Everything on screen (and a screen ahead) is wanted and protected together:
-  // the LRU may not evict the tiles the user is looking at.
+  // The viewport goes first, the overscan after it, and the LRU may not evict
+  // either; a prefetch the screen scrolled away from is dropped from the queue.
   effect(() => {
     const source = props.thumbs;
     if (source === undefined) return;
-    const items = collectVisible();
-    source.protect(items, "m");
-    source.want(items, "m");
+    const visible = itemsOfRows(visibleRows());
+    const ahead = collectVisible();
+    source.protect(visible, "m");
+    source.retain(ahead, "m");
+    source.want(visible, "m", 0);
+    source.want(ahead, "m", 1);
   });
 
   // EXIF for the lightbox: fetched when a photo opens, dropped when it closes.

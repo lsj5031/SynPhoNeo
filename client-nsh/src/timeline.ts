@@ -118,6 +118,26 @@ export function rowHeight(row: TimelineRow, tileSize: number): number {
   return row.kind === "header" ? HEADER_HEIGHT : tileSize + ROW_GAP;
 }
 
+/**
+ * Month buckets from a page of photos, for a grid drawn before the NAS reports
+ * them: the first page of 120 already belongs to a few months. Local time, and
+ * only these photos — the real buckets replace them when they arrive.
+ */
+export function bucketsOfItems(items: readonly { takenAt: number }[]): MonthBucket[] {
+  const months = new Map<string, MonthBucket>();
+  for (const item of items) {
+    if (!(item.takenAt > 0)) continue;
+    const date = new Date(item.takenAt * 1000);
+    const year = date.getFullYear();
+    const month = date.getMonth() + 1;
+    const key = `${year}-${month}`;
+    const known = months.get(key);
+    if (known === undefined) months.set(key, { year, month, count: 1 });
+    else known.count += 1;
+  }
+  return [...months.values()].sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month));
+}
+
 /** Each row's top, as a prefix sum: what the sticky header and the axis rely on. */
 export function rowStarts(rows: readonly TimelineRow[], tileSize: number): number[] {
   const starts = new Array<number>(rows.length);

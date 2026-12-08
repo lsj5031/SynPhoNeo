@@ -2,6 +2,8 @@
 // revisit asks for none either, and a small budget still paints every tile.
 import { expect, open, test } from "nsh/test";
 import { dsmRoutes, thumbRequests } from "./fixtures/dsm";
+import { instrument } from "./fixtures/network";
+import { THUMB_CONCURRENCY } from "../src/thumbs";
 
 const VIEWPORT = { width: 1280, height: 860 };
 
@@ -106,3 +108,47 @@ test("signing out keeps the cache: the photos are this machine's", async () => {
   // Nothing was thrown away with the session.
   expect(cacheState(app).entries).toBe(entries);
 });
+
+test("at most the measured eight thumbnails are in flight", async () => {
+  const network = instrument(dsmRoutes({ auth: "no-otp" }), { thumbMs: 40 });
+  const app = await open("../FixtureCache.tsx", {
+    network: network.routes,
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:tile", { timeout: 20_000 });
+  await app.waitUntil(() => network.stats.thumbs >= 20, { timeout: 20_000 });
+  await app.waitUntil(() => network.stats.inflight === 0, { timeout: 20_000 });
+  // The client's own count of slots in use: the stub answers one request at a
+  // time, so its in-flight number cannot show the pool.
+  const state = cacheState(app);
+  expect(state.maxactive ?? 0).toBeLessThanOrEqual(THUMB_CONCURRENCY);
+  // …and it does use it (a serial loader would show 1).
+  expect(state.maxactive ?? 0).toBeGreaterThanOrEqual(4);
+  // The stub agrees nothing ever overlapped past the limit either.
+  expect(network.stats.peak).toBeLessThanOrEqual(THUMB_CONCURRENCY);
+}, 60_000);
+
+test("a fast scroll drops the prefetches it went past", async () => {
+  // Slow enough that the queue would back up if nothing were dropped.
+  const network = instrument(dsmRoutes({ auth: "no-otp" }), { thumbMs: 300 });
+  const app = await open("../FixtureCache.tsx", {
+    network: network.routes,
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:tile", { timeout: 20_000 });
+  const before = network.stats.thumbs;
+
+  // Past roughly 35 rows: about 210 photos go by.
+  await app.scroll("id:photo-grid", 6000);
+  await app.wait(1000);
+  const fetched = network.stats.thumbs - before;
+  const pending = cacheState(app);
+  console.log(`[test] thumbs fetched while scrolling past ~210 photos: ${fetched}, queue peak ${pending.maxpending}`);
+
+  // The queue never grew into the hundreds: it holds a window, not the 210 photos
+  // the scroll went past.
+  expect(pending.maxpending ?? 0).toBeLessThanOrEqual(60);
+  expect(fetched).toBeLessThan(100);
+  // And the screen it stopped on is painted.
+  await app.waitUntil(() => app.count("id:tile-image") > 0, { timeout: 20_000 });
+}, 120_000);

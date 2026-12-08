@@ -34,12 +34,31 @@ export type ThumbLoad = (item: PhotoItem, size: ThumbSize) => Promise<Uint8Array
 
 export interface ThumbSource {
   url(item: PhotoItem, size: ThumbSize): string;
-  /** Asks for these now (visible rows and their neighbours), protecting them from LRU. */
-  want(items: PhotoItem[], size: ThumbSize): void;
+  /**
+   * Asks for these: `0` for what the user can see (front of the queue), `1` for
+   * what is only a screen ahead (worth doing, never in front of the screen).
+   */
+  want(items: PhotoItem[], size: ThumbSize, priority?: 0 | 1): void;
+  /**
+   * Drops everything waiting that is no longer in the window: a fast scroll goes
+   * past hundreds of photos, and their queued requests are not worth sending.
+   */
+  retain(items: PhotoItem[], size: ThumbSize): void;
+  /** Requests waiting for a slot (running ones are not counted). */
+  pending(): number;
   protect(items: PhotoItem[], size: ThumbSize): void;
   stats(): ThumbStats;
   clear(): Promise<number>;
 }
+
+/**
+ * How many thumbnail requests may be in flight at once. Measured on the NAS
+ * (2026-12-08, docs/perf.md §10): the same 42 tiles at each level took 1.94 s at
+ * 1, 0.89 s at 4, 0.91 s at 8 and 1.03 s at 16, with the per-tile median rising
+ * from 78 ms to 381 ms. Past 8 the NAS just queues, so 8 is where the curve knees
+ * — and an 8-tile first row arrives in one wave.
+ */
+export const THUMB_CONCURRENCY = 8;
 
 /** `fetch` the thumbnail's URL and hand back its bytes, as DSM sends them. */
 export function fetchThumbBytes(base: () => string, sid: () => string): ThumbLoad {
@@ -59,6 +78,8 @@ export interface ThumbServiceOptions {
   load: ThumbLoad;
   /** Object URLs kept alive: a few screens, plus the ones on screen. */
   urlLimit?: number;
+  /** In-flight requests allowed at once (default: `THUMB_CONCURRENCY`). */
+  limit?: number;
   now?: () => number;
 }
 
@@ -69,6 +90,11 @@ export class ThumbService implements ThumbSource {
   private readonly inflight = new Map<string, Promise<void>>();
   private readonly failed = new Map<string, number>();
   private readonly protectedKeys = new Set<string>();
+  /** Waiting requests, in the order they will go: visible first, then prefetch. */
+  private readonly queue = new Map<string, { item: PhotoItem; size: ThumbSize; priority: 0 | 1 }>();
+  private active = 0;
+  /** The most requests that were ever in flight at once (what the tests assert). */
+  peakActive = 0;
 
   constructor(private readonly options: ThumbServiceOptions) {}
 
@@ -77,7 +103,7 @@ export class ThumbService implements ThumbSource {
   }
 
   stats(): ThumbStats {
-    return this.options.cache.stats();
+    return { ...this.options.cache.stats(), pending: this.queue.size, active: this.active, peakActive: this.peakActive };
   }
 
   /** The tile's source, or "" while it is not in memory yet. Never blocks. */
@@ -93,18 +119,59 @@ export class ThumbService implements ThumbSource {
     this.options.cache.setProtected(keys);
   }
 
-  want(items: PhotoItem[], size: ThumbSize): void {
+  want(items: PhotoItem[], size: ThumbSize, priority: 0 | 1 = 0): void {
     for (const item of items) {
       const key = thumbKey(item, size);
       if (this.urls.has(key) || this.inflight.has(key)) continue;
       const failedAt = this.failed.get(key);
       if (failedAt !== undefined && (this.options.now?.() ?? Date.now()) - failedAt < 60_000) continue;
-      const load = this.ensure(item, size, key).catch(() => {
-        // A tile that will not load stays a placeholder; it is retried later.
-        this.failed.set(key, this.options.now?.() ?? Date.now());
-      });
+      const queued = this.queue.get(key);
+      // A photo that scrolled into view jumps ahead of the prefetch queue.
+      if (queued !== undefined && queued.priority <= priority) continue;
+      this.queue.set(key, { item, size, priority });
+    }
+    this.pump();
+  }
+
+  /**
+   * Whatever is queued but no longer in the window goes — the visible row that
+   * scrolled away included, since it is not visible any more.
+   */
+  retain(items: PhotoItem[], size: ThumbSize): void {
+    const keep = new Set(items.map((item) => thumbKey(item, size)));
+    for (const key of [...this.queue.keys()]) {
+      if (!keep.has(key)) this.queue.delete(key);
+    }
+  }
+
+  pending(): number {
+    return this.queue.size;
+  }
+
+  private pump(): void {
+    const limit = this.options.limit ?? THUMB_CONCURRENCY;
+    while (this.active < limit) {
+      let chosen: [string, { item: PhotoItem; size: ThumbSize; priority: 0 | 1 }] | null = null;
+      for (const entry of this.queue) {
+        if (chosen === null || entry[1].priority < chosen[1].priority) chosen = entry;
+        if (chosen[1].priority === 0) break;
+      }
+      if (chosen === null) return;
+      const [key, entry] = chosen;
+      this.queue.delete(key);
+      this.active += 1;
+      if (this.active > this.peakActive) this.peakActive = this.active;
+      const load = this.ensure(entry.item, entry.size, key)
+        .catch(() => {
+          // A tile that will not load stays a placeholder; it is retried later.
+          this.failed.set(key, this.options.now?.() ?? Date.now());
+        })
+        .finally(() => {
+          this.active -= 1;
+          this.inflight.delete(key);
+          this.pump();
+        });
       this.inflight.set(key, load);
-      void load.finally(() => this.inflight.delete(key));
     }
   }
 
@@ -150,6 +217,7 @@ export class ThumbService implements ThumbSource {
     this.urls.clear();
     this.inflight.clear();
     this.failed.clear();
+    this.queue.clear();
     const removed = await this.options.cache.clear();
     this.notify?.();
     return removed;

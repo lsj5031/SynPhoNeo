@@ -50,6 +50,8 @@
 | 记住上次视图/位置/筛选 | `web/src/app/remember.ts` | 已做未验证 | 关掉再开回到上次的密度、筛选条件与「最上面那张」（哪个月、第几张），存在 `%APPDATA%\com.example.synphoneo\view.json`（与会话同目录，不进 `nas.config.json`）；筛选后照片已被删（total 变小）时仍恢复筛选，并回到该月第一张，不白屏（`test/remember.test.tsx`） |
 | 退出登录 | `web/src/app/TopBar.tsx` 的账号菜单 → `POST /api/logout` | 已做未验证 | 顶栏「退出」发一次 `SYNO.API.Auth logout`、删掉会话文件（sid 与 did 一起没了）、回到密码页；此后不再发任何 Photos 请求，带空 sid 的请求被 NAS 答 119（测试里 `requireSid` 打桩，`test/logout.test.tsx`） |
 | 缩略图缓存 | `gateway/src/routes/media.ts` 给缩略图加 `immutable` 头，浏览器自己缓存 | 已做未验证 | 键 = `unit_id` + 尺寸 + `cache_key`（真机字段名已核对），存 `%APPDATA%\com.example.synphoneo\cache\`，两级子目录分片；临时文件 + rename 原子写入，截断的 JPEG 丢弃重下；上限默认 2 GB（`nas.config.json` `cacheBytes`），按最近访问淘汰且不淘汰屏幕那一屏；退出登录不清它，顶栏「清缓存」才清；第二次启动缩略图请求为 **0**、滚过 200 张再回来请求数不变、命中时不闪占位（`test/thumbcache.test.tsx`、`test/thumbs.test.tsx`；真机冷/热数字见 `docs/perf.md` 第九节） |
+| 冷启动首屏 | `web/src/features/timeline/TimelineGrid.tsx` 的「先分页、后月份」加载 | 已做并验证 | 首屏不再等 `Browse.Timeline`：第一页 120 张先到就按临时月份画出来（月份条、时间轴、格子可用），真实月份到达后替换并把顶部那张锚回第一行、不跳位；真机冷启动（缓存清空）首张 7,991 → **807 ms**，热启动 1,081 → 837 ms（`test/firstpaint.test.tsx`；数字见 `docs/perf.md` 第十节） |
+| 缩略图并发与可见优先 | `web/src/features/timeline/pageCache.ts` 的浏览器并发（6/域） | 已做并验证 | 并发上限 **8**（真机 42 张：1 并发 1.94 s、4 → 0.89 s、8 → 0.91 s、16 → 1.03 s 且单张中位翻倍）；视口内先发、±1 屏预取后排；快速滚过 210 张时队列峰值 ≤60、取消的预取不再发（`test/thumbs.test.tsx`、`test/thumbcache.test.tsx`） |
 | 视频 | `gateway/src/routes/media.ts` 的 `/api/video/:id` + 灯箱播放 | 未做 | 视频格显示帧图；点开后能播放、能暂停，Esc 关闭后播放停止 |
 | 列表出错时的提示与重试 | `web/src/features/states/requestStates.ts` + `ui/Toast.tsx` | 已做未验证 | 列表返回 500 时显示错误文案，点「刷新」重新发 `offset=0` 的请求并清掉错误 |
 | 任何写操作、手机端、多语言 | PRD §3「不做」 | 不打算做 | — |

@@ -145,3 +145,35 @@ test("清缓存 empties the disk and the memory", async () => {
   expect(cache.stats().entries).toBe(0);
   expect([...disk.files.keys()].filter((name) => name.endsWith(".jpg"))).toEqual([]);
 });
+
+test("a scroll drops what it went past from the queue", async () => {
+  const disk = memoryCacheDisk();
+  const cache = new ThumbCache(disk, 1_000_000);
+  const asked: number[] = [];
+  const service = new ThumbService({
+    cache,
+    load: async (photo) => {
+      asked.push(photo.unitId);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return fakeJpeg(photo.unitId);
+    },
+  });
+
+  // A screen's worth is asked for, then the screen moves on to just one photo.
+  service.want(
+    Array.from({ length: 60 }, (_, index) => item(100 + index)),
+    "m",
+    1,
+  );
+  service.retain([item(159)], "m");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+
+  // Only what stayed in the window was fetched: the rest never left the queue.
+  expect(asked.length).toBeLessThanOrEqual(9);
+  expect(asked).toContain(900_159);
+  // The eight already on the wire finish (a fetch cannot be cancelled here); the
+  // ones still waiting behind them never go out.
+  expect(asked).not.toContain(900_120);
+  expect(asked).not.toContain(900_158);
+  expect(service.pending()).toBe(0);
+});

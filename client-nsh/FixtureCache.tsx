@@ -20,10 +20,16 @@ const thumbs = new ThumbService({
 });
 
 const state = signal("");
+// The queue's high-water marks, so a test can see that a fast scroll drops what
+// it went past instead of queueing all of it.
+let maxPending = 0;
+let maxActive = 0;
 setInterval(() => {
   const stats = thumbs.stats();
+  maxPending = Math.max(maxPending, stats.pending ?? 0);
+  maxActive = Math.max(maxActive, stats.active ?? 0);
   state.set(
-    `entries=${stats.entries} bytes=${stats.bytes} disk=${stats.hitsDisk} mem=${stats.hitsMemory} net=${stats.written}`,
+    `entries=${stats.entries} bytes=${stats.bytes} disk=${stats.hitsDisk} mem=${stats.hitsMemory} net=${stats.written} pending=${stats.pending ?? 0} maxpending=${maxPending} maxactive=${maxActive}`,
   );
 }, 150);
 
