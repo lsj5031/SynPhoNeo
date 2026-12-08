@@ -171,24 +171,30 @@ cp nas.config.example.json nas.config.json
 | ![时间线](client-nsh/docs/screenshots/grid.png) | ![全屏](client-nsh/docs/screenshots/viewer.png) |
 
 中文在这一屏里的样子（`text-cn.png`）：搜索框、月份条「2026 年 8 月」、类型面板的「照片 · 18,333」、
-顶栏的图标按钮（清缓存 / 三档密度）都在同一张里。图标另存了 64px 预览（`icon.png`）。
+顶栏的图标按钮（清缓存 / 三档密度）都在同一张里。图标另存了 256 与 64 两张预览。
 
-| 中文 | 图标 |
-| --- | --- |
-| ![中文](client-nsh/docs/screenshots/text-cn.png) | ![图标](client-nsh/docs/screenshots/icon.png) |
+| 中文 | 图标 256 | 图标 64 |
+| --- | --- | --- |
+| ![中文](client-nsh/docs/screenshots/text-cn.png) | ![图标 256](client-nsh/docs/screenshots/icon-new-256.png) | ![图标 64](client-nsh/docs/screenshots/icon-new-64.png) |
 
 ## 图标、字体与界面图标
 
-**应用图标**是一份算出来的几何，不是手描的位图：`client-nsh/scripts/make-icon.py` 按 60° 一份算出
-六片叶子的多边形（外缘是 R=30% 画布的弧，内缘是转 8° 的弦，缝向内张开），写出
-`client-nsh/icon.svg`；PNG 是把这份 SVG 再读回来、逐条填出来的（所以导出和源文件是同一套顶点）。
-背景满幅 `#232761`，顶边 22% 高度上一段浅色渐变；`icons/icon-{1024…16}.png` 是各尺寸，
-`icon.ico` 内嵌 16/32/48/256 的 PNG 条目。
+**应用图标**是一卷横向 35mm 胶片：`client-nsh/icon.svg` 是源文件（512 视框，底色 `#14505F` →
+`#0C3742` 的线性渐变，`#EAF6F7` 圆角片基，上下各六个齿孔、中间三个片窗，片窗与齿孔全是 `#0C3742`）。
+`scripts/make-icon.py` 读这份 SVG 的矩形、圆角与渐变逐条填出来，不另画一份：8 倍超采样后按面积平均
+缩小，所以 16 像素上片基不糊也不发灰。它写出 `icons/icon-{1024…16}.png`、`icon.png`（1024，
+`nsh package --icon` 用的那份）和 `icon.ico`（16/32/48 是 DIB 条目，256 是 PNG 条目）。
 
-`nsh.json` 的 `"icon": "icon.png"` 让 `nsh run` 起的窗口也带这个图标；`nsh package --icon icon.png`
-把它嵌进 exe。两边都验过：`ExtractAssociatedIcon(SynPhoNeo.exe)` 取出的 32×32 与 `icons/icon-32.png`
-只差边缘抗锯齿（102/1024 像素，最大通道差 43）；运行中的两个进程用 `GetClassLongPtr(GCLP_HICON)` /
-`WM_GETICON` 读到的 64×64 也都和 `icons/icon-64.png` 对上（208/4096 像素差，最大 54，全在边界）。
+四处都是同一套：`nsh.json` 的 `"icon": "icon.png"` 管 `nsh run`；`nsh package --icon icon.png`
+管 exe。`nsh package` 只会把那张 PNG 缩成一张嵌进去，所以打包后 `scripts/embed-icon.py` 用
+`BeginUpdateResource` 把 exe 的图标组改写成 `icon.svg` 直接渲染的 16/32/48/64/128/256，
+`scripts/zip-dist.py` 再把 zip 重打一遍（`scripts/package-windows.sh` 里依次做）。
+
+校验（逐像素）：`ExtractAssociatedIcon(SynPhoNeo.exe)` 取出的 32×32 与 `icons/icon-32.png`
+**0 像素不同**；打包应用窗口的 `GCLP_HICON` 64×64 与 `icons/icon-64.png` 也 **0 像素不同**。
+`nsh run` 那个窗口的图标是开发宿主自己把 `icon.png` 缩出来的（宿主进程的类图标），与
+`icons/icon-64.png` 差 599/4096 像素、最大 41，全在齿孔和片基的 1px 边上：片窗内部 0 像素差 >8，
+三个片窗中心完全相同（`#0C3742`）。
 
 **字体**按平台显式给：`src/typography.ts` 里一套 `"Segoe UI", "Microsoft YaHei", "PingFang SC",
 sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monospace`。NSH 的 `fontFamily`
