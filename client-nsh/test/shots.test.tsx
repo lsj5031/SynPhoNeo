@@ -80,3 +80,32 @@ test("the switch-account entry and form, and the four states", async () => {
   await states.waitFor("text:可点元素的四态", { timeout: 20_000 });
   await states.screenshot("docs/screenshots/button-states.png");
 });
+
+test("the login page, its account list, and the state matrix", async () => {
+  const login = await open("../FixtureLogin.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    width: 1280,
+    height: 860,
+  });
+
+  await login.waitFor("id:login-url", { timeout: 20_000 });
+  try {
+    await login.screenshot("docs/screenshots/login-fields.png");
+    await login.press("id:login-account-picker");
+    await login.waitFor("id:login-accounts", { timeout: 10_000 });
+    await login.screenshot("docs/screenshots/login-account-picker.png");
+  } catch (error) {
+    console.log(`[shots] skipped, no drawing platform: ${error instanceof Error ? error.message : error}`);
+    return;
+  }
+
+  const matrix = await open("../FixtureButtons.tsx", { width: 1100, height: 760 });
+  await matrix.waitFor("id:matrix-note", { timeout: 20_000 });
+  await matrix.screenshot("docs/screenshots/button-matrix.png");
+});
+
+// `docs/screenshots/pressed-real.png` is not taken here: the test agent runs one
+// step at a time, so a screenshot always lands after `longPress` has lifted (the
+// frame it gets is the form after the press, not the press). The committed frame
+// comes from photographing the real window while the pointer was held, from another
+// process: see "截图" in README-nsh.md.

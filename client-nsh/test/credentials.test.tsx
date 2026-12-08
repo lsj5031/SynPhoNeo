@@ -33,7 +33,7 @@ test("a login keeps the password in the store under a hashed key, and no file ho
   expect(app.texts()).not.toContain("store:no");
 });
 
-test("「不记住这台 NAS 的密码」 deletes the entry on the next login", async () => {
+test("turning 「记住这台 NAS 的密码」 off deletes the entry on the next login", async () => {
   const app = await open("../FixtureVault.tsx", {
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
@@ -47,8 +47,9 @@ test("「不记住这台 NAS 的密码」 deletes the entry on the next login", 
 
   await app.press("id:switch-account");
   await app.waitFor("id:switch-url", { timeout: 20_000 });
-  await app.press("id:forget-password");
-  expect(app.texts()).toContain("☑ 不记住这台 NAS 的密码");
+  await app.press("id:remember-password");
+  expect(app.texts()).toContain("☐");
+  expect(app.texts()).toContain("记住这台 NAS 的密码");
 
   await app.type("id:password-input", PASSWORD);
   await app.press("id:switch-submit");

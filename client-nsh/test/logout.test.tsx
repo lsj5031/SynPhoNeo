@@ -15,6 +15,11 @@ test("退出 clears the session, returns to the login and asks for nothing more"
   await app.waitFor("id:tile", { timeout: 20_000 });
   expect(app.texts()).not.toContain("none");
 
+  // The filter panels' counts are prefetched with the first page (one request each,
+  // ~300 ms apart on the stub). Let them land first: "nothing after 退出" is about the
+  // app's own doing, not about a count that was already in flight when the button went.
+  await app.wait(1_200);
+
   await app.press("id:switch-account");
   await app.waitFor("id:password-input", { timeout: 20_000 });
 

@@ -6,6 +6,15 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import process from "process";
 
+/** A NAS and account this machine signed in to: what the login page's list shows. */
+export interface RecentAccount {
+  url: string;
+  account: string;
+}
+
+/** How many remembered accounts the login list keeps. */
+export const MAX_RECENT_ACCOUNTS = 8;
+
 export interface NasConfig {
   /** DSM web address with its scheme and port, e.g. http://192.168.1.10:5000 */
   url: string;
@@ -19,6 +28,11 @@ export interface NasConfig {
    * the next start begins there instead of 5. Written by the app, not the user.
    */
   keepAliveMinutes?: number;
+  /**
+   * Addresses and accounts that signed in before, newest first: the login page's
+   * 「选择账号」 list. Two fields only — a password never goes here.
+   */
+  recentAccounts?: RecentAccount[];
 }
 
 /**
@@ -104,7 +118,14 @@ export function parseConfig(raw: string): NasConfig {
     ? (source.keepAliveMinutes as number)
     : undefined;
 
-  return { url, account: requireString(source, "account"), pageSize, cacheBytes, keepAliveMinutes };
+  return {
+    url,
+    account: requireString(source, "account"),
+    pageSize,
+    cacheBytes,
+    keepAliveMinutes,
+    recentAccounts: parseRecents(source.recentAccounts),
+  };
 }
 
 /** A config as the file holds it: what the first-run form writes. */
@@ -113,7 +134,59 @@ export function configText(config: NasConfig): string {
   if (config.pageSize !== undefined) out.pageSize = config.pageSize;
   if (config.cacheBytes !== undefined) out.cacheBytes = config.cacheBytes;
   if (config.keepAliveMinutes !== undefined) out.keepAliveMinutes = config.keepAliveMinutes;
+  if (config.recentAccounts !== undefined && config.recentAccounts.length > 0) {
+    out.recentAccounts = config.recentAccounts;
+  }
   return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+/**
+ * The remembered accounts of a config, as the login list shows them: valid pairs
+ * only, deduped by address and account (the newest of a repeat wins), at most
+ * `MAX_RECENT_ACCOUNTS`, newest first.
+ */
+export function recentAccountsOf(config: NasConfig): RecentAccount[] {
+  return parseRecents(config.recentAccounts) ?? [];
+}
+
+/**
+ * A config that remembers `url` and `account` as the newest of its login list: the
+ * same pair moves to the front instead of repeating, and the list stops at eight.
+ * Nothing about a password is kept — this is two strings the form already shows.
+ */
+export function withRecentAccount(config: NasConfig, url: string, account: string): NasConfig {
+  const head = parseRecents([{ url, account }]);
+  if (head === undefined) return config;
+  const [newest] = head;
+  const rest = recentAccountsOf(config).filter(
+    (entry) => entry.url !== newest.url || entry.account !== newest.account,
+  );
+  return { ...config, recentAccounts: [newest, ...rest].slice(0, MAX_RECENT_ACCOUNTS) };
+}
+
+/**
+ * Raw JSON → the remembered accounts: each pair needs an http(s) address and a
+ * non-empty account; anything else is dropped rather than failing the config. A
+ * repeated pair keeps its newest place, and the list is cut at the ceiling.
+ */
+function parseRecents(raw: unknown): RecentAccount[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: RecentAccount[] = [];
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== "object") continue;
+    const pair = entry as Record<string, unknown>;
+    if (typeof pair.url !== "string" || typeof pair.account !== "string") continue;
+    const url = pair.url.trim().replace(/\/+$/, "");
+    const account = pair.account.trim();
+    if (account === "" || !/^https?:\/\//i.test(url)) continue;
+    const identity = `${url}\n${account}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    out.push({ url, account });
+    if (out.length === MAX_RECENT_ACCOUNTS) break;
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /**

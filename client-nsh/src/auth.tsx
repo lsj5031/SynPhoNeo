@@ -7,7 +7,15 @@ import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
-import { CONFIG_PATH, parseConfig, saveConfig } from "./config";
+import {
+  CONFIG_PATH,
+  parseConfig,
+  recentAccountsOf,
+  saveConfig,
+  withRecentAccount,
+  type RecentAccount,
+} from "./config";
+import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
 import { RememberStore } from "./remember";
@@ -26,6 +34,12 @@ import { AuthError, SessionExpiredError, SynologyPhotos } from "./synology";
 import { systemVault, type PasswordVault, type VaultState } from "./vault";
 
 type Phase = "checking" | "password" | "otp" | "ready" | "error" | "switch";
+
+/** `http://nas.local:5000` → `nas.local:5000`: how the account list names a NAS. */
+function hostOf(url: string): string {
+  const match = /^[a-z]+:\/\/([^/]+)/i.exec(url);
+  return match === null ? url : match[1];
+}
 
 export function AuthGate(props: {
   config: NasConfig;
@@ -75,8 +89,12 @@ export function AuthGate(props: {
   // The store's own state, for the one line under the login and switch forms.
   const vaultState = signal<VaultState>("ready");
   const vaultReason = signal("");
-  /** "Do not remember this NAS's password": deletes the entry instead of saving it. */
-  const forgetPassword = signal(false);
+  /** "Remember this NAS's password" (on unless turned off): off deletes the entry. */
+  const rememberOn = signal(true);
+  /** The login form's account list is open. */
+  const pickerOpen = signal(false);
+  /** A login or switch request is running: the button says so and takes no second press. */
+  const signingIn = signal(false);
   /** A silent re-login failed: the non-modal bar says so, once, on top of the grid. */
   const reloginFailed = signal(false);
 
@@ -205,7 +223,7 @@ export function AuthGate(props: {
   async function rememberPassword(): Promise<void> {
     if (vault === undefined) return;
     const identity = identityOf(active().url, active().account);
-    if (forgetPassword()) {
+    if (!rememberOn()) {
       await vault.forget(identity);
     } else if (password !== "") {
       await vault.save(identity, password);
@@ -246,7 +264,8 @@ export function AuthGate(props: {
     passwordDraft.set("");
     codeDraft.set("");
     reloginFailed.set(false);
-    forgetPassword.set(false);
+    rememberOn.set(true);
+    pickerOpen.set(false);
     // The old address and account stay in the fields, editable: a typo is one
     // character away, and another account is one edit away.
     urlDraft.set(active().url);
@@ -286,16 +305,16 @@ export function AuthGate(props: {
           thumbs.set(sharedThumbs(parsed, () => saved?.sid ?? ""));
         }
       }
-      await save(parsed);
+      await save(withRecentAccount(parsed, parsed.url, parsed.account));
     } catch (error) {
       errorText.set(`存不了配置：${messageOf(error)}`);
       switching.set(false);
       busy = false;
       return;
     }
-    // "Do not remember this NAS's password" deletes the entry for the address and
+    // "Remember this NAS's password" off deletes the entry for the address and
     // account the form names — the one being switched away from included.
-    if (forgetPassword() && vault !== undefined) {
+    if (!rememberOn() && vault !== undefined) {
       await vault.forget(identityOf(parsed.url, parsed.account));
     }
     active.set(parsed);
@@ -319,6 +338,7 @@ export function AuthGate(props: {
     if (busy) return;
     if (phase() === "otp" && codeDraft().trim() === "") return;
     busy = true;
+    signingIn.set(true);
     errorText.set("");
     const current = new SynologyPhotos(active(), { did: saved?.did });
     try {
@@ -344,6 +364,10 @@ export function AuthGate(props: {
       epoch.update((n) => n + 1);
       startHeartbeat();
       await rememberPassword();
+      // The login page's list learns this pair; a refused write is not a login failure.
+      void save(withRecentAccount(active(), active().url, active().account)).catch((error: unknown) => {
+        console.error(`[config] save recent account failed: ${messageOf(error)}`);
+      });
     } catch (error) {
       if (error instanceof AuthError) {
         errorText.set(error.message);
@@ -365,6 +389,7 @@ export function AuthGate(props: {
       errorText.set(messageOf(error));
     } finally {
       busy = false;
+      signingIn.set(false);
     }
   }
 
@@ -419,10 +444,64 @@ export function AuthGate(props: {
     }
   }
 
-  function submitPassword() {
+  /**
+   * The login form's submit: the address and account are checked here (a typo is
+   * caught in the form, not after a login), saved for the next start, then the
+   * password signs in. Another account drops this one's cached thumbnails and month
+   * structure, since those are that account's.
+   */
+  async function submitLogin() {
+    if (busy) return;
+    errorText.set("");
+    const before = active();
+    let parsed: NasConfig;
+    try {
+      // The page size, the cache ceiling and the keep-alive step are not on this form:
+      // they carry over, and only the address and the account are the form's.
+      parsed = parseConfig(
+        JSON.stringify({
+          ...before,
+          url: urlDraft().trim(),
+          account: accountDraft().trim(),
+        }),
+      );
+    } catch (error) {
+      errorText.set(messageOf(error));
+      return;
+    }
+    if (identityOf(parsed.url, parsed.account) !== identityOf(before.url, before.account)) {
+      await thumbs()?.clear();
+      if (props.thumbs === undefined) {
+        thumbs.set(sharedThumbs(parsed, () => saved?.sid ?? ""));
+      }
+      await months?.clear();
+    }
+    active.set(parsed);
+    try {
+      await save(parsed);
+    } catch (error) {
+      // A read-only install still signs in; only the next start forgets the pair.
+      console.error(`[config] 存不了配置：${messageOf(error)}`);
+    }
+    pickerOpen.set(false);
     password = passwordDraft();
     passwordDraft.set("");
     void signIn();
+  }
+
+  /** The inline notice's retry: the same password again, or the form again. */
+  function retryLogin() {
+    if (busy) return;
+    if (password !== "") void signIn();
+    else void submitLogin();
+  }
+
+  /** A row of the login list: both fields from the pair, the list closes. */
+  function chooseAccount(entry: RecentAccount) {
+    urlDraft.set(entry.url);
+    accountDraft.set(entry.account);
+    pickerOpen.set(false);
+    errorText.set("");
   }
 
   /** The one line under the forms: what happens to the password, or why it is not kept. */
@@ -461,67 +540,167 @@ export function AuthGate(props: {
           <Text class="text-foreground" style={type("title")}>
             SynPhoNeo
           </Text>
-          <Text class="text-muted-foreground" style={type("body")}>
-            {active().account}
-          </Text>
 
           <If when={notice() !== ""}>
-            <Text class="text-muted-foreground" style={type("body")}>
+            <Text testID="login-notice" class="text-muted-foreground" style={type("body")}>
               {notice()}
             </Text>
           </If>
 
-          <If when={phase() === "password"}>
-            <Input
-              testID="password-input"
-              masked
-              autoFocus
-              value={passwordDraft()}
-              placeholder="DSM 密码"
-              submitBehavior="submit"
-              onChange={(event) => passwordDraft.set(event.value)}
-              onSubmit={submitPassword}
-              style={{ width: 240, fontFamily: FONT_SANS, fontSize: 13 }}
-            />
-            <Button testID="password-submit" onPress={submitPassword}>
-              登录
-            </Button>
-            <If when={vaultNote() !== ""}>
-              <Text testID="vault-note" class="text-muted-foreground" style={type("muted")}>
-                {vaultNote()}
-              </Text>
-            </If>
-          </If>
-
-          <If when={phase() === "otp"}>
+          <View style={{ width: 380, gap: 6 }}>
             <Text class="text-muted-foreground" style={type("body")}>
-              输入认证器里的 6 位验证码
+              NAS 地址（带 http:// 或 https:// 与端口）
             </Text>
             <Input
-              testID="otp-input"
-              autoFocus
-              value={codeDraft()}
-              placeholder="123456"
-              submitBehavior="submit"
-              onChange={(event) => codeDraft.set(event.value)}
-              onSubmit={() => void signIn()}
-              style={{ width: 180, fontFamily: FONT_SANS, fontSize: 13 }}
+              testID="login-url"
+              value={urlDraft()}
+              placeholder="http://192.168.1.10:5000"
+              onChange={(event) => urlDraft.set(event.value)}
+              onSubmit={() => void submitLogin()}
+              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
             />
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <Button testID="otp-submit" onPress={() => void signIn()}>
-                验证
-              </Button>
-              <Button testID="otp-back" variant="secondary" onPress={() => askForPassword("")}>
-                返回
+
+            <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
+              <Text class="text-muted-foreground" style={type("body")}>
+                登录账号
+              </Text>
+              <View style={{ flex: 1 }} />
+              <Button
+                testID="login-account-picker"
+                size="sm"
+                variant="outline"
+                selected={pickerOpen()}
+                onPress={() => pickerOpen.update((open) => !open)}
+              >
+                选择账号
               </Button>
             </View>
-          </If>
+            <Input
+              testID="login-account"
+              value={accountDraft()}
+              placeholder="账号"
+              onChange={(event) => accountDraft.set(event.value)}
+              onSubmit={() => void submitLogin()}
+              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
+            />
 
-          <If when={errorText() !== ""}>
-            <Text class="text-destructive" style={type("body")}>
-              {errorText()}
-            </Text>
-          </If>
+            <If when={pickerOpen()}>
+              <View
+                testID="login-accounts"
+                class="bg-card border border-border"
+                style={{ borderRadius: 8, paddingVertical: 4, marginTop: 2, maxHeight: 240 }}
+              >
+                {recentAccountsOf(active()).map((entry, index) => (
+                  <Pressable
+                    testID={`login-recent-${index}`}
+                    label={`${entry.account} @ ${hostOf(entry.url)}`}
+                    onPress={() => chooseAccount(entry)}
+                    style={{ paddingHorizontal: 10, paddingVertical: 6, marginHorizontal: 4, borderRadius: 6 }}
+                  >
+                    <Text class="text-foreground" style={type("body")}>
+                      {`${entry.account} @ ${hostOf(entry.url)}`}
+                    </Text>
+                  </Pressable>
+                ))}
+                <Pressable
+                  testID="login-other-account"
+                  label="使用另一个账号"
+                  onPress={() => {
+                    urlDraft.set("");
+                    accountDraft.set("");
+                    pickerOpen.set(false);
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 6, marginHorizontal: 4, borderRadius: 6 }}
+                >
+                  <Text class="text-muted-foreground" style={type("body")}>
+                    使用另一个账号
+                  </Text>
+                </Pressable>
+              </View>
+            </If>
+
+            <If when={phase() === "password"}>
+              <Text class="text-muted-foreground" style={type("body", { marginTop: 4 })}>
+                DSM 密码
+              </Text>
+              <Input
+                testID="password-input"
+                masked
+                autoFocus
+                value={passwordDraft()}
+                placeholder="DSM 密码"
+                submitBehavior="submit"
+                onChange={(event) => passwordDraft.set(event.value)}
+                onSubmit={() => void submitLogin()}
+                style={{ fontFamily: FONT_SANS, fontSize: 13 }}
+              />
+
+              <If when={errorText() !== ""}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text testID="login-error" class="text-destructive" style={type("body", { flex: 1 })}>
+                    {errorText()}
+                  </Text>
+                  <Button testID="login-retry" size="sm" variant="secondary" busy={signingIn()} onPress={retryLogin}>
+                    重试
+                  </Button>
+                </View>
+              </If>
+
+              <Button testID="password-submit" busy={signingIn()} onPress={() => void submitLogin()}>
+                {signingIn() ? "登录中…" : "登录"}
+              </Button>
+
+              <Pressable
+                testID="remember-password"
+                role="checkbox"
+                accessibilityState={{ checked: rememberOn() }}
+                onPress={() => rememberOn.update((on) => !on)}
+                style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingHorizontal: 2 }}
+              >
+                <Text class="text-foreground" style={type("body")}>
+                  {rememberOn() ? "☑" : "☐"}
+                </Text>
+                <Text class="text-foreground" style={type("body")}>
+                  记住这台 NAS 的密码
+                </Text>
+              </Pressable>
+
+              <If when={vaultNote() !== ""}>
+                <Text testID="vault-note" class="text-muted-foreground" style={type("muted")}>
+                  {vaultNote()}
+                </Text>
+              </If>
+            </If>
+
+            <If when={phase() === "otp"}>
+              <Text testID="login-otp-hint" class="text-muted-foreground" style={type("body", { marginTop: 4 })}>
+                输入认证器里的 6 位验证码
+              </Text>
+              <Input
+                testID="otp-input"
+                autoFocus
+                value={codeDraft()}
+                placeholder="123456"
+                submitBehavior="submit"
+                onChange={(event) => codeDraft.set(event.value)}
+                onSubmit={() => void signIn()}
+                style={{ width: 180, fontFamily: FONT_SANS, fontSize: 13 }}
+              />
+              <If when={errorText() !== ""}>
+                <Text testID="login-error" class="text-destructive" style={type("body")}>
+                  {errorText()}
+                </Text>
+              </If>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Button testID="otp-submit" busy={signingIn()} onPress={() => void signIn()}>
+                  {signingIn() ? "验证中…" : "验证"}
+                </Button>
+                <Button testID="otp-back" variant="secondary" onPress={() => askForPassword("")}>
+                  返回
+                </Button>
+              </View>
+            </If>
+          </View>
         </View>
       </If>
 
@@ -591,14 +770,20 @@ export function AuthGate(props: {
           <Button testID="switch-submit" busy={switching()} onPress={() => void submitSwitch()}>
             {switching() ? "连接中…" : "切换并登录"}
           </Button>
-          <Button
-            testID="forget-password"
-            size="sm"
-            variant={forgetPassword() ? "default" : "secondary"}
-            onPress={() => forgetPassword.update((on) => !on)}
+          <Pressable
+            testID="remember-password"
+            role="checkbox"
+            accessibilityState={{ checked: rememberOn() }}
+            onPress={() => rememberOn.update((on) => !on)}
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingHorizontal: 2 }}
           >
-            {forgetPassword() ? "☑ 不记住这台 NAS 的密码" : "☐ 不记住这台 NAS 的密码"}
-          </Button>
+            <Text class="text-foreground" style={type("body")}>
+              {rememberOn() ? "☑" : "☐"}
+            </Text>
+            <Text class="text-foreground" style={type("body")}>
+              记住这台 NAS 的密码
+            </Text>
+          </Pressable>
           <If when={vaultNote() !== ""}>
             <Text testID="switch-vault-note" class="text-muted-foreground" style={type("muted")}>
               {vaultNote()}

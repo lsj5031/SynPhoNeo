@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
 import { focusLook, hoverLook, pressLook, statefulBase } from "./feedback";
+import { Pressable } from "./pressable";
 import {
   ChevronDown,
   ChevronLeft,
@@ -126,16 +127,12 @@ function Tile(props: {
     );
   }
   return (
-    <View
+    <Pressable
       testID="tile"
-      role="button"
-      accessibilityLabel={item.filename}
+      label={item.filename}
+      base={colors.muted}
       onPress={() => props.onOpen(props.index)}
-      class="bg-muted"
-      style={{ flex: 1, height: "100%", borderRadius: 6, overflow: "hidden", ...statefulBase() }}
-      hoverStyle={{ opacity: 0.93 }}
-      activeStyle={{ opacity: 0.86, transform: [{ scale: 0.98 }] }}
-      focusVisibleStyle={focusLook()}
+      style={{ flex: 1, height: "100%", borderRadius: 6, overflow: "hidden" }}
     >
       <If when={props.src !== ""}>
         <Image
@@ -168,7 +165,7 @@ function Tile(props: {
           </Text>
         </View>
       </If>
-    </View>
+    </Pressable>
   );
 }
 
@@ -193,6 +190,8 @@ export function Library(props: {
   const total = signal(0);
   const pages = signal<Record<number, PhotoItem[]>>({});
   const loading = signal(false);
+  /** The toolbar's refresh is running: its button says so and takes no second press. */
+  const refreshing = signal(false);
   const errorText = signal("");
   const sticky = signal("");
   const axisPreview = signal("");
@@ -629,6 +628,17 @@ export function Library(props: {
     if (item?.width === undefined || item.height === undefined) return undefined;
     return { width: item.width, height: item.height };
   });
+
+  /** The toolbar's refresh: one at a time, however fast the button is pressed. */
+  async function refreshNow() {
+    if (refreshing()) return;
+    refreshing.set(true);
+    try {
+      await reload(filter());
+    } finally {
+      refreshing.set(false);
+    }
+  }
 
   /** The whole timeline for one filter; a keyword is its own (slow) path. */
   async function reload(next: PhotoFilter) {
@@ -1329,14 +1339,8 @@ export function Library(props: {
             切换账号
           </Button>
         </If>
-        <Button
-          size="sm"
-          variant="secondary"
-          onPress={() => {
-            void reload(filter());
-          }}
-        >
-          刷新
+        <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
+          {refreshing() ? "刷新中…" : "刷新"}
         </Button>
       </View>
 
@@ -1582,10 +1586,11 @@ export function Library(props: {
                         tone="muted"
                         onPress={() => toggleTreeFolder(node.id)}
                       />
-                      <View
+                      <Pressable
                         testID={`folder-node-${node.id}`}
-                        role="button"
-                        accessibilityLabel={node.name}
+                        label={node.name}
+                        selected={selected}
+                        base={selected ? colors.muted : undefined}
                         onPress={() => selectFolder(node)}
                         style={{
                           flex: 1,
@@ -1595,12 +1600,7 @@ export function Library(props: {
                           paddingVertical: 5,
                           paddingHorizontal: 6,
                           borderRadius: 4,
-                          ...statefulBase(selected ? colors.muted : "transparent"),
                         }}
-                        class={selected ? "bg-muted" : undefined}
-                        hoverStyle={hoverLook(selected ? colors.muted : "transparent")}
-                        activeStyle={pressLook(selected ? colors.muted : "transparent")}
-                        focusVisibleStyle={focusLook()}
                       >
                         <Text
                           testID={`folder-name-${node.id}`}
@@ -1617,7 +1617,7 @@ export function Library(props: {
                         >
                           {folderCountText(count ?? null, error)}
                         </Text>
-                      </View>
+                      </Pressable>
                     </View>
                     <If when={error !== ""}>
                       <Text

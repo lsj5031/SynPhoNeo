@@ -3,10 +3,11 @@
 // glyph characters. Each sits in `IconButton`, which keeps the press area at 32pt even
 // though the mark is 16pt.
 
-import { View, type ViewStyle } from "nsh";
+import type { ViewStyle } from "nsh";
 import { Icon, type IconNode } from "@/lib/ui/icons";
 import { colors } from "@/lib/ui/theme";
-import { disabledLook, focusLook, hoverLook, pressLook, statefulBase } from "./feedback";
+import { MIN_HIT } from "./feedback";
+import { Pressable } from "./pressable";
 
 export { Search, X, ChevronDown, ChevronLeft, ChevronRight } from "@/lib/ui/icons";
 
@@ -73,7 +74,7 @@ function tintOf(tone: IconTone): string {
 export const ICON = 16;
 
 /** The smallest an icon button may be, so it is as easy to hit as a small button. */
-const HIT = 32;
+const HIT = MIN_HIT;
 
 /** One icon, 16pt unless a caller needs another size, in `tone`. */
 export function Glyph(props: { icon: IconNode; tone?: IconTone; size?: number; fill?: boolean }) {
@@ -99,17 +100,16 @@ export function IconButton(props: {
   onPress: () => void;
   style?: ViewStyle;
 }) {
-  // Read in the attributes, not kept in the body: a selected button keeps its accent
-  // under the pointer and the press (the shade deepens it rather than replacing it),
-  // an unselected one takes a wash, and on a dark cover both lighten with the media's
-  // white. `nsh` re-reads what an attribute reads, and only that.
-  const face = () => (props.active === true ? colors.accent : "transparent");
-  const ink = () => (props.tone === "onMedia" ? colors.onMedia : colors.foreground);
+  // `active` is the chosen face (the same accent a selected chip takes), `pressed` is
+  // what a reader hears for a toggle; the pointer states come from `Pressable`, which
+  // deepens the accent on hover and the press instead of replacing it.
   return (
-    <View
+    <Pressable
       testID={props.testID}
-      role="button"
-      accessibilityLabel={props.label}
+      label={props.label}
+      disabled={props.disabled === true}
+      selected={props.active === true}
+      ink={props.tone === "onMedia" ? colors.onMedia : colors.foreground}
       accessibilityState={
         props.pressed === undefined && props.disabled !== true
           ? undefined
@@ -118,22 +118,17 @@ export function IconButton(props: {
               ...(props.disabled === true ? { disabled: true } : {}),
             }
       }
-      onPress={props.disabled === true ? undefined : props.onPress}
+      onPress={props.onPress}
       style={{
         width: HIT,
         height: HIT,
         alignItems: "center",
         justifyContent: "center",
         borderRadius: 6,
-        ...statefulBase(face()),
         ...props.style,
       }}
-      hoverStyle={props.disabled === true ? undefined : hoverLook(face(), ink())}
-      activeStyle={props.disabled === true ? undefined : pressLook(face(), ink())}
-      focusVisibleStyle={focusLook(props.tone === "onMedia" ? colors.onMedia : colors.ring)}
-      disabledStyle={disabledLook()}
     >
       <Glyph icon={props.icon} tone={props.tone} fill={props.fill} />
-    </View>
+    </Pressable>
   );
 }

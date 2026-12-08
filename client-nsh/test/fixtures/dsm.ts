@@ -176,7 +176,13 @@ export interface StubOptions {
    * call once (a swept session) and clears itself; `rejectLogin` answers 400 to the
    * next login (a password the user changed).
    */
-  control?: { expire: boolean; rejectLogin?: boolean; offline?: boolean };
+  control?: {
+    expire: boolean;
+    rejectLogin?: boolean;
+    offline?: boolean;
+    /** A login takes this many milliseconds: a test can look at the form while it runs. */
+    loginDelayMs?: number;
+  };
   /** The only password the login accepts; another one gets 400 (a password the user changed). */
   acceptPassword?: string;
   /** Answer 119 to a call whose URL carries no `_sid`: what a cleared session sends. */
@@ -408,10 +414,15 @@ export function dsmRoutes(options: StubOptions = {}) {
   }
 
   return {
-    [ENDPOINT]: (request: StubRequest) => {
+    [ENDPOINT]: async (request: StubRequest) => {
       const params = body()(request);
       const api = params.get("api");
       const method = params.get("method");
+
+      if (api === "SYNO.API.Auth" && method !== "logout" && (options.control?.loginDelayMs ?? 0) > 0) {
+        // A slow NAS: the form stays on screen, so a test can see it is busy.
+        await new Promise((resolve) => setTimeout(resolve, options.control?.loginDelayMs));
+      }
 
       if (api === "SYNO.API.Auth") {
         // Signing out: the NAS drops the sid and says so.

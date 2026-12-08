@@ -34,6 +34,16 @@ export const RING_OFFSET = -2;
 /** A disabled control's content fades to this (and takes no hand cursor). */
 export const DISABLED_OPACITY = 0.45;
 
+/** The smallest hit area a control may take, in points: a 24 pt chip still gets presses here. */
+export const MIN_HIT = 32;
+
+/**
+ * How far past its bounds a control still takes presses: the gap between the tallest
+ * compact control (24 pt) and `MIN_HIT`, on every side, so a small button is as easy
+ * to hit as an icon button without growing on screen.
+ */
+export const TOUCH_SLOP = (MIN_HIT - 24) / 2;
+
 /** The properties a state change animates. */
 const STATE_PROPERTIES = "background-color, opacity, transform";
 

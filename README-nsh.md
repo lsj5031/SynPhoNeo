@@ -44,13 +44,16 @@ nsh run            # 开发模式，真实窗口，改代码热重载
 
 ```bash
 nsh check client-nsh     # 类型检查
-nsh test client-nsh      # 全部测试（打桩 NAS，17 条）
+nsh test client-nsh      # 全部测试（打桩 NAS，125 条）
 client-nsh/scripts/accept.sh                   # 一条命令：check + test + out/junit.xml
 ACCEPT_SHOTS=1 client-nsh/scripts/accept.sh    # 再顺带重拍真实窗口截图
 ```
 
 测试用的是 `test/fixtures/` 里的假 NAS（四个端点的正常/401/402/406/119 响应），
 不连真机、不需要凭据；覆盖哪些路径见 [`client-nsh/docs/parity.md`](client-nsh/docs/parity.md)。
+
+`client-nsh/nsh.lock` 跟着仓库走，不忽略：它钉住 `nsh` 自己解下来的依赖版本，别人（和 CI）
+`nsh check` 出来的东西才和这里一致。改 `nsh.json` 的依赖后再跑一次 `nsh add` 更新它即可。
 
 ## 打包成双击就能开的应用
 
@@ -140,6 +143,23 @@ cp nas.config.example.json nas.config.json
    出一条非模态提示条「重新登录」。密钥库不可用（Linux 没 keyring、库锁着）不崩，退回每次启动输密码，
    表单下有一行原因。细节与真机验证见 `docs/credentials.md`。
 
+**登录页**是三个可见字段加一个可选列表（`src/auth.tsx`）：
+
+- **NAS 地址**（`id:login-url`）、**登录账号**（`id:login-account`）、**DSM 密码**（`id:password-input`）。
+  地址和账号一进来就能填，密码只在密码阶段出现。
+- **选择账号**（`id:login-account-picker`）展开本机记住过的 `url + account` 列表（`id:login-recent-<i>`），
+  点一条就把地址和账号填回去，密码仍然要输。最多 8 条、新的在前、同一对地址+账号不重复，
+  末尾固定一条「使用另一个账号」（`id:login-other-account`）清空两个框。
+- 这份列表存在 `nas.config.json` 的 `recentAccounts: { url, account }[]` 里——**只有这两个字段**，
+  密码一个字都不写(`src/config.ts` 的 `withRecentAccount` / `recentAccountsOf` / `MAX_RECENT_ACCOUNTS`）。
+  登录成功才记一条（`id:password-submit` 成功之后）；存不下来（比如测试环境没有数据目录）只打一行
+  `error [config] save recent account failed`，不影响进网格。
+- **记住这台 NAS 的密码**（`id:remember-password`，role=checkbox）就是这个账号的密码进系统密钥库的开关：
+  勾着才存，取消勾选就把密钥库里那条删掉（`docs/credentials.md`）。切换账号表单共用同一个勾选和同一份
+  密钥库条目。
+- 登录中按钮变「登录中…」并禁用（`busy`），重试（`id:login-retry`）、切换并登录（`id:switch-submit`）、
+  刷新（`id:refresh`）同理，按住不放或连点都只会发一次。
+
 **真 NAS 上的验证（2026-12-08）：登录与首屏已通。** 用户自己在真机上完成了密码（和需要时的 6 位码）
 登录，落盘的会话随后被直接复用：`session` 文件 323 B、解密成功、sid 与 did 都在，`UserInfo me` 返回成功
 （这就是重启时应用发的那一发），所以“重启免密码”成立——靠的是 sid，不是密码。库总数 20,067，首页
@@ -183,13 +203,43 @@ cp nas.config.example.json nas.config.json
 | --- | --- |
 | ![切换账号入口](client-nsh/docs/screenshots/switch-entry.png) | ![切换账号表单](client-nsh/docs/screenshots/switch-account.png) |
 
-可点元素的四态（普通 / 悬停 / 按下 / 键盘焦点 / 禁用），同一个配方用在主按钮、筛选 chip、
-图标按钮、文件夹行与月份条上：`button-states.png`。悬停是前景色 7% 的混色、按下 14% 加 `scale(0.98)`、
-焦点是 2 pt 内描边、禁用降到 45% 且不出手型，过渡 120 ms（`src/feedback.ts`）。
+登录页现在长这样：三个字段 + 选账号的列表 + 记住密码的勾选。
 
-| 四态对照 |
+| 登录页三字段 | 选择账号 |
+| --- | --- |
+| ![登录页](client-nsh/docs/screenshots/login-fields.png) | ![选择账号](client-nsh/docs/screenshots/login-account-picker.png) |
+
+**所有可点元素只有一套状态**，从 `src/pressable.tsx` 出来（`components/ui/button.tsx` 的 `Button`、
+`src/icons.tsx` 的 `IconButton`、文件夹行、照片格、登录页的账号行与勾选框都落在它上面）：
+
+| 状态 | 取值 |
+| --- | --- |
+| rest | 基色（主按钮是 accent，次按钮是 card，其余透明） |
+| hover | `color-mix(基色 93%, 前景色)` |
+| pressed | `color-mix(基色 86%, 前景色)` + `scale(0.98)` |
+| focus（仅键盘） | 2 pt 内描边，`outlineOffset: -2` |
+| selected | accent 实底（按下去还会再深一层，所以「选中」和「按下」不像） |
+| disabled / busy | 不透明度 0.45，不吃指针、不吃键盘、不出手型 |
+
+过渡 120 ms，只动颜色、透明度和那 0.98 的缩放——不动任何布局属性，所以按下去不会把邻居挤走。
+命中区不足 32 pt 的小按钮（24 pt 的图标按钮）靠 `hitSlop` 补到 32（`src/feedback.ts` 的
+`MIN_HIT` / `TOUCH_SLOP`），不改它们自己的高度。
+
+| 六态对照（8 行控件 × 6 列） |
 | --- |
-| ![四态](client-nsh/docs/screenshots/button-states.png) |
+| ![六态](client-nsh/docs/screenshots/button-matrix.png) |
+
+时间轴右侧的年份段是唯一不走 `Pressable` 的可点元素：它们是拖拽把手（`onStartShouldSetResponder`），
+但悬停/按下/焦点用的是同一组 `hoverLook` / `pressLook` / `focusLook`，颜色和上面表里一致。
+
+按下态在真实窗口里长什么样，是在按钮真的被按住时拍的（`pressed-real.png`）：主按钮比 rest 深一档、
+整体缩 2%，其余像素不动。这张不是 `nsh test` 的截图拿到的——测试的每一步都要等前一步结束，
+`longPress` 结束前截不到图——而是另一个进程用 `PrintWindow` 连续拍窗口、再从这串帧里挑出按住的那几帧
+（按钮区均值 170,206,92 对 rest 的 195,235,104）。
+
+| 真实按住 |
+| --- |
+| ![按住](client-nsh/docs/screenshots/pressed-real.png) |
 
 中文在这一屏里的样子（`text-cn.png`）：搜索框、月份条「2026 年 8 月」、类型面板的「照片 · 18,333」、
 顶栏的图标按钮（清缓存 / 三档密度）都在同一张里。图标另存了 256 与 64 两张预览。

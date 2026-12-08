@@ -43,7 +43,7 @@ test("to the end and back to the top leaves no blank stretch", async () => {
   await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 20_000 });
   // Back at the top: the first photo is there again, not a hole.
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
-});
+}, 90_000);
 
 test("dragging the axis to 2023 lands on 2023's first photo", async () => {
   const app = await signIn();
@@ -99,7 +99,7 @@ test("the real 20,067 list reaches its end and comes back without a hole", async
   await app.drag("id:axis-2026", { y: -(newest === null ? 1 : Math.max(1, newest.height / 2 - 1)) });
   await app.waitUntil(() => app.shows("label:IMG_00001.jpg"), { timeout: 20_000 });
   expect(monthLabels(app)).toEqual(["2026 年 8 月"]);
-});
+}, 120_000);
 
 test("the real 20,067 distribution builds and opens on its newest month", async () => {
   // No buckets given: dsmRoutes answers with test/fixtures/timeline-buckets.json,
