@@ -45,6 +45,7 @@ import {
   withoutPressTransform,
 } from "../../lib/ui/press-stretch";
 import { AsText, type Live, read } from "../../lib/ui/utils";
+import { type } from "../../src/typography";
 import { Spinner } from "./spinner";
 
 // Public components
@@ -568,20 +569,20 @@ export function buttonLook(variant: Live<ButtonVariant> = "secondary", o?: Butto
   };
 }
 
-/** The label of a `buttonLook` of the same variant and options: 13 points with a pointer, 15 on a touch screen (`sm` 12 / 14, `lg` 14 / 17), medium weight. */
+/**
+ * The label of a `buttonLook` of the same variant and options: the app's body level (13 points,
+ * with the CJK font stack and room for a Chinese line), in the variant's ink. The look's own
+ * per-size font is deliberately not used: one size for every button keeps the interface even,
+ * and 13 is the size the rest of the app's text is set in.
+ */
 export function buttonLabel(
   variant: Live<ButtonVariant> = "secondary",
   o?: ButtonLookOptions,
 ): TextStyle {
   return {
+    ...type("body"),
     get color() {
       return ink(variant, o);
-    },
-    get fontSize() {
-      return dimensions(o).font;
-    },
-    get fontWeight() {
-      return font.weight("label");
     },
   };
 }

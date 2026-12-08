@@ -170,6 +170,37 @@ cp nas.config.example.json nas.config.json
 | --- | --- |
 | ![时间线](client-nsh/docs/screenshots/grid.png) | ![全屏](client-nsh/docs/screenshots/viewer.png) |
 
+中文在这一屏里的样子（`text-cn.png`）：搜索框、月份条「2026 年 8 月」、类型面板的「照片 · 18,333」、
+顶栏的图标按钮（清缓存 / 三档密度）都在同一张里。图标另存了 64px 预览（`icon.png`）。
+
+| 中文 | 图标 |
+| --- | --- |
+| ![中文](client-nsh/docs/screenshots/text-cn.png) | ![图标](client-nsh/docs/screenshots/icon.png) |
+
+## 图标、字体与界面图标
+
+**应用图标**是一份算出来的几何，不是手描的位图：`client-nsh/scripts/make-icon.py` 按 60° 一份算出
+六片叶子的多边形（外缘是 R=30% 画布的弧，内缘是转 8° 的弦，缝向内张开），写出
+`client-nsh/icon.svg`；PNG 是把这份 SVG 再读回来、逐条填出来的（所以导出和源文件是同一套顶点）。
+背景满幅 `#232761`，顶边 22% 高度上一段浅色渐变；`icons/icon-{1024…16}.png` 是各尺寸，
+`icon.ico` 内嵌 16/32/48/256 的 PNG 条目。
+
+`nsh.json` 的 `"icon": "icon.png"` 让 `nsh run` 起的窗口也带这个图标；`nsh package --icon icon.png`
+把它嵌进 exe。两边都验过：`ExtractAssociatedIcon(SynPhoNeo.exe)` 取出的 32×32 与 `icons/icon-32.png`
+只差边缘抗锯齿（102/1024 像素，最大通道差 43）；运行中的两个进程用 `GetClassLongPtr(GCLP_HICON)` /
+`WM_GETICON` 读到的 64×64 也都和 `icons/icon-64.png` 对上（208/4096 像素差，最大 54，全在边界）。
+
+**字体**按平台显式给：`src/typography.ts` 里一套 `"Segoe UI", "Microsoft YaHei", "PingFang SC",
+sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monospace`。NSH 的 `fontFamily`
+是逐 Text 的、不继承，所以三档字级也在这里：标题 17/600、正文 13/400、辅助 11/410，行高 1.45（25/19/16）。
+`components/ui/button.tsx` 的 `buttonLabel` 和输入框也走这套栈——按钮上的中文因此不是靠平台猜。
+
+**界面图标**用 lucide 的路径数据（`lib/ui/icons.tsx`，本项目补了 Play/Pause/Volume2/VolumeX/Trash2/三档密度）
+在 `Canvas` 上画，颜色读主题 token，大小 16pt，外面套 32pt 的 `IconButton`（`src/icons.tsx`）。
+换掉的是：搜索（放大镜）、清缓存（垃圾桶）、密度（三格 / 四格 / 一格）、文件夹展开箭头、
+灯箱左右箭头、播放/暂停、静音/取消静音、关闭（×）。图标不是文字节点，所以测试按
+`label:` 断言这些按钮（`test/video.test.tsx`）。
+
 ## 文档
 
 - [`docs/parity.md`](client-nsh/docs/parity.md)：和 Web 版逐项对齐，含可判定的验收标准。

@@ -18,6 +18,7 @@ import {
   type StoredSession,
 } from "./session";
 import { messageOf } from "./shared";
+import { FONT_SANS, type } from "./typography";
 import { AuthError, SessionExpiredError, SynologyPhotos } from "./synology";
 
 /** How often the app pokes the NAS to watch DSM's idle timer. */
@@ -233,7 +234,7 @@ export function AuthGate(props: {
     <View class="flex-1 bg-background">
       <If when={phase() === "checking"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
+          <Text class="text-muted-foreground" style={type("body")}>
             连接 NAS…
           </Text>
         </View>
@@ -241,15 +242,15 @@ export function AuthGate(props: {
 
       <If when={phase() === "password" || phase() === "otp"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 10 }}>
-          <Text class="text-foreground" style={{ fontSize: 18, fontWeight: "600" }}>
+          <Text class="text-foreground" style={type("title")}>
             SynPhoNeo
           </Text>
-          <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+          <Text class="text-muted-foreground" style={type("body")}>
             {props.config.account}
           </Text>
 
           <If when={notice() !== ""}>
-            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+            <Text class="text-muted-foreground" style={type("body")}>
               {notice()}
             </Text>
           </If>
@@ -264,7 +265,7 @@ export function AuthGate(props: {
               submitBehavior="submit"
               onChange={(event) => passwordDraft.set(event.value)}
               onSubmit={submitPassword}
-              style={{ width: 240 }}
+              style={{ width: 240, fontFamily: FONT_SANS, fontSize: 13 }}
             />
             <Button testID="password-submit" onPress={submitPassword}>
               登录
@@ -272,7 +273,7 @@ export function AuthGate(props: {
           </If>
 
           <If when={phase() === "otp"}>
-            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+            <Text class="text-muted-foreground" style={type("body")}>
               输入认证器里的 6 位验证码
             </Text>
             <Input
@@ -283,7 +284,7 @@ export function AuthGate(props: {
               submitBehavior="submit"
               onChange={(event) => codeDraft.set(event.value)}
               onSubmit={() => void signIn()}
-              style={{ width: 180 }}
+              style={{ width: 180, fontFamily: FONT_SANS, fontSize: 13 }}
             />
             <View style={{ flexDirection: "row", gap: 8 }}>
               <Button testID="otp-submit" onPress={() => void signIn()}>
@@ -296,7 +297,7 @@ export function AuthGate(props: {
           </If>
 
           <If when={errorText() !== ""}>
-            <Text class="text-destructive" style={{ fontSize: 12 }}>
+            <Text class="text-destructive" style={type("body")}>
               {errorText()}
             </Text>
           </If>
@@ -305,10 +306,10 @@ export function AuthGate(props: {
 
       <If when={phase() === "error"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
-          <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>
+          <Text class="text-foreground" style={type("title")}>
             没能连上 NAS
           </Text>
-          <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
+          <Text class="text-muted-foreground" style={type("body")}>
             {errorText()}
           </Text>
           <Button variant="secondary" onPress={() => askForPassword("")}>

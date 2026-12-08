@@ -3,6 +3,7 @@
   "id": "com.example.synphoneo",
   "version": "0.1.0",
   "build": 1,
+  "icon": "icon.png",
   "theme": "./theme.json",
   "resolve": {
     "alias": {
@@ -11,17 +12,42 @@
   },
   "window": {
     "title": "SynPhoNeo",
-    "defaultSize": { "width": 1280, "height": 860 },
-    "minSize": { "width": 720, "height": 480 }
+    "defaultSize": {
+      "width": 1280,
+      "height": 860
+    },
+    "minSize": {
+      "width": 720,
+      "height": 480
+    }
   },
   "capabilities": {
-    "network": { "hosts": ["*"] },
-    "fs": {
-      "read": ["${pluginDir}", "${dataDir}"],
-      "write": ["${dataDir}"]
+    "network": {
+      "hosts": [
+        "*"
+      ]
     },
-    "windows": { "kinds": ["normal"], "max": 1 },
-    "openUrl": { "schemes": ["http", "https"] },
+    "fs": {
+      "read": [
+        "${pluginDir}",
+        "${dataDir}"
+      ],
+      "write": [
+        "${dataDir}"
+      ]
+    },
+    "windows": {
+      "kinds": [
+        "normal"
+      ],
+      "max": 1
+    },
+    "openUrl": {
+      "schemes": [
+        "http",
+        "https"
+      ]
+    },
     "application": true
   }
 }

@@ -116,7 +116,8 @@ test("the lightbox plays a video in the platform's own player", async () => {
   ]).toEqual([1, 1, 1, 1, 1]);
   // Paused at the start: no autoplay, and the length comes from the row.
   expect(app.texts()).toContain("0:00 / 0:10");
-  expect(app.texts()).toContain("播放");
+  // The transport is icons now: its name, not a text node, says which way it is.
+  expect(app.count("label:播放")).toBe(1);
   // How far in: a bar and the time, and the two jumps the app sends the player.
   await app.press("id:video-forward");
   await app.waitUntil(() => app.texts().includes("0:10 / 0:10"), { timeout: 5_000 });
@@ -124,17 +125,17 @@ test("the lightbox plays a video in the platform's own player", async () => {
   await app.waitUntil(() => app.texts().includes("0:00 / 0:10"), { timeout: 5_000 });
   // How loud: one press mutes, another brings the sound back.
   await app.press("id:video-mute");
-  await app.waitUntil(() => app.texts().includes("取消静音"), { timeout: 5_000 });
+  await app.waitUntil(() => app.count("label:取消静音") === 1, { timeout: 5_000 });
   await app.press("id:video-mute");
-  await app.waitUntil(() => app.texts().includes("静音"), { timeout: 5_000 });
+  await app.waitUntil(() => app.count("label:静音") === 1, { timeout: 5_000 });
 
   // The command the app sends is the player's state: pressing play makes it play.
   await app.press("id:video-play");
-  await app.waitUntil(() => app.texts().includes("暂停"), { timeout: 5_000 });
+  await app.waitUntil(() => app.count("label:暂停") === 1, { timeout: 5_000 });
   expect(app.accessibility("id:video-play")?.pressed).toBe("true");
 
   await app.press("id:video-play");
-  await app.waitUntil(() => app.texts().includes("播放"), { timeout: 5_000 });
+  await app.waitUntil(() => app.count("label:播放") === 1, { timeout: 5_000 });
   expect(app.accessibility("id:video-play")?.pressed).toBe("false");
 });
 

@@ -35,6 +35,13 @@ test("login, code screen, grid and viewer", async () => {
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
   await app.screenshot("docs/screenshots/grid.png");
 
+  // The month bar, the toolbar icons and a filter panel's Chinese (type names and
+  // counts) in one frame: what the fonts have to keep readable.
+  await app.press("id:type-toggle");
+  await app.waitFor("id:type-option-0", { timeout: 10_000 });
+  await app.screenshot("docs/screenshots/text-cn.png");
+  await app.press("id:type-toggle");
+
   await app.press("label:IMG_00001.jpg");
   await app.waitUntil(() => app.texts().some((text) => text.includes("IMG_00001.jpg")));
   await app.screenshot("docs/screenshots/viewer.png");

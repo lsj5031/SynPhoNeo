@@ -20,6 +20,24 @@ import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { exifLine } from "./exif";
 import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClearCacheIcon,
+  DensityLarge,
+  DensityMedium,
+  DensitySmall,
+  Glyph,
+  IconButton,
+  Pause,
+  Play,
+  Search,
+  VolumeOff,
+  VolumeOn,
+  X,
+} from "./icons";
+import { FONT_SANS, type } from "./typography";
+import {
   dayLabel,
   dayStart,
   folderAncestors,
@@ -141,7 +159,7 @@ function Tile(props: {
             backgroundColor: "rgba(0, 0, 0, 0.62)",
           }}
         >
-          <Text class="text-on-media" style={{ fontSize: 11 }}>
+          <Text class="text-on-media" style={type("muted")}>
             {item.durationMs === undefined ? "视频" : durationText(lengthOf(item))}
           </Text>
         </View>
@@ -1189,53 +1207,57 @@ export function Library(props: {
         class="flex-row items-center border-b border-border"
         style={{ paddingHorizontal: PAD, paddingVertical: 10, gap: 12 }}
       >
-        <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>
+        <Text class="text-foreground" style={type("title")}>
           SynPhoNeo
         </Text>
-        <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+        <Text class="text-muted-foreground" style={type("body")}>
           {countLabel()}
         </Text>
         <View style={{ flex: 1 }} />
         <If when={errorText() !== ""}>
-          <Text class="text-destructive" style={{ fontSize: 12 }}>
+          <Text class="text-destructive" style={type("body")}>
             {errorText()}
           </Text>
         </If>
         <If when={cacheNotice() !== ""}>
-          <Text testID="cache-notice" class="text-muted-foreground" style={{ fontSize: 12 }}>
+          <Text testID="cache-notice" class="text-muted-foreground" style={type("body")}>
             {cacheNotice()}
           </Text>
         </If>
         <If when={props.thumbs !== undefined}>
-          <Button testID="cache-clear" size="sm" variant="secondary" onPress={() => void clearCache()}>
-            清缓存
-          </Button>
+          <IconButton
+            testID="cache-clear"
+            label="清缓存"
+            icon={ClearCacheIcon}
+            tone="muted"
+            onPress={() => void clearCache()}
+          />
         </If>
-        <View style={{ flexDirection: "row", gap: 4 }}>
-          <Button
+        <View style={{ flexDirection: "row", gap: 2 }}>
+          <IconButton
             testID="density-small"
-            size="sm"
-            variant={density() === "small" ? "default" : "secondary"}
+            label="小"
+            icon={DensitySmall}
+            pressed={density() === "small"}
+            active={density() === "small"}
             onPress={() => setDensity("small")}
-          >
-            小
-          </Button>
-          <Button
+          />
+          <IconButton
             testID="density-medium"
-            size="sm"
-            variant={density() === "medium" ? "default" : "secondary"}
+            label="中"
+            icon={DensityMedium}
+            pressed={density() === "medium"}
+            active={density() === "medium"}
             onPress={() => setDensity("medium")}
-          >
-            中
-          </Button>
-          <Button
+          />
+          <IconButton
             testID="density-large"
-            size="sm"
-            variant={density() === "large" ? "default" : "secondary"}
+            label="大"
+            icon={DensityLarge}
+            pressed={density() === "large"}
+            active={density() === "large"}
             onPress={() => setDensity("large")}
-          >
-            大
-          </Button>
+          />
         </View>
         <If when={props.onLogout !== undefined}>
           <Button testID="logout" size="sm" variant="secondary" onPress={() => props.onLogout?.()}>
@@ -1258,15 +1280,18 @@ export function Library(props: {
         class="border-b border-border"
         style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}
       >
-        <Input
-          testID="keyword-input"
-          value={keywordDraft()}
-          placeholder="搜索文件名"
-          submitBehavior="submit"
-          onChange={(event) => onKeywordChange(event.value)}
-          onSubmit={() => void reload({ ...filter(), keyword: keywordDraft() })}
-          style={{ width: 180 }}
-        />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Glyph icon={Search} tone="muted" />
+          <Input
+            testID="keyword-input"
+            value={keywordDraft()}
+            placeholder="搜索文件名"
+            submitBehavior="submit"
+            onChange={(event) => onKeywordChange(event.value)}
+            onSubmit={() => void reload({ ...filter(), keyword: keywordDraft() })}
+            style={{ width: 180, fontFamily: FONT_SANS, fontSize: 13 }}
+          />
+        </View>
         <Input
           testID="date-from"
           value={fromDraft()}
@@ -1274,7 +1299,7 @@ export function Library(props: {
           submitBehavior="submit"
           onChange={(event) => fromDraft.set(event.value)}
           onSubmit={applyDates}
-          style={{ width: 150 }}
+          style={{ width: 150, fontFamily: FONT_SANS, fontSize: 13 }}
         />
         <Input
           testID="date-to"
@@ -1283,7 +1308,7 @@ export function Library(props: {
           submitBehavior="submit"
           onChange={(event) => toDraft.set(event.value)}
           onSubmit={applyDates}
-          style={{ width: 150 }}
+          style={{ width: 150, fontFamily: FONT_SANS, fontSize: 13 }}
         />
         <Button
           testID="folder-toggle"
@@ -1364,7 +1389,7 @@ export function Library(props: {
           style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6 }}
         >
           <If when={facetError() !== ""}>
-            <Text testID="facet-error" class="text-destructive" style={{ fontSize: 11 }}>
+            <Text testID="facet-error" class="text-destructive" style={type("muted")}>
               {panel() === "camera" || panel() === "lens" ? "相机/镜头读不到：" : "类型读不到："}
               {facetError()}
             </Text>
@@ -1377,13 +1402,13 @@ export function Library(props: {
                 variant={filter().cameraId === camera.id ? "default" : "secondary"}
                 onPress={() => selectCamera(camera.id)}
               >
-                <Text testID={`camera-option-text-${camera.id}`}>
+                <Text testID={`camera-option-text-${camera.id}`} style={type("body")}>
                   {`${camera.name} · ${facetCountText(cameraKey(camera.id))}`}
                 </Text>
               </Button>
             ))}
             <If when={cameras().length === 0 && facetError() === ""}>
-              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+              <Text class="text-muted-foreground" style={type("muted")}>
                 没有相机信息
               </Text>
             </If>
@@ -1396,32 +1421,32 @@ export function Library(props: {
                 variant={filter().lensId === lens.id ? "default" : "secondary"}
                 onPress={() => selectLens(lens.id)}
               >
-                <Text testID={`lens-option-text-${lens.id}`}>
+                <Text testID={`lens-option-text-${lens.id}`} style={type("body")}>
                   {`${lens.name} · ${facetCountText(lensKey(lens.id, filter().cameraId))}`}
                 </Text>
               </Button>
             ))}
             <If when={lenses().length === 0 && facetError() === ""}>
-              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+              <Text class="text-muted-foreground" style={type("muted")}>
                 {filter().cameraId === undefined ? "没有镜头信息" : "这台相机没有镜头信息"}
               </Text>
             </If>
           </If>
           <If when={panel() === "type"}>
-            {types().map((type) => (
+            {types().map((kind) => (
               <Button
-                testID={`type-option-${type.id}`}
+                testID={`type-option-${kind.id}`}
                 size="sm"
-                variant={filter().itemType === type.id ? "default" : "secondary"}
-                onPress={() => selectType(type.id)}
+                variant={filter().itemType === kind.id ? "default" : "secondary"}
+                onPress={() => selectType(kind.id)}
               >
-                <Text testID={`type-option-text-${type.id}`}>
-                  {`${typeName(type)} · ${facetCountText(typeKey(type.id))}`}
+                <Text testID={`type-option-text-${kind.id}`} style={type("body")}>
+                  {`${typeName(kind)} · ${facetCountText(typeKey(kind.id))}`}
                 </Text>
               </Button>
             ))}
             <If when={types().length === 0 && facetError() === ""}>
-              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+              <Text class="text-muted-foreground" style={type("muted")}>
                 没有类型信息
               </Text>
             </If>
@@ -1452,19 +1477,19 @@ export function Library(props: {
         <If when={panel() === "folder"}>
           <View testID="folder-panel" class="border-r border-border" style={{ width: 224 }}>
             <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingVertical: 8 }}>
-              <Text class="text-muted-foreground" style={{ fontSize: 11, fontWeight: "600" }}>
+              <Text class="text-muted-foreground" style={type("muted", { fontWeight: 600 })}>
                 文件夹
               </Text>
               <View style={{ flex: 1 }} />
               <If when={treeBusy().length > 0 && treeRowsNow().length === 0}>
-                <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+                <Text class="text-muted-foreground" style={type("muted")}>
                   载入中…
                 </Text>
               </If>
             </View>
 
             <If when={treeRootError() !== ""}>
-              <Text testID="folder-error" class="text-destructive" style={{ fontSize: 11, paddingHorizontal: 10 }}>
+              <Text testID="folder-error" class="text-destructive" style={type("muted", { paddingHorizontal: 10 })}>
                 文件夹读不到：{treeRootError()}
               </Text>
             </If>
@@ -1485,14 +1510,13 @@ export function Library(props: {
                         paddingRight: 8,
                       }}
                     >
-                      <Button
+                      <IconButton
                         testID={`folder-toggle-${node.id}`}
-                        size="sm"
-                        variant="secondary"
+                        label={open ? "收起" : "展开"}
+                        icon={open ? ChevronDown : ChevronRight}
+                        tone="muted"
                         onPress={() => toggleTreeFolder(node.id)}
-                      >
-                        {open ? "▾" : "▸"}
-                      </Button>
+                      />
                       <View
                         testID={`folder-node-${node.id}`}
                         role="button"
@@ -1513,7 +1537,7 @@ export function Library(props: {
                         <Text
                           testID={`folder-name-${node.id}`}
                           class={count === 0 ? "text-muted-foreground" : "text-foreground"}
-                          style={{ fontSize: 12, fontWeight: selected ? "600" : "400" }}
+                          style={type("body", { fontWeight: selected ? 600 : 400 })}
                         >
                           {folderLeaf(node.name)}
                         </Text>
@@ -1521,7 +1545,7 @@ export function Library(props: {
                         <Text
                           testID={`folder-count-${node.id}`}
                           class="text-muted-foreground"
-                          style={{ fontSize: 11 }}
+                          style={type("muted")}
                         >
                           {folderCountText(count ?? null, error)}
                         </Text>
@@ -1531,7 +1555,7 @@ export function Library(props: {
                       <Text
                         testID={`folder-node-error-${node.id}`}
                         class="text-destructive"
-                        style={{ fontSize: 10, paddingLeft: 30 + depth * 14, paddingBottom: 4 }}
+                        style={type("muted", { paddingLeft: 30 + depth * 14, paddingBottom: 4 })}
                       >
                         {error}
                       </Text>
@@ -1615,7 +1639,7 @@ export function Library(props: {
                 paddingHorizontal: PAD,
               }}
             >
-              <Text class="text-foreground" style={{ fontSize: 12, fontWeight: "600" }}>
+              <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
                 {sticky()}
               </Text>
             </View>
@@ -1625,7 +1649,7 @@ export function Library(props: {
             <View
               style={{ position: "absolute", top: 80, left: 0, right: 0, alignItems: "center", gap: 8 }}
             >
-              <Text testID="empty-hint" class="text-muted-foreground" style={{ fontSize: 13 }}>
+              <Text testID="empty-hint" class="text-muted-foreground" style={type("body")}>
                 {filter().folderId !== undefined && !hasNonFolderCondition()
                   ? "空文件夹"
                   : hasConditions(filter())
@@ -1673,7 +1697,7 @@ export function Library(props: {
               hoverStyle={{ opacity: 0.7 }}
               activeStyle={{ opacity: 0.5 }}
             >
-              <Text class="text-muted-foreground" style={{ fontSize: 11 }}>
+              <Text class="text-muted-foreground" style={type("muted")}>
                 {span.year}
               </Text>
             </View>
@@ -1688,7 +1712,7 @@ export function Library(props: {
           class="bg-muted"
           style={{ position: "absolute", right: 64, top: 60, padding: 6, borderRadius: 6 }}
         >
-          <Text class="text-foreground" style={{ fontSize: 12 }}>
+          <Text class="text-foreground" style={type("body")}>
             {axisPreview()}
           </Text>
         </View>
@@ -1697,13 +1721,11 @@ export function Library(props: {
       <If when={open()}>
         <View class="bg-media" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
           <View style={{ flexDirection: "row", alignItems: "center", padding: 12, gap: 12 }}>
-            <Text class="text-on-media" style={{ fontSize: 12 }}>
+            <Text class="text-on-media" style={type("body")}>
               {viewerLabel()}
             </Text>
             <View style={{ flex: 1 }} />
-            <Button size="sm" variant="secondary" onPress={() => viewer.set(null)}>
-              关闭 (Esc)
-            </Button>
+            <IconButton label="关闭 (Esc)" icon={X} tone="onMedia" onPress={() => viewer.set(null)} />
           </View>
 
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 8 }}>
@@ -1752,7 +1774,7 @@ export function Library(props: {
                 style={{ width: "100%", height: "100%", objectFit: "contain" }}
               />
               <View style={{ position: "absolute", bottom: 16, alignItems: "center", gap: 8 }}>
-                <Text testID="video-fallback" class="text-on-media" style={{ fontSize: 12 }}>
+                <Text testID="video-fallback" class="text-on-media" style={type("body")}>
                   用系统播放器打开
                 </Text>
                 <Button
@@ -1772,16 +1794,16 @@ export function Library(props: {
               testID="video-controls"
               style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 12 }}
             >
-              <Button
+              <IconButton
                 testID="video-play"
-                size="sm"
-                variant="secondary"
-                accessibilityState={{ pressed: videoPlaying() }}
+                label={videoPlaying() ? "暂停" : "播放"}
+                icon={videoPlaying() ? Pause : Play}
+                fill={!videoPlaying()}
+                tone="onMedia"
+                pressed={videoPlaying()}
                 onPress={() => togglePlay()}
-              >
-                {videoPlaying() ? "暂停" : "播放"}
-              </Button>
-              <Text testID="video-time" class="text-on-media" style={{ fontSize: 12 }}>
+              />
+              <Text testID="video-time" class="text-on-media" style={type("num")}>
                 {durationText(videoPosition())} / {durationText(videoLength())}
               </Text>
               {/* A drawn bar, not a Slider: the app owns the position, so what it
@@ -1811,14 +1833,13 @@ export function Library(props: {
               <Button testID="video-forward" size="sm" variant="secondary" onPress={() => seekTo(videoPosition() + 10)}>
                 +10 秒
               </Button>
-              <Button
+              <IconButton
                 testID="video-mute"
-                size="sm"
-                variant="secondary"
+                label={videoVolume() > 0 ? "静音" : "取消静音"}
+                icon={videoVolume() > 0 ? VolumeOn : VolumeOff}
+                tone="onMedia"
                 onPress={() => videoVolume.set(videoVolume() > 0 ? 0 : 0.8)}
-              >
-                {videoVolume() > 0 ? "静音" : "取消静音"}
-              </Button>
+              />
             </View>
           </If>
 
@@ -1831,7 +1852,7 @@ export function Library(props: {
               gap: 12,
             }}
           >
-            <Text testID="exif-line" class="text-on-media" style={{ fontSize: 12, flex: 1 }}>
+            <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1 })}>
               {exifLine(exifFields(), viewerSize())}
             </Text>
             <Button testID="open-original" size="sm" variant="secondary" onPress={() => void openOriginal()}>
@@ -1843,7 +1864,7 @@ export function Library(props: {
             <Text
               testID="original-error"
               class="text-destructive"
-              style={{ fontSize: 12, paddingHorizontal: 16 }}
+              style={type("body", { paddingHorizontal: 16 })}
             >
               {originalError()}
             </Text>
@@ -1858,15 +1879,11 @@ export function Library(props: {
               gap: 12,
             }}
           >
-            <Button size="sm" variant="secondary" onPress={() => step(-1)}>
-              ← 上一张
-            </Button>
-            <Text class="text-on-media" style={{ fontSize: 12 }}>
+            <IconButton label="上一张" icon={ChevronLeft} tone="onMedia" onPress={() => step(-1)} />
+            <Text class="text-on-media" style={type("body")}>
               左右键切换 · Esc 退出
             </Text>
-            <Button size="sm" variant="secondary" onPress={() => step(1)}>
-              下一张 →
-            </Button>
+            <IconButton label="下一张" icon={ChevronRight} tone="onMedia" onPress={() => step(1)} />
           </View>
         </View>
       </If>

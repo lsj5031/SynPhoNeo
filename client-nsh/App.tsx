@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AuthGate } from "./src/auth";
 import { CONFIG_HINT, ConfigMissingError, loadConfig, parseConfig, saveConfig, type NasConfig } from "./src/config";
 import { messageOf } from "./src/shared";
+import { FONT_SANS, type } from "./src/typography";
 
 const PAD = 16;
 const GAP = 8;
@@ -74,10 +75,10 @@ function App() {
             class="flex-row items-center border-b border-border"
             style={{ paddingHorizontal: PAD, paddingVertical: 10 }}
           >
-            <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>
+            <Text class="text-foreground" style={type("title")}>
               SynPhoNeo
             </Text>
-            <Text class="text-muted-foreground" style={{ fontSize: 12, marginLeft: 12 }}>
+            <Text class="text-muted-foreground" style={type("muted", { marginLeft: 12 })}>
               连接 NAS…
             </Text>
           </View>
@@ -96,14 +97,14 @@ function App() {
           needs. The password comes after this, in the login the app always had. */}
       <If when={status() === "setup"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
-          <Text class="text-foreground" style={{ fontSize: 16, fontWeight: "600" }}>
+          <Text class="text-foreground" style={type("title")}>
             填一下 NAS 的地址
           </Text>
-          <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+          <Text class="text-muted-foreground" style={type("body")}>
             只需要地址和账号，密码在后面登录时再输；这两项存在本机的应用数据目录里。
           </Text>
           <View style={{ width: 420, gap: 8 }}>
-            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+            <Text class="text-muted-foreground" style={type("body")}>
               NAS 地址（带 http:// 或 https:// 与端口）
             </Text>
             <Input
@@ -112,8 +113,9 @@ function App() {
               placeholder="http://192.168.1.10:5000"
               onChange={(event) => urlDraft.set(event.value)}
               onSubmit={() => void submitForm()}
+              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
             />
-            <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+            <Text class="text-muted-foreground" style={type("body")}>
               登录账号
             </Text>
             <Input
@@ -122,10 +124,11 @@ function App() {
               placeholder="账号"
               onChange={(event) => accountDraft.set(event.value)}
               onSubmit={() => void submitForm()}
+              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
             />
           </View>
           <If when={formError() !== ""}>
-            <Text testID="setup-error" class="text-destructive" style={{ fontSize: 12 }}>
+            <Text testID="setup-error" class="text-destructive" style={type("body")}>
               {formError()}
             </Text>
           </If>
@@ -137,13 +140,13 @@ function App() {
 
       <If when={status() === "error"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
-          <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>
+          <Text class="text-foreground" style={type("title")}>
             没能连上 NAS
           </Text>
-          <Text class="text-muted-foreground" style={{ fontSize: 13 }}>
+          <Text class="text-muted-foreground" style={type("body")}>
             {errorText()}
           </Text>
-          <Text class="text-muted-foreground" style={{ fontSize: 12 }}>
+          <Text class="text-muted-foreground" style={type("muted")}>
             {CONFIG_HINT}
           </Text>
           <View style={{ flexDirection: "row", gap: 8 }}>
