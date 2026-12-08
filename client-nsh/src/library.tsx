@@ -2,7 +2,20 @@
 // year axis on the right, and a virtualised list that only builds the rows near the
 // viewport. Layout math lives in timeline.ts; this file is the view and paging.
 
-import { computed, effect, Image, keymap, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import {
+  computed,
+  effect,
+  Image,
+  keymap,
+  openUrl,
+  Scroll,
+  signal,
+  Text,
+  Video,
+  View,
+  type ScrollRef,
+  type VideoRef,
+} from "nsh";
 import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { exifLine } from "./exif";
@@ -60,6 +73,22 @@ const HEADER_HEIGHT = 34;
 /** Rows kept loaded beyond the viewport, above and below. */
 const OVERSCAN_ROWS = 3;
 
+/** A length as the grid badge and the player show it: `7:03`, `1:02:03`. */
+function durationText(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const rest = String(whole % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}`
+    : `${minutes}:${rest}`;
+}
+
+/** A video's length in seconds, from the row's `video_meta.duration` (ms). */
+function lengthOf(item: PhotoItem): number {
+  return item.durationMs === undefined ? 0 : item.durationMs / 1000;
+}
+
 /** One cell: the photo, or a placeholder while its page is on the way. */
 function Tile(props: {
   item: PhotoItem | undefined;
@@ -97,6 +126,25 @@ function Tile(props: {
       </If>
       <If when={props.src === ""}>
         <View testID="tile-loading" style={{ flex: 1, height: "100%", opacity: 0.35 }} class="bg-muted" />
+      </If>
+      {/* Photos have no badge: only a video row carries a length. */}
+      <If when={item.type === "video"}>
+        <View
+          testID="tile-duration"
+          style={{
+            position: "absolute",
+            top: 6,
+            right: 6,
+            paddingHorizontal: 5,
+            paddingVertical: 1,
+            borderRadius: 4,
+            backgroundColor: "rgba(0, 0, 0, 0.62)",
+          }}
+        >
+          <Text class="text-on-media" style={{ fontSize: 11 }}>
+            {item.durationMs === undefined ? "视频" : durationText(lengthOf(item))}
+          </Text>
+        </View>
       </If>
     </View>
   );
@@ -153,6 +201,13 @@ export function Library(props: {
   const density = signal<Density>("medium");
   const exifFields = signal<Record<string, string>>({});
   const originalError = signal("");
+  // The lightbox's video: playback is a `paused` prop on the platform's Video
+  // (no play() command), so the app owns the state and the platform follows it.
+  const videoPlaying = signal(false);
+  const videoPosition = signal(0);
+  const videoLength = signal(0);
+  const videoVolume = signal(0.8);
+  const videoError = signal("");
   const cacheNotice = signal("");
   /** Bumped by the cache when a tile's bytes arrive, so the grid redraws. */
   const thumbTick = signal(0);
@@ -161,6 +216,10 @@ export function Library(props: {
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** The photo the grid must keep at the top across a density change. */
   let pendingAnchor: number | null = null;
+  /** The lightbox's player, for `seek` (its only command). */
+  let videoRef: VideoRef | null = null;
+  /** The index the video state belongs to, so paging resets it once. */
+  let videoFor: number | null = null;
   /** The first load runs before the NAS's months are known: it may paint early. */
   let firstLoadPending = false;
   let provisionalPainted = false;
@@ -479,6 +538,12 @@ export function Library(props: {
     const item = itemAt(index);
     return item === undefined ? "" : thumbSrc(item, item.ready.xl ? "xl" : "m");
   });
+  const viewerItem = computed(() => {
+    const index = viewer();
+    return index === null ? undefined : itemAt(index);
+  });
+  /** Only a video row plays here; a live photo still opens as its still. */
+  const viewerIsVideo = computed(() => viewerItem()?.type === "video");
 
   /**
    * A tile's source: from the cache when the service has it, else the NAS URL
@@ -674,6 +739,33 @@ export function Library(props: {
   }
 
   /** Keeps the photo at the top anchored across a rebuild. */
+
+  // Opening another item (or closing) starts the player over: paused, at 0.
+  effect(() => {
+    const index = viewer();
+    if (index === videoFor) return;
+    videoFor = index;
+    const item = viewerItem();
+    videoPlaying.set(false);
+    videoPosition.set(0);
+    videoError.set("");
+    videoLength.set(item === undefined || item.type !== "video" ? 0 : lengthOf(item));
+  });
+
+  function togglePlay() {
+    const item = viewerItem();
+    if (item === undefined || item.type !== "video") return;
+    // Sent as the `paused` prop: the platform starts or stops there.
+    console.log(`[video] ${videoPlaying() ? "pause" : "play"} ${item.filename}`);
+    videoPlaying.update((playing) => !playing);
+  }
+
+  function seekTo(seconds: number) {
+    const length = videoLength();
+    const target = Math.max(0, length > 0 ? Math.min(seconds, length) : seconds);
+    videoPosition.set(target);
+    videoRef?.seek(target);
+  }
 
   async function openOriginal() {
     const index = viewer();
@@ -979,15 +1071,18 @@ export function Library(props: {
   /** Camera / lens / type: one choice each, a second press clears it. */
   function selectCamera(id: number) {
     const cameraId = filter().cameraId === id ? undefined : id;
+    panel.set("none");
     void reload({ ...filter(), cameraId, lensId: cameraId === undefined ? filter().lensId : undefined });
     void loadFacets(cameraId);
   }
 
   function selectLens(id: number) {
+    panel.set("none");
     void reload({ ...filter(), lensId: filter().lensId === id ? undefined : id });
   }
 
   function selectType(id: number) {
+    panel.set("none");
     void reload({ ...filter(), itemType: filter().itemType === id ? undefined : id });
   }
 
@@ -1612,12 +1707,120 @@ export function Library(props: {
           </View>
 
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 8 }}>
-            <Image
-              src={viewerSrc()}
-              fadeDuration={140}
-              style={{ width: "100%", height: "100%", objectFit: "contain" }}
-            />
+            <If when={!viewerIsVideo()}>
+              <Image
+                src={viewerSrc()}
+                fadeDuration={140}
+                style={{ width: "100%", height: "100%", objectFit: "contain" }}
+              />
+            </If>
+            {/* The platform's own player (AVPlayer / MediaPlayer) on the NAS's
+                original with its `_sid`: it streams with range requests (§11). */}
+            <If when={viewerIsVideo() && videoError() === ""}>
+              <Video
+                testID="video-player"
+                src={viewerItem() === undefined ? "" : originalUrl(base(), sid(), viewerItem()!)}
+                poster={viewerSrc()}
+                paused={!videoPlaying()}
+                volume={videoVolume()}
+                progressUpdateInterval={250}
+                ref={(node) => {
+                  videoRef = node;
+                }}
+                onLoad={(event) => {
+                  if (event.duration > 0) videoLength.set(event.duration);
+                }}
+                onProgress={(event) => {
+                  videoPosition.set(event.currentTime);
+                  if (event.duration > 0) videoLength.set(event.duration);
+                }}
+                onEnd={() => videoPlaying.set(false)}
+                onError={(event) => {
+                  console.log(`[video] error ${event.code ?? ""} ${event.message}`);
+                  videoError.set(event.message);
+                  videoPlaying.set(false);
+                }}
+                style={{ width: "100%", height: "100%" }}
+              />
+            </If>
+            {/* Nothing here could decode it: the frame the NAS made, and the way out. */}
+            <If when={viewerIsVideo() && videoError() !== ""}>
+              <Image
+                testID="video-cover"
+                src={viewerSrc()}
+                fadeDuration={140}
+                style={{ width: "100%", height: "100%", objectFit: "contain" }}
+              />
+              <View style={{ position: "absolute", bottom: 16, alignItems: "center", gap: 8 }}>
+                <Text testID="video-fallback" class="text-on-media" style={{ fontSize: 12 }}>
+                  用系统播放器打开
+                </Text>
+                <Button
+                  testID="video-system"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => void openOriginal()}
+                >
+                  用系统播放器打开
+                </Button>
+              </View>
+            </If>
           </View>
+
+          <If when={viewerIsVideo() && videoError() === ""}>
+            <View
+              testID="video-controls"
+              style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 12 }}
+            >
+              <Button
+                testID="video-play"
+                size="sm"
+                variant="secondary"
+                accessibilityState={{ pressed: videoPlaying() }}
+                onPress={() => togglePlay()}
+              >
+                {videoPlaying() ? "暂停" : "播放"}
+              </Button>
+              <Text testID="video-time" class="text-on-media" style={{ fontSize: 12 }}>
+                {durationText(videoPosition())} / {durationText(videoLength())}
+              </Text>
+              {/* A drawn bar, not a Slider: the app owns the position, so what it
+                  shows and what it asks the player for are the same number. */}
+              <View
+                testID="video-progress"
+                style={{
+                  flex: 1,
+                  height: 4,
+                  borderRadius: 2,
+                  backgroundColor: "rgba(255, 255, 255, 0.28)",
+                  overflow: "hidden",
+                }}
+              >
+                <View
+                  testID="video-progress-fill"
+                  style={{
+                    height: 4,
+                    width: `${Math.round(clamp01(videoLength() > 0 ? videoPosition() / videoLength() : 0) * 100)}%`,
+                    backgroundColor: "#f5f5f5",
+                  }}
+                />
+              </View>
+              <Button testID="video-back" size="sm" variant="secondary" onPress={() => seekTo(videoPosition() - 10)}>
+                −10 秒
+              </Button>
+              <Button testID="video-forward" size="sm" variant="secondary" onPress={() => seekTo(videoPosition() + 10)}>
+                +10 秒
+              </Button>
+              <Button
+                testID="video-mute"
+                size="sm"
+                variant="secondary"
+                onPress={() => videoVolume.set(videoVolume() > 0 ? 0 : 0.8)}
+              >
+                {videoVolume() > 0 ? "静音" : "取消静音"}
+              </Button>
+            </View>
+          </If>
 
           <View
             testID="exif-bar"

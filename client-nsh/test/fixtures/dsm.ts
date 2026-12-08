@@ -106,21 +106,27 @@ export const FACET_TYPES = [
   { id: 1, name: "video", count: 20 },
 ] as const;
 
-/** A video every 12th item starting at index 6. */
-function isVideo(index: number): boolean {
-  return index % 12 === 6;
+/** Which items are videos: by default every 12th from index 6, or exactly N spread out. */
+function videoPlan(total: number, count?: number): ReadonlySet<number> {
+  const set = new Set<number>();
+  if (count === undefined) {
+    for (let index = 6; index < total; index += 12) set.add(index);
+    return set;
+  }
+  for (let k = 0; k < count; k++) set.add(Math.floor((k * total) / count));
+  return set;
 }
 
 /** Which camera took the item: 180 / 181, or none (videos and every 2nd photo). */
-function cameraOf(index: number): number | undefined {
-  if (isVideo(index)) return undefined;
+function cameraOf(index: number, videos: ReadonlySet<number>): number | undefined {
+  if (videos.has(index)) return undefined;
   if (index % 4 === 0) return 180;
   if (index % 4 === 2) return 181;
   return undefined;
 }
 
-function lensOf(index: number): number | undefined {
-  const camera = cameraOf(index);
+function lensOf(index: number, videos: ReadonlySet<number>): number | undefined {
+  const camera = cameraOf(index, videos);
   if (camera === 180) return 89;
   if (camera === 181) return 90;
   return undefined;
@@ -163,6 +169,10 @@ export interface StubOptions {
   requireSid?: boolean;
   /** Answer 801 to `Browse.Folder list`: the tree must say why, not show nothing. */
   folderError?: boolean;
+  /** How many items are videos; unset: every 12th. The real library has 63 of 20,067. */
+  videos?: number;
+  /** The videos' length in milliseconds (`video_meta.duration`). */
+  videoDurationMs?: number;
 }
 
 type Bucket = { year: number; month: number; count: number };
@@ -185,9 +195,9 @@ function itemTimes(buckets: readonly Bucket[], total: number): number[] {
 }
 
 /** One Browse.Item row, in the shape of test/fixtures/browse-item-list.json. */
-function itemRow(index: number, time: number) {
+function itemRow(index: number, time: number, videos: ReadonlySet<number>, durationMs = 10_000) {
   const unit = 900000 + index;
-  const video = isVideo(index);
+  const video = videos.has(index);
   return {
     id: 800000 + index,
     filename: `${video ? "VID" : "IMG"}_${String(index + 1).padStart(5, "0")}.${video ? "mp4" : "jpg"}`,
@@ -206,6 +216,24 @@ function itemRow(index: number, time: number) {
         orientation: 1,
         resolution: { width: 4032, height: 3024 },
       },
+      // The real NAS sends this only for videos, with `duration` in milliseconds.
+      ...(video
+        ? {
+            video_meta: {
+              duration: durationMs,
+              orientation: 1,
+              frame_bitrate: 42309,
+              video_bitrate: 38734,
+              audio_bitrate: 0,
+              framerate: 30,
+              resolution_x: 640,
+              resolution_y: 480,
+              video_codec: "h264",
+              audio_codec: "",
+              container_type: "mp4",
+            },
+          }
+        : {}),
     },
   };
 }
@@ -213,8 +241,9 @@ function itemRow(index: number, time: number) {
 /** A page of the list; ids and times follow the fixture row's shape. */
 export function itemPage(offset: number, limit: number, total: number) {
   const times = itemTimes(REAL_BUCKETS.months, total);
+  const videos = videoPlan(total);
   const list = [];
-  for (let i = offset; i < Math.min(total, offset + limit); i++) list.push(itemRow(i, times[i]));
+  for (let i = offset; i < Math.min(total, offset + limit); i++) list.push(itemRow(i, times[i], videos));
   return list;
 }
 
@@ -262,14 +291,19 @@ function parseFilter(params: URLSearchParams): StubFilter {
   };
 }
 
-function matches(index: number, time: number, filter: StubFilter): boolean {
+function matches(
+  index: number,
+  time: number,
+  filter: StubFilter,
+  videos: ReadonlySet<number>,
+): boolean {
   if (filter.from !== undefined && time < filter.from) return false;
   if (filter.to !== undefined && time > filter.to) return false;
   if (filter.folderId !== undefined && !inSubtree(FOLDERS[index % FOLDERS.length].id, filter.folderId)) return false;
-  if (filter.cameraId !== undefined && cameraOf(index) !== filter.cameraId) return false;
-  if (filter.lensId !== undefined && lensOf(index) !== filter.lensId) return false;
+  if (filter.cameraId !== undefined && cameraOf(index, videos) !== filter.cameraId) return false;
+  if (filter.lensId !== undefined && lensOf(index, videos) !== filter.lensId) return false;
   if (filter.itemType !== undefined) {
-    const type = isVideo(index) ? 1 : 0;
+    const type = videos.has(index) ? 1 : 0;
     if (type !== filter.itemType) return false;
   }
   if (filter.tagIds.length > 0) {
@@ -278,18 +312,19 @@ function matches(index: number, time: number, filter: StubFilter): boolean {
   }
   if (filter.keyword !== "") {
     // The same names the rows carry: videos are VID_…, photos IMG_… (real NAS).
-    const prefix = isVideo(index) ? "vid" : "img";
-    const name = `${prefix}_${String(index + 1).padStart(5, "0")}.${isVideo(index) ? "mp4" : "jpg"}`;
+    const video = videos.has(index);
+    const prefix = video ? "vid" : "img";
+    const name = `${prefix}_${String(index + 1).padStart(5, "0")}.${video ? "mp4" : "jpg"}`;
     if (!name.includes(filter.keyword)) return false;
   }
   return true;
 }
 
 /** The item indices this request covers, in library order. */
-function matching(times: readonly number[], filter: StubFilter): number[] {
+function matching(times: readonly number[], filter: StubFilter, videos: ReadonlySet<number>): number[] {
   const out: number[] = [];
   for (let index = 0; index < times.length; index++) {
-    if (matches(index, times[index], filter)) out.push(index);
+    if (matches(index, times[index], filter, videos)) out.push(index);
   }
   return out;
 }
@@ -335,6 +370,8 @@ export function dsmRoutes(options: StubOptions = {}) {
   const total = options.total ?? 20_000;
   const buckets = options.buckets ?? REAL_BUCKETS.months;
   const times = itemTimes(buckets, total);
+  const videos = videoPlan(total, options.videos);
+  const durationMs = options.videoDurationMs ?? 10_000;
 
   return {
     [ENDPOINT]: (request: StubRequest) => {
@@ -419,12 +456,12 @@ export function dsmRoutes(options: StubOptions = {}) {
 
       if (api === "SYNO.Foto.Search.Search") {
         const filter = parseFilter(params);
-        const found = matching(times, { ...filter, from: undefined, to: undefined, folderId: undefined, tagIds: [] });
+        const found = matching(times, { ...filter, from: undefined, to: undefined, folderId: undefined, tagIds: [] }, videos);
         if (method === "count_item") return { body: { success: true, data: { count: found.length } } };
         if (method === "list_item") {
           const offset = Number(params.get("offset") ?? 0);
           const limit = Number(params.get("limit") ?? 120);
-          const page = found.slice(offset, offset + limit).map((index) => itemRow(index, times[index]));
+          const page = found.slice(offset, offset + limit).map((index) => itemRow(index, times[index], videos, durationMs));
           return { body: { success: true, data: { list: page } } };
         }
         return { body: auth403 };
@@ -441,7 +478,7 @@ export function dsmRoutes(options: StubOptions = {}) {
           filter.itemType !== undefined ||
           filter.tagIds.length > 0;
         if (!narrowed) return { body: timelineBody(buckets) };
-        const found = matching(times, { ...filter, keyword: "" });
+        const found = matching(times, { ...filter, keyword: "" }, videos);
         return { body: filteredTimeline(times, found) };
       }
 
@@ -455,7 +492,7 @@ export function dsmRoutes(options: StubOptions = {}) {
           filter.lensId !== undefined ||
           filter.itemType !== undefined ||
           filter.tagIds.length > 0;
-        const found = matching(times, { ...filter, keyword: "" });
+        const found = matching(times, { ...filter, keyword: "" }, videos);
         if (method === "count" || method === "count_with_filter") {
           return {
             body: { success: true, data: { ...browseCount.data, count: narrowed ? found.length : total } },
@@ -476,7 +513,7 @@ export function dsmRoutes(options: StubOptions = {}) {
           const limit = Number(params.get("limit") ?? 120);
           const indices = narrowed ? found.slice(offset, offset + limit) : rangeOf(offset, limit, total);
           return {
-            body: { success: true, data: { list: indices.map((index) => itemRow(index, times[index])) } },
+            body: { success: true, data: { list: indices.map((index) => itemRow(index, times[index], videos, durationMs)) } },
           };
         }
       }

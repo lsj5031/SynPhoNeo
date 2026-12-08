@@ -235,6 +235,13 @@ cp nas.config.example.json nas.config.json
 - 全屏查看：点任意一张铺满窗口，`←`/`→` 切换（并预取相邻一张的 xl 缩略图），`Esc` 退出。
   底部一行 EXIF（相机 · 镜头 · 光圈 · 快门 · ISO · 尺寸，NAS 有哪项就显示哪项）和「打开原图」——
   原图走 `SYNO.Foto.Download` 的链接、交给系统程序打开，打不开就在窗口里说一句，不静默。
+- 视频：网格里视频格右上角有一个时长角标（`video_meta.duration`，10 秒写 `0:10`；照片格没有）。
+  点开进灯箱，用 NSH 自己的 `Video`（系统的 AVPlayer / MediaPlayer）播原片——`SYNO.Foto.Download`
+  支持 Range，播放器自己分段取，不用另转码；`paused` 起步，不自动播放，下面一行是播放/暂停、
+  进度条（`0:03 / 0:10`）、±10 秒、静音，以及一个「打开原图」（交给系统关联程序）。
+  这台机器解不了那段码时（`onError`），就换成封面 + 一句「用系统播放器打开」和一个真能打开的按钮。
+  封面不用另开接口：`SYNO.Foto.Thumbnail` 对视频返回的就是帧图（sm 6 KB / m 10 KB / xl 32 KB）。
+  探测记录见 `docs/api-probe.md` 第十一节。
 - 网格密度：顶栏「小 / 中 / 大」三档（目标格宽 120 / 168 / 240 pt），切换后刚才在看的那张仍在第一行。
 - 缩略图磁盘缓存：键是 `unit_id` + 尺寸 + DSM 的 `cache_key`，存 `%APPDATA%\com.example.synphoneo\cache\`
   （两级分片，临时文件 + rename 原子写入，截断的图丢弃重下）；默认 2 GiB、按最近访问淘汰，
@@ -246,7 +253,7 @@ cp nas.config.example.json nas.config.json
   清完之后不再有任何 Photos 请求（带空 sid 会被答 119）。
 - 深浅色：跟随系统（`colorScheme()` 读到 `light`，shadcn-nsh 主题层据此切 light/dark 调色板）。
 
-没做的（按约定不在这一段范围内）：上传、相册管理（筛选相册也不行，见 `docs/api-probe.md`）、视频播放、
+没做的（按约定不在这一段范围内）：上传、相册管理（筛选相册也不行，见 `docs/api-probe.md`）、
 评分筛选与人物筛选（前者响应里没有评分字段、无法核对结果，后者本库没有人数据；
 `docs/api-probe.md` 第十节）。共享空间也做不了——
 不是漏了，是 DSM 的 `Browse.Item` 根本没有空间参数（`space`/`shared`/`space=1` 全被忽略），
@@ -256,8 +263,8 @@ cp nas.config.example.json nas.config.json
 ## 下次该做什么
 
 1. 真 NAS 上把 TOTP 和“重启免密码”跑一遍（需要用户自己输入 6 位码），并补上首屏数字。
-2. 视频（下一轮）：走 `SYNO.Foto.Download` 那一套（`unit_id` + `video_convert`），灯箱里播放。
-  缩略图缓存已经做了（见上），这一轮不需要再动它。
+2. 视频播放还没人在真机上看过（只核对了 63 张与 Range 206）：需要有人点开一个视频，确认
+   Win32 那台机器能解 h264、进度条随播放走、Esc 关掉后声音停。
 3. 首屏还可以更快：先只拉 40 张上屏，再在后台补到 120；`List` 的 `estimatedItemSize`
    已按列宽算好，滚动时不用再估。
 4. 分页失败重试与断线提示现在只有一行红字，值得做成可重试的错误态。

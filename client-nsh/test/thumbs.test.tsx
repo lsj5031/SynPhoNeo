@@ -101,12 +101,14 @@ test("signing out keeps the cache: the photos are this machine's", async () => {
   await app.waitFor("id:tile", { timeout: 20_000 });
   await app.waitUntil(() => (cacheState(app).entries ?? 0) > 0, { timeout: 20_000 });
   const entries = cacheState(app).entries ?? 0;
+  expect(entries).toBeGreaterThan(0);
 
   await app.press("id:logout");
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.wait(300);
-  // Nothing was thrown away with the session.
-  expect(cacheState(app).entries).toBe(entries);
+  // Nothing was thrown away with the session. Not one entry fewer: a thumbnail
+  // the screen had already asked for may still land while the login shows.
+  expect(cacheState(app).entries ?? 0).toBeGreaterThanOrEqual(entries);
 });
 
 test("at most the measured eight thumbnails are in flight", async () => {

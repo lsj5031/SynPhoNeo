@@ -248,3 +248,75 @@ owner_user_id, folder_id, type, additional`——**没有 `rating`**，`addition
 - 真机复测（2026-12-08，恢复 `cameraId=180` + `lensId=89` + `itemType=0` 的视图）：
   `count=4,057`、`lenses=1`；`cameraId=180` + `itemType=1`：`count=0`（空结果）；只选视频：
   `count=63`。
+
+## 11. 视频（2026-12-08）
+
+### 行里有哪些字段
+
+`Browse.Item list_with_filter item_type=[1]`，`additional: ["thumbnail","resolution","orientation","video_meta"]`：
+
+```json
+{"id":261055,"filename":"VID_20260720_204209.mp4","filesize":52887,"time":1784623329,
+ "type":"video","folder_id":10259,
+ "additional":{
+   "resolution":{"width":640,"height":480},"orientation":1,
+   "thumbnail":{"sm":"ready","m":"ready","xl":"ready","preview":"broken",
+                "unit_id":260839,"cache_key":"260839_1789031819"},
+   "video_meta":{"duration":10000,"orientation":1,"framerate":30,
+                 "resolution_x":640,"resolution_y":480,
+                 "frame_bitrate":42309,"video_bitrate":38734,"audio_bitrate":0,
+                 "video_codec":"h264","audio_codec":"","container_type":"mp4"}}}
+```
+
+- **时长在 `additional.video_meta.duration`，单位是毫秒**（10000 = 10 秒；与 52,887 B / 10 s
+  ≈ 42 kbit/s 对得上，也等于 `frame_bitrate`）。
+- `additional: ["thumbnail","duration"]` 单独要 `duration` 会被拒：
+  `{"code":120,"errors":{"name":"additional","reason":"condition"}}`——只能从 `video_meta` 拿。
+- 同一页的 5 个样本都是 640×480 / 10 s / 52,887 B；其中一个 `LIVE_20260320_143453.mov` 是
+  实况照片的那段视频，18,474 B，`type` 同样是 `video`、同样在 `item_type=[1]` 里。
+- 视频**没有相机/镜头**（§10：五个相机的张数相加正好是 20,004 = 照片数）。
+
+### 封面：`SYNO.Foto.Thumbnail` 对视频返回的是帧
+
+用行里的 `unit_id` + `cache_key` 发和平常一样的请求（`type=unit`），三个尺寸都是 **JPEG**：
+
+| 尺寸 | 状态 | 字节 |
+| --- | --- | --- |
+| `sm` | 200 `image/jpeg` | 6,038（`ff d8 ff e0`） |
+| `m` | 200 `image/jpeg` | 10,083 |
+| `xl` | 200 `image/jpeg` | 31,700 |
+
+`thumbnail.preview` 写着 `"broken"`（DSM 自己的预览没生成），但 `sm`/`m`/`xl` 都 `ready` 且可取。
+所以网格和灯箱的封面**不用另开接口**，走现有缩略图缓存即可。
+
+### 原片：`SYNO.Foto.Download` 支持 Range，能直接流
+
+`SYNO.Foto.Download download unit_id=[260839]` 带 `Range: bytes=0-1023`：
+
+```
+206 Partial Content
+content-type: video/mp4
+content-range: bytes 0-1023/52887
+content-disposition: inline; filename="VID_20260720_204209.mp4"
+etag: "1b3b04-ce97"
+```
+
+首字节 `00 00 00 20 66 74 79 70 69 73 6f 6d` = `....ftypisom`，是完整的 mp4。
+也就是说**不需要 `video_convert`**：把 `entry.cgi?...&_sid=…` 这个地址交给播放器，它会自己分段取。
+（普通 `GET` 也回整段的 200，大小 = `filesize`；Range 只是播放器要的方式。）
+
+### 客户端这层：NSH 有原生播放器
+
+`nsh` 导出一个 `Video` 组件（`VideoProps`）：`src`、`poster`、`paused`、`muted`、`volume`、`rate`、
+`repeat`、`controls`、`progressUpdateInterval`，回调 `onLoadStart/onLoad/onProgress/onError/onEnd/onBuffer`，
+`ref` 上只有 `seek(seconds)`。底层就是系统的 AVPlayer / MediaPlayer，**没有 play() 这类命令**——
+播与停是 `paused` 这个 prop。也没有 `Video.available()`，所以失败只能靠 `onError` 收。
+
+于是灯箱里：`paused={!playing}` + `ref.seek()`，app 自己拿着「播没播、到哪了、多大音量」这份状态；
+`onError` 时换成封面 + 「用系统播放器打开」按钮（`openUrl` 原片链接，交给系统关联程序）。
+
+### 真机复测（2026-12-08）
+
+- `item_type=[1]` 的 count = **63**；只选视频的视图启动后 `[perf] count = 63`。
+- `[facets] all: cameras=5 lenses=4 types=2`，`types` 就是 照片 20,004 / 视频 63（§10）。
+- 原片 Range 请求 206、`video/mp4`、`content-range: bytes 0-1023/52887`（见上）。

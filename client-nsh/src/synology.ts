@@ -29,7 +29,12 @@ const USER_INFO_VERSION = 1;
 const DEVICE_NAME = "SynPhoNeo";
 const USER_AGENT = "SynPhoNeo-Native";
 
-export const PAGE_ADDITIONAL = ["thumbnail", "resolution", "orientation"];
+/**
+ * What a page asks the NAS to add to each row. `video_meta` only comes back for
+ * videos (its `duration` is in milliseconds; `duration` as a field of its own
+ * is refused with 120), and costs nothing for photos.
+ */
+export const PAGE_ADDITIONAL = ["thumbnail", "resolution", "orientation", "video_meta"];
 
 export type ThumbSize = "sm" | "m" | "xl";
 
@@ -48,6 +53,11 @@ export interface PhotoItem {
   height?: number;
   /** The folder the photo is filed in, as the row reports `folder_id`. */
   folderId?: number;
+  /** A video's length in milliseconds, from `additional.video_meta.duration`. */
+  durationMs?: number;
+  /** A video's container and codec, as the NAS indexed them (`mp4` / `h264`). */
+  container?: string;
+  codec?: string;
 }
 
 export class SynologyError extends Error {
@@ -157,6 +167,13 @@ interface OfficialRow {
   additional?: {
     thumbnail?: { cache_key?: unknown; unit_id?: unknown; sm?: unknown; m?: unknown; xl?: unknown };
     resolution?: { width?: unknown; height?: unknown };
+    video_meta?: {
+      duration?: unknown;
+      container_type?: unknown;
+      video_codec?: unknown;
+      resolution_x?: unknown;
+      resolution_y?: unknown;
+    } | null;
   } | null;
 }
 
@@ -166,6 +183,16 @@ export function mapRow(row: unknown): PhotoItem {
   const thumb = source.additional?.thumbnail;
   const ready = (status: unknown) => status === "ready";
   const type = source.type === "video" || source.type === "live" ? source.type : "photo";
+  const meta = source.additional?.video_meta;
+  // Only videos carry it: a photo's row has none, so nothing is invented for it.
+  const video =
+    meta === null || meta === undefined
+      ? undefined
+      : {
+          duration: asNumber(meta.duration),
+          container_type: asString(meta.container_type) || undefined,
+          video_codec: asString(meta.video_codec) || undefined,
+        };
   return {
     id: asNumber(source.id) ?? 0,
     filename: asString(source.filename),
@@ -181,6 +208,9 @@ export function mapRow(row: unknown): PhotoItem {
     width: asNumber(source.additional?.resolution?.width),
     height: asNumber(source.additional?.resolution?.height),
     folderId: asNumber(source.folder_id),
+    durationMs: video === undefined ? undefined : video.duration,
+    container: video?.container_type,
+    codec: video?.video_codec,
   };
 }
 
