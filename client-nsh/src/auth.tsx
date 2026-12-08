@@ -7,6 +7,7 @@ import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
+import { MONTHS_PATH, MonthStore } from "./months";
 import { RememberStore } from "./remember";
 import { sharedThumbs, type ThumbService } from "./thumbs";
 import { ThumbCache } from "./thumbcache";
@@ -17,7 +18,7 @@ import {
   SessionStore,
   type StoredSession,
 } from "./session";
-import { messageOf } from "./shared";
+import { messageOf, startedAt } from "./shared";
 import { FONT_SANS, type } from "./typography";
 import { AuthError, SessionExpiredError, SynologyPhotos } from "./synology";
 
@@ -32,6 +33,8 @@ export function AuthGate(props: {
   remember?: RememberStore;
   /** The thumbnail cache; a fixture injects its own over an injected disk. */
   thumbs?: ThumbService;
+  /** The month structure between runs; a fixture injects its own over an injected disk. */
+  months?: MonthStore;
 }) {
   const store = props.store ?? new SessionStore();
   const remember = props.remember ?? new RememberStore();
@@ -39,6 +42,8 @@ export function AuthGate(props: {
   // No data directory (the test runtime): no cache unless a fixture injects one,
   // so tiles keep the plain NAS URLs they had before the cache existed.
   const thumbs = props.thumbs ?? (ThumbCache.directory() === "" ? undefined : sharedThumbs(props.config, () => saved?.sid ?? ""));
+  // Same rule for the months: no data directory (the test runtime), no file.
+  const months = props.months ?? (MONTHS_PATH === "" ? undefined : new MonthStore());
   const client = signal<SynologyPhotos | null>(null);
   const phase = signal<Phase>("checking");
   const notice = signal("");
@@ -107,9 +112,11 @@ export function AuthGate(props: {
     }
     saved = null;
     await store.clear();
+    // The months were counted for this session's account: signing out drops them too.
+    await months?.clear();
     client.set(null);
     password = "";
-    console.log("[auth] signed out: session and did cleared");
+    console.log("[auth] signed out: session and did cleared, months cache dropped");
     askForPassword("");
   }
 
@@ -206,6 +213,7 @@ export function AuthGate(props: {
       saved = await store.touch(saved);
       phase.set("ready");
       epoch.update((n) => n + 1);
+      console.log(`[perf] auth ${Date.now() - startedAt}ms (resumed)`);
       console.log(`[auth] resumed a saved session`);
       startHeartbeat();
     } catch (error) {
@@ -326,6 +334,7 @@ export function AuthGate(props: {
           remember={remember}
           onLogout={() => void signOut()}
           thumbs={thumbs}
+          months={months}
         />
       </If>
     </View>

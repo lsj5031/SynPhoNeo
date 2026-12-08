@@ -227,6 +227,11 @@ export interface MonthBucket {
   year: number;
   month: number;
   count: number;
+  /** Day buckets the count was summed from; `buckets()` fills it, a first page does not. */
+  days?: number;
+  /** The month's earliest day's start and latest day's end, in seconds. */
+  firstAt?: number;
+  lastAt?: number;
 }
 
 export interface LoginRequest {
@@ -354,14 +359,25 @@ export class SynologyPhotos {
           const year = asNumber(entry?.year);
           const month = asNumber(entry?.month);
           if (year === undefined || month === undefined) continue;
-          const dayKey = `${year}-${month}-${asNumber(entry?.day) ?? 0}`;
+          const day = asNumber(entry?.day) ?? 0;
+          const dayKey = `${year}-${month}-${day}`;
           if (days.has(dayKey)) continue;
           days.add(dayKey);
           const count = asNumber(entry?.item_count) ?? 0;
+          // The day's own span, which is what a month's earliest and latest day are
+          // made of: local midnight to the second before the next one.
+          const startAt = Date.UTC(year, month - 1, Math.max(1, day)) / 1000;
+          const endAt = startAt + 86_399;
           const monthKey = `${year}-${month}`;
           const known = months.get(monthKey);
-          if (known === undefined) months.set(monthKey, { year, month, count });
-          else known.count += count;
+          if (known === undefined) {
+            months.set(monthKey, { year, month, count, days: 1, firstAt: startAt, lastAt: endAt });
+          } else {
+            known.count += count;
+            known.days = (known.days ?? 0) + 1;
+            known.firstAt = Math.min(known.firstAt ?? startAt, startAt);
+            known.lastAt = Math.max(known.lastAt ?? endAt, endAt);
+          }
         }
       }
     }

@@ -65,6 +65,7 @@ import {
   type RememberedView,
   type RememberStore,
 } from "./remember";
+import { datedOf, identityOf, mergeFrom, structureFrom, type MonthStore, type MonthStructure } from "./months";
 import { formatCount, messageOf, startedAt } from "./shared";
 import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, type PhotoItem, type ThumbSize } from "./synology";
 import type { ThumbService } from "./thumbs";
@@ -180,6 +181,8 @@ export function Library(props: {
   onLogout?: () => void;
   /** The thumbnail cache in front of the grid. */
   thumbs?: ThumbService;
+  /** The month structure the last run wrote, so a cold start does not count again. */
+  months?: MonthStore;
 }) {
   const sections = signal<TimelineSection[]>([]);
   const rows = signal<TimelineRow[]>([]);
@@ -240,6 +243,8 @@ export function Library(props: {
   let videoFor: number | null = null;
   /** The first load runs before the NAS's months are known: it may paint early. */
   let firstLoadPending = false;
+  /** The month structure is read on the first whole-library load; later reloads ask the NAS. */
+  let monthsLoaded = false;
   let provisionalPainted = false;
   /** The view a restart asked for, applied once its rows exist. */
   let pendingRestore: RememberedView | null = null;
@@ -650,27 +655,49 @@ export function Library(props: {
         // them and for the first page at the same time, and let the grid draw the
         // photos it has while it waits.
         if (firstLoadPending) ensureItems(0, pageSize() - 1);
-        const [count, buckets] = await Promise.all([
-          client.count(next).then((value) => {
-            console.log(`[perf] count ${Date.now() - startedAt}ms=${value}`);
-            return value;
-          }),
-          client.buckets(next).then((value) => {
-            console.log(`[perf] months ${Date.now() - startedAt}ms=${value.length}`);
-            return value;
-          }),
-        ]);
         const anchor = rows().length > 0 ? topPhotoIndex() : null;
-        total.set(count);
-        const dated = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
-        const unknown = Math.max(0, count - dated);
-        console.log(
-          `[perf] timeline ${Date.now() - startedAt}ms total=${count} months=${buckets.length} undated=${unknown}`,
-        );
-        applySections(buckets, unknown);
+        const identity = identityOf(client.baseUrl, client.account);
+        // The whole library's months, read from the disk the last run wrote: the bar is
+        // there at once and the NAS is asked only about what may have changed since.
+        const plain = !hasConditions(next) && !isKeywordMode(next);
+        const cached = plain && !monthsLoaded ? await loadMonths(identity) : null;
+        if (plain) monthsLoaded = true;
+        if (cached !== null && cached.months.length > 0) {
+          total.set(cached.total);
+          applySections(cached.months, Math.max(0, cached.total - datedOf(cached)));
+          console.log(
+            `[perf] months-cache ${Date.now() - startedAt}ms total=${cached.total} months=${cached.months.length} age=${Math.round((Date.now() - cached.createdAt) / 60000)}m`,
+          );
+          firstLoadPending = false;
+          void verifyMonths(client, cached, next);
+        } else {
+          const [count, buckets] = await Promise.all([
+            client.count(next).then((value) => {
+              console.log(`[perf] count ${Date.now() - startedAt}ms=${value}`);
+              return value;
+            }),
+            client.buckets(next).then((value) => {
+              console.log(`[perf] months ${Date.now() - startedAt}ms=${value.length}`);
+              return value;
+            }),
+          ]);
+          total.set(count);
+          const dated = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+          const unknown = Math.max(0, count - dated);
+          console.log(
+            `[perf] timeline ${Date.now() - startedAt}ms total=${count} months=${buckets.length} undated=${unknown}`,
+          );
+          applySections(buckets, unknown);
+          firstLoadPending = false;
+          // Written for the next start; a disk that refuses is not a reason to fail.
+          if (plain) {
+            void props.months?.save(structureFrom(buckets, count, identity, Date.now())).catch((error: unknown) => {
+              console.log(`[months] save failed: ${messageOf(error)}`);
+            });
+          }
+        }
         // What was painted from the provisional months keeps its photo at the top.
         if (anchor !== null) pendingAnchor = anchor;
-        firstLoadPending = false;
       }
       ensureItems(0, pageSize() - 1);
     } catch (error) {
@@ -937,6 +964,62 @@ export function Library(props: {
     void reload({ ...filter(), tagIds: next });
   }
 
+  /** The month structure the last run wrote, when it names this NAS and this account. */
+  async function loadMonths(identity: string): Promise<MonthStructure | null> {
+    const store = props.months;
+    if (store === undefined) return null;
+    try {
+      const cached = await store.load(identity);
+      if (cached !== null) {
+        console.log(`[months] cache hit: ${cached.months.length} months, ${cached.total} items`);
+      }
+      return cached;
+    } catch (error) {
+      // A cache that cannot be read is only a slower start, never an error.
+      console.log(`[months] cache unreadable: ${messageOf(error)}`);
+      return null;
+    }
+  }
+
+  /**
+   * What the NAS holds from the newest cached month on, asked again in the background:
+   * its own count and its day buckets for that range, then merged into the cache. That
+   * is a month's worth of work instead of the whole library's, and it catches a photo
+   * added today and one removed from this month.
+   */
+  async function verifyMonths(client: SynologyPhotos, base: MonthStructure, next: PhotoFilter) {
+    const newest = base.months[0];
+    if (newest === undefined || newest.firstAt <= 0) return;
+    const started = Date.now();
+    try {
+      const range = { ...next, from: newest.firstAt };
+      const [rangeTotal, rangeBuckets] = await Promise.all([client.count(range), client.buckets(range)]);
+      const merged = mergeFrom(base, rangeBuckets, rangeTotal, newest.firstAt, Date.now());
+      const changed =
+        merged.total !== base.total ||
+        merged.months.length !== base.months.length ||
+        merged.months.some(
+          (month, index) => month.key !== base.months[index]?.key || month.count !== base.months[index]?.count,
+        );
+      if (changed) {
+        total.set(merged.total);
+        applySections(merged.months, Math.max(0, merged.total - datedOf(merged)));
+        console.log(
+          `[months] merged: ${base.total} → ${merged.total} items, ${base.months.length} → ${merged.months.length} months`,
+        );
+      }
+      await props.months?.save(merged);
+      console.log(`[perf] months-check ${Date.now() - started}ms total=${merged.total} changed=${changed}`);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        props.onSessionExpired();
+        return;
+      }
+      // Offline or refused: the cached months stay on screen and the next start tries again.
+      console.log(`[months] check failed: ${messageOf(error)}`);
+    }
+  }
+
   /** Sections only; the rows are built in the one effect that knows the columns. */
   function applySections(buckets: readonly MonthBucket[], unknown: number) {
     const nextSections = monthSections(buckets, unknown);
@@ -961,6 +1044,7 @@ export function Library(props: {
     fromDraft.set("");
     toDraft.set("");
     firstLoadPending = true;
+    monthsLoaded = false;
     provisionalPainted = false;
     treeChildren.set({});
     treeExpanded.set([]);

@@ -327,3 +327,104 @@ export const THUMB_CONCURRENCY = 8;
   实际发出的请求 51 个；模型层另有一条：60 张排队后 `retain([一张])`，只有已在飞的 8 个 +
   这一张被请求，中间的 `900120` 从未发出，队列归零。
 - 缓存原有的 LRU、原子性、截断丢弃、失效 7 条继续通过；`bash scripts/accept.sh` **62 tests: 62 passed**。
+
+## 十一、月份结构缓存：启动不再数 20,067（2026-12-08，真 NAS）
+
+第十节留下的那一句——「要更快只剩『上次的月份结构先拿来画』这种跨会话缓存」——这一节就是它。
+缓存的是**月份结构**（总共多少张 + 每月多少张 + 该月的日桶骨架 + 最早最晚时间戳），不是图片。
+
+### 11.1 文件
+
+`%APPDATA%\com.example.synphoneo\months.json`，与 `nas.config.json`、`view.json` 同目录，
+**不塞进** `nas.config.json`。真机 20,067 张 / 116 个月时 **11,999 B**（约 12 KB）：
+
+```json
+{"version":1,"createdAt":1796716331608,"identity":"<sha256 64 hex>","total":20067,
+ "months":[{"key":"2026-8","year":2026,"month":8,"count":213,"days":28,
+            "firstAt":1785542400,"lastAt":1787961599}]}
+```
+
+- `identity` 是 `sha256(地址 ＋ 账号)` 的小写十六进制，**不是**地址、账号、sid 或 did；
+  文件里只有版本、时间、这个哈希、总数和月份表，没有任何凭据。
+- `firstAt` / `lastAt` 是该月最早那天的 00:00 与最晚那天的 23:59:59（秒），
+  增量校验的 `from` 就取最新月份的 `firstAt`。
+- 写文件是**临时文件 + 原子改名**（复用 `src/remember.ts` 的 `fileDisk`），断电不会留半截。
+
+### 11.2 启动路径
+
+1. 读 `months.json`：命中（版本对、能解析、`identity` 与本机本次的 NAS/账号一致）就
+   `applySections` 画月份条，日志 `[perf] months-cache <ms> total=… months=… age=…m`；
+2. 后台 `count({...from})` ＋ `buckets({...from})` 只问**最新月份起点之后**，把答案并进缓存
+   （月份按 key 替换、区间内变空的月份删掉、更早的月份原样保留，`total` 按同一个差量走，
+   没有日期的照片仍然留在总数里），日志 `[perf] months-check <ms> total=… changed=…`；
+   有变化才重画，并且不改动顶部那张照片；
+3. 没有缓存（首次）或缓存失效时，走原来的全量 `count` ＋ `Timeline`，**结束时写缓存**；
+4. 失效即丢弃重建、绝不报错：schema 版本不符、JSON 损坏、`identity` 不符（换 NAS / 换账号）、
+   退出登录（`signOut()` 里 `months.clear()`）——文件删掉，界面照常起来。
+
+只在「整个库」视图用缓存；带筛选/关键词时会话里第一次查询照旧问 NAS（缓存的只有全库结构）。
+
+### 11.3 三次启动（真 NAS，20,067 张）
+
+同一台机器、同一天、`nsh run` 各 40 秒，日志取应用自己的 `[perf]` 行（`startedAt` 是模块加载时刻）：
+
+| 指标（日志行） | ① 无缓存（冷） | ② 有缓存、无新增 | ③ 有缓存、增删一张（桩库） |
+| --- | --- | --- | --- |
+| 会话恢复（`[perf] auth`） | 1,904 ms / 209 ms | 207 / 210 ms | 11 ms |
+| **启动→月份条可交互**（`months-cache` 或 `timeline`） | **4,686 / 1,471 ms** | **224 / 227 ms** | **17 ms** |
+| **启动→首屏 120 张**（`first-page`） | 3,847 / 1,121 ms（先用第一页临时分节） | **691 / 1,636 ms** | 22 ms |
+| 后台增量校验（`months-check`） | — | 499 / 1,496 ms（`changed=false`） | 21 / 23 ms |
+| 缓存文件 | 写入 11,999 B | 原样（只更新 `createdAt`） | 20,067 → 合并后仍 20,067 |
+
+同一个指标两次的差就是这台 NAS 的抖动（冷启动第一次 `auth` 1,904 ms 是 NAS 自己冷，
+第二次 209 ms；首屏 691 vs 1,636 ms 同理）。所以：
+
+- **300 ms 的目标达到了，但不是「从双击 exe 算」**：`months-cache` 的 224 / 227 ms 从应用
+  **模块加载**算起，其中约 205 ms 是恢复会话（`UserInfo me` 那一发），读缓存并画完月份条本身
+  只占 ~17 ms。窗口显示、宿主启动都在这个数字之外，打包后的 exe 只会更晚一点。
+- **冷启动没有变快，也没变慢**：无缓存时仍是 1,471–4,686 ms（第 `count`/`Timeline` 决定），
+  与第十节同量级；只是现在顺便把结构写进了磁盘，下一次起就快。
+- 有缓存时首屏 120 张从 1,121–3,847 ms 降到 691–1,636 ms：月份条不再等 NAS，
+  第一页 `Browse.Item` 一到就能按真实月份分节画出，不需要临时分节再替换。
+
+**测法**（可重跑）：
+
+```bash
+# 一个干净的 profile：真机配置 + 落盘会话，但不带 view.json，避免「记住视图」干扰
+# %APPDATA%\com.example.synphoneo 里的 nas.config.json / session / session.key 复制到 $PROF/appdata/com.example.synphoneo
+APPDATA=$PROF/appdata LOCALAPPDATA=$PROF/local nsh run > $PROF/cold1.txt 2>&1 & sleep 40
+grep '\[perf\]' $PROF/cold1.txt          # ① 冷：count → provisional → first-page → months/timeline
+rm $PROF/appdata/com.example.synphoneo/months.json   # 清掉缓存，再跑一次 = 冷启动第二次采样
+APPDATA=$PROF/appdata LOCALAPPDATA=$PROF/local nsh run > $PROF/warm1.txt 2>&1 & sleep 40
+grep '\[perf\]\|\[months\]' $PROF/warm1.txt   # ② 热：months-cache → first-page，后台 months-check
+```
+
+第 ③ 次要**在 NAS 的真库里加/删一张照片**，这一轮没有动用户的库（只读客户端，改库不可逆）。
+替代做法是真二进制 + 桩 NAS（`merge-stub.mjs`，库内容放在 `state.json`，可以两次启动之间改）：
+把复制出来的会话重新指向 `http://127.0.0.1:5311`（`retarget-session.mjs`：同样 AES-GCM、
+同样的 `sha256("synphoneo-session-store:" + session.key)` 派生），启动 → 写缓存（100 张 / 3 个月），
+把 8 月的 30 改成 31 → 再启动：
+
+```
+[months] cache hit: 3 months, 100 items
+[perf] months-cache 17ms total=100 months=3 age=1m
+[perf] first-page 22ms rows=101 total=100
+[months] merged: 100 → 101 items, 3 → 3 months
+[perf] months-check 21ms total=101 changed=true
+```
+
+改回 30 再启动：`merged: 101 → 100 items`，`changed=true`，缓存总数回到 100。桩是回环，所以这
+一栏的毫秒数只能说明「合并走通了」，不是 NAS 上的耗时；真机上的等价数字是第 ② 栏。
+
+### 11.4 已知边界
+
+- 增量只问**最新月份起点之后**：旧月份里删掉一张（例如 2023 年的），要等那个月被重新查询
+  （换筛选、或清掉 `months.json` 全量重建）才会反映出来；总数因此可能偏大一张，界面不崩。
+- 缓存只对全库视图有效；有筛选时照旧现算（筛选结果的月份结构不是全库结构）。
+- 测试运行时没有数据目录（`MONTHS_PATH === ""`），`MonthStore` 是空操作，
+  除非像缩略图缓存那样注入一个；`test/months.test.tsx` 用内存盘跑 12 条（往返、schema、
+  损坏、换账号、增/删/新月/变空、区间外的月份不动、NAS 忽略区间、无日期照片、排序）。
+
+### 11.5 断言
+
+`test/months.test.tsx` 新增 12 条；`bash scripts/accept.sh` **89 tests: 89 passed**（含前几轮的 77 条）。
