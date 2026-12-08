@@ -7,7 +7,8 @@ import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
-import { MONTHS_PATH, MonthStore } from "./months";
+import { parseConfig, saveConfig } from "./config";
+import { identityOf, MONTHS_PATH, MonthStore } from "./months";
 import { RememberStore } from "./remember";
 import { sharedThumbs, type ThumbService } from "./thumbs";
 import { ThumbCache } from "./thumbcache";
@@ -25,7 +26,7 @@ import { AuthError, SessionExpiredError, SynologyPhotos } from "./synology";
 /** How often the app pokes the NAS to watch DSM's idle timer. */
 const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 
-type Phase = "checking" | "password" | "otp" | "ready" | "error";
+type Phase = "checking" | "password" | "otp" | "ready" | "error" | "switch";
 
 export function AuthGate(props: {
   config: NasConfig;
@@ -35,13 +36,22 @@ export function AuthGate(props: {
   thumbs?: ThumbService;
   /** The month structure between runs; a fixture injects its own over an injected disk. */
   months?: MonthStore;
+  /** Where a switched address and account are written; a fixture keeps it in memory. */
+  save?: (config: NasConfig) => Promise<void>;
 }) {
+  const save = props.save ?? saveConfig;
   const store = props.store ?? new SessionStore();
   const remember = props.remember ?? new RememberStore();
+  // The address and account the screen is showing: the config the app started with,
+  // then whatever the switch form wrote.
+  const active = signal<NasConfig>(props.config);
   // One cache per app run: it outlives sign-outs (the files are this machine's).
   // No data directory (the test runtime): no cache unless a fixture injects one,
-  // so tiles keep the plain NAS URLs they had before the cache existed.
-  const thumbs = props.thumbs ?? (ThumbCache.directory() === "" ? undefined : sharedThumbs(props.config, () => saved?.sid ?? ""));
+  // so tiles keep the plain NAS URLs they had before the cache existed. A switch to
+  // another NAS replaces it; a switch of account on the same NAS keeps it.
+  const thumbs = signal<ThumbService | undefined>(
+    props.thumbs ?? (ThumbCache.directory() === "" ? undefined : sharedThumbs(props.config, () => saved?.sid ?? "")),
+  );
   // Same rule for the months: no data directory (the test runtime), no file.
   const months = props.months ?? (MONTHS_PATH === "" ? undefined : new MonthStore());
   const client = signal<SynologyPhotos | null>(null);
@@ -51,6 +61,10 @@ export function AuthGate(props: {
   const passwordDraft = signal("");
   const codeDraft = signal("");
   const epoch = signal(0);
+  // The switch form: the saved address and account, both editable, plus a password.
+  const urlDraft = signal(props.config.url);
+  const accountDraft = signal(props.config.account);
+  const switching = signal(false);
 
   let saved: StoredSession | null = null;
   /** Memory only, for this login; never written anywhere. */
@@ -83,7 +97,9 @@ export function AuthGate(props: {
           await appendHeartbeat(`${new Date().toISOString()} +${minutes}m ${kind}`);
           if (error instanceof SessionExpiredError) {
             saved = await store.dropSession(saved);
-            askForPassword("登录已过期，请重新输入密码");
+            // The same form the toolbar's switch opens: the address, the account
+            // (filled in) and a password — never a dead end.
+            void switchAccount("登录已过期，请重新输入密码");
           }
         }
       })();
@@ -91,11 +107,15 @@ export function AuthGate(props: {
   }
 
   /**
-   * Sign out: the NAS session goes, the saved sid and did go with it, and the app
-   * is back at the password step — a restart must not walk in on its own.
+   * Switch account: the NAS session goes, so do the saved sid and did, the month
+   * structure (its identity is the address and the account) and the view row; the
+   * app is back at an editable address + account + password form, the old values
+   * filled in. A restart after this stays at the form, as a sign-out did.
    */
-  async function signOut() {
+  async function switchAccount(message: string) {
     if (busy) return;
+    busy = true;
+    switching.set(true);
     const current = client();
     stopHeartbeat();
     phase.set("checking");
@@ -109,11 +129,66 @@ export function AuthGate(props: {
     }
     saved = null;
     await store.clear();
-    // The months were counted for this session's account: signing out drops them too.
+    // Counted for the account that is leaving: a different one rebuilds it, and
+    // the same one may count again.
     await months?.clear();
+    await remember?.clear();
     client.set(null);
     password = "";
-    askForPassword("");
+    passwordDraft.set("");
+    codeDraft.set("");
+    // The old address and account stay in the fields, editable: a typo is one
+    // character away, and another account is one edit away.
+    urlDraft.set(active().url);
+    accountDraft.set(active().account);
+    notice.set(message);
+    errorText.set("");
+    switching.set(false);
+    busy = false;
+    phase.set("switch");
+  }
+
+  /**
+   * The switch form's submit: the address and account are saved first (a bad one is
+   * caught here), then the password logs in. A different account drops this
+   * account's thumbnails, so no tile of it can show again; the same account keeps
+   * them, since the cache is this machine's.
+   */
+  async function submitSwitch() {
+    if (busy) return;
+    errorText.set("");
+    let parsed: NasConfig;
+    try {
+      parsed = parseConfig(JSON.stringify({ url: urlDraft().trim(), account: accountDraft().trim() }));
+    } catch (error) {
+      errorText.set(messageOf(error));
+      return;
+    }
+    const before = active();
+    const changed = identityOf(parsed.url, parsed.account) !== identityOf(before.url, before.account);
+    busy = true;
+    switching.set(true);
+    try {
+      if (changed) {
+        // Another account's photos must not stay in the cache or in the service.
+        await thumbs()?.clear();
+        if (props.thumbs === undefined) {
+          thumbs.set(sharedThumbs(parsed, () => saved?.sid ?? ""));
+        }
+      }
+      await save(parsed);
+    } catch (error) {
+      errorText.set(`存不了配置：${messageOf(error)}`);
+      switching.set(false);
+      busy = false;
+      return;
+    }
+    active.set(parsed);
+    switching.set(false);
+    busy = false;
+    password = passwordDraft();
+    passwordDraft.set("");
+    void signIn();
   }
 
   function askForPassword(message: string) {
@@ -130,7 +205,7 @@ export function AuthGate(props: {
     if (phase() === "otp" && codeDraft().trim() === "") return;
     busy = true;
     errorText.set("");
-    const current = new SynologyPhotos(props.config, { did: saved?.did });
+    const current = new SynologyPhotos(active(), { did: saved?.did });
     try {
       const result = await current.login({
         password,
@@ -141,8 +216,8 @@ export function AuthGate(props: {
       const now = Date.now();
       const freshDid = result.did !== undefined;
       saved = {
-        url: props.config.url,
-        account: props.config.account,
+        url: active().url,
+        account: active().account,
         sid: result.sid,
         did: result.did ?? saved?.did,
         lastAccess: now,
@@ -168,7 +243,7 @@ export function AuthGate(props: {
         return;
       }
       if (error instanceof SessionExpiredError) {
-        askForPassword("登录已过期，请重新输入密码");
+        void switchAccount("登录已过期，请重新输入密码");
         return;
       }
       errorText.set(messageOf(error));
@@ -183,7 +258,7 @@ export function AuthGate(props: {
       askForPassword("");
       return;
     }
-    const sameServer = saved.url === props.config.url && saved.account === props.config.account;
+    const sameServer = saved.url === active().url && saved.account === active().account;
     const sessionAlive =
       sameServer && saved.sid !== "" && Date.now() - saved.lastAccess <= SESSION_MAX_AGE_MS;
     const didAlive =
@@ -200,7 +275,7 @@ export function AuthGate(props: {
       return;
     }
 
-    const current = new SynologyPhotos(props.config, { sid: saved.sid, did: saved.did });
+    const current = new SynologyPhotos(active(), { sid: saved.sid, did: saved.did });
     try {
       await current.heartbeat();
       client.set(current);
@@ -212,7 +287,7 @@ export function AuthGate(props: {
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         saved = await store.dropSession(saved);
-        askForPassword("登录已过期，请重新输入密码");
+        void switchAccount("登录已过期，请重新输入密码");
         return;
       }
       errorText.set(messageOf(error));
@@ -247,7 +322,7 @@ export function AuthGate(props: {
             SynPhoNeo
           </Text>
           <Text class="text-muted-foreground" style={type("body")}>
-            {props.config.account}
+            {active().account}
           </Text>
 
           <If when={notice() !== ""}>
@@ -305,6 +380,78 @@ export function AuthGate(props: {
         </View>
       </If>
 
+      {/* Switching account: the address, the account and the password on one form,
+          the saved values filled in and editable. Reached from the toolbar any time
+          the grid is up, and from an expired session. */}
+      <If when={phase() === "switch"}>
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 10 }}>
+          <Text class="text-foreground" style={type("title")}>
+            切换账号
+          </Text>
+          <Text class="text-muted-foreground" style={type("body")}>
+            换成这台 NAS 上的另一个账号，或者换一台 NAS。地址与账号存在本机，密码不存。
+          </Text>
+
+          <If when={notice() !== ""}>
+            <Text testID="switch-notice" class="text-muted-foreground" style={type("body")}>
+              {notice()}
+            </Text>
+          </If>
+
+          <View style={{ width: 420, gap: 6 }}>
+            <Text class="text-muted-foreground" style={type("body")}>
+              NAS 地址（带 http:// 或 https:// 与端口）
+            </Text>
+            <Input
+              testID="switch-url"
+              value={urlDraft()}
+              placeholder="http://192.168.1.10:5000"
+              onChange={(event) => urlDraft.set(event.value)}
+              onSubmit={() => void submitSwitch()}
+              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
+            />
+            <Text class="text-muted-foreground" style={type("body")}>
+              登录账号
+            </Text>
+            <Input
+              testID="switch-account-input"
+              value={accountDraft()}
+              placeholder="账号"
+              onChange={(event) => accountDraft.set(event.value)}
+              onSubmit={() => void submitSwitch()}
+              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
+            />
+            <Text class="text-muted-foreground" style={type("body")}>
+              DSM 密码
+            </Text>
+            <Input
+              testID="password-input"
+              masked
+              autoFocus
+              value={passwordDraft()}
+              placeholder="密码"
+              submitBehavior="submit"
+              onChange={(event) => passwordDraft.set(event.value)}
+              onSubmit={() => void submitSwitch()}
+              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
+            />
+          </View>
+
+          <If when={errorText() !== ""}>
+            <Text testID="switch-error" class="text-destructive" style={type("body")}>
+              {errorText()}
+            </Text>
+          </If>
+
+          <Button testID="switch-submit" busy={switching()} onPress={() => void submitSwitch()}>
+            {switching() ? "连接中…" : "切换并登录"}
+          </Button>
+          <Text class="text-muted-foreground" style={type("muted")}>
+            登录后按这个账号重新取照片、月份与缩略图。
+          </Text>
+        </View>
+      </If>
+
       <If when={phase() === "error"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
           <Text class="text-foreground" style={type("title")}>
@@ -313,9 +460,14 @@ export function AuthGate(props: {
           <Text class="text-muted-foreground" style={type("body")}>
             {errorText()}
           </Text>
-          <Button variant="secondary" onPress={() => askForPassword("")}>
-            重新登录
-          </Button>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button variant="secondary" onPress={() => askForPassword("")}>
+              重新登录
+            </Button>
+            <Button testID="error-switch" variant="secondary" onPress={() => void switchAccount("")}>
+              切换账号
+            </Button>
+          </View>
         </View>
       </If>
 
@@ -323,10 +475,10 @@ export function AuthGate(props: {
         <Library
           client={() => client()!}
           epoch={epoch}
-          onSessionExpired={() => askForPassword("登录已过期，请重新输入密码")}
+          onSessionExpired={() => void switchAccount("登录已过期，请重新输入密码")}
           remember={remember}
-          onLogout={() => void signOut()}
-          thumbs={thumbs}
+          onSwitchAccount={() => void switchAccount("")}
+          thumbs={thumbs()}
           months={months}
         />
       </If>

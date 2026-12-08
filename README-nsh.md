@@ -94,7 +94,8 @@ cp nas.config.example.json nas.config.json
 - `account`：DSM 账号。**密码不写在这里**：启动后由登录框输入，只用内存里的那一份换 sid。
 - `pageSize`：可省略，默认 120。
 - `cacheBytes`：缩略图磁盘缓存的上限（字节），可省略，默认 **2 GiB**；调小就按最近访问淘汰，
-  屏幕上那一屏永远不淘汰。缓存目录是 `%APPDATA%\com.example.synphoneo\cache\`，退出登录不清它。
+  屏幕上那一屏永远不淘汰。缓存目录是 `%APPDATA%\com.example.synphoneo\cache\`；同一账号重新登录不清它，
+  换成另一个账号（地址或账号变了）时清空，新账号的格子不会拿到旧账号的图。
 
 `nas.config.json` 已经在 `client-nsh/.gitignore` 里，仓库里只有 `nas.config.example.json`
 的占位值。程序不会打印配置内容，报错只带路径。
@@ -168,6 +169,18 @@ cp nas.config.example.json nas.config.json
 | 时间线（月份条 + 右侧时间轴） | 全屏 |
 | --- | --- |
 | ![时间线](client-nsh/docs/screenshots/grid.png) | ![全屏](client-nsh/docs/screenshots/viewer.png) |
+
+| 切换账号入口（右上角，鼠标悬停） | 切换账号表单 |
+| --- | --- |
+| ![切换账号入口](client-nsh/docs/screenshots/switch-entry.png) | ![切换账号表单](client-nsh/docs/screenshots/switch-account.png) |
+
+可点元素的四态（普通 / 悬停 / 按下 / 键盘焦点 / 禁用），同一个配方用在主按钮、筛选 chip、
+图标按钮、文件夹行与月份条上：`button-states.png`。悬停是前景色 7% 的混色、按下 14% 加 `scale(0.98)`、
+焦点是 2 pt 内描边、禁用降到 45% 且不出手型，过渡 120 ms（`src/feedback.ts`）。
+
+| 四态对照 |
+| --- |
+| ![四态](client-nsh/docs/screenshots/button-states.png) |
 
 中文在这一屏里的样子（`text-cn.png`）：搜索框、月份条「2026 年 8 月」、类型面板的「照片 · 18,333」、
 顶栏的图标按钮（清缓存 / 三档密度）都在同一张里。图标另存了 256 与 64 两张预览。
@@ -306,8 +319,10 @@ sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monos
 - 记住上次视图：密度、筛选条件、滚到哪个月的第几张，关掉再开原样回来；存在
   `%APPDATA%\com.example.synphoneo\view.json`（与会话同目录）。照片被删了（筛选后总数变小）也能恢复筛选，
   退回该月第一张而不是白屏。
-- 退出登录：顶栏「退出」→ 告诉 NAS `Auth logout`、删会话文件（sid 与 did 一起清）、回密码页；
-  清完之后不再有任何 Photos 请求（带空 sid 会被答 119）。
+- 切换账号：顶栏右上角「切换账号」→ 告诉 NAS `Auth logout`、删会话文件（sid 与 did 一起清）、
+  删月份结构与上次视图，回到**可编辑**的「NAS 地址 + 账号 + 密码」表单（地址与账号预填旧值）；
+  改完直接登进另一个账号，不用重启、不用删应用数据目录。会话过期（NAS 答 119）也落在这张表单上。
+  跟旧账号绑定的月份条、缩略图缓存按新账号重建；切回旧账号可以重新全量计数（不报错）。
 - 深浅色：跟随系统（`colorScheme()` 读到 `light`，shadcn-nsh 主题层据此切 light/dark 调色板）。
 
 没做的（按约定不在这一段范围内）：上传、相册管理（筛选相册也不行，见 `docs/api-probe.md`）、

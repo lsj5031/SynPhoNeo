@@ -161,6 +161,12 @@ export interface StubOptions {
   auth?: AuthScenario;
   /** Items the library reports. */
   total?: number;
+  /**
+   * What another DSM account on the same NAS holds: the login hands out a sid per
+   * account, and every Photos call that carries it sees that account's library. An
+   * account not named here (or with no `accounts` at all) gets `total` / `buckets`.
+   */
+  accounts?: Record<string, { total?: number; buckets?: readonly { year: number; month: number; count: number }[] }>;
   /** Month buckets the timeline answers with (default: the real distribution captured on 2026-12-08). */
   buckets?: readonly { year: number; month: number; count: number }[];
   /** Answer 119 to every Photos call: the session was swept. */
@@ -372,6 +378,26 @@ export function dsmRoutes(options: StubOptions = {}) {
   const times = itemTimes(buckets, total);
   const videos = videoPlan(total, options.videos);
   const durationMs = options.videoDurationMs ?? 10_000;
+  // sid → account, from the logins this stub answered: a photos call names its
+  // account only through the sid it carries.
+  const sidAccounts = new Map<string, string>();
+  /** Each account's library, built on its first request. */
+  const libraries = new Map<string, { total: number; buckets: readonly { year: number; month: number; count: number }[]; times: number[]; videos: ReadonlySet<number> }>();
+  function libraryOf(account: string) {
+    const known = libraries.get(account);
+    if (known !== undefined) return known;
+    const spec = options.accounts?.[account];
+    const accountTotal = spec?.total ?? total;
+    const accountBuckets = spec?.buckets ?? buckets;
+    const built = {
+      total: accountTotal,
+      buckets: accountBuckets,
+      times: itemTimes(accountBuckets, accountTotal),
+      videos: videoPlan(accountTotal, options.videos),
+    };
+    libraries.set(account, built);
+    return built;
+  }
 
   return {
     [ENDPOINT]: (request: StubRequest) => {
@@ -387,14 +413,28 @@ export function dsmRoutes(options: StubOptions = {}) {
         if (scenario === "no-photos") return { body: auth402 };
 
         const otp = params.get("otp_code");
+        const account = params.get("account") ?? "";
+        const sid = account === "" ? authSuccess.data.sid : `${authSuccess.data.sid}-${account}`;
+        sidAccounts.set(sid, account);
+        const login = { ...authSuccess, data: { ...authSuccess.data, sid } };
         if (otp === null || otp === "") {
-          if (scenario === "no-otp") return { body: authSuccess };
+          if (scenario === "no-otp") return { body: login };
           if (scenario === "forced-otp") return { body: auth406 };
           return { body: auth403 };
         }
         if (otp !== OTP_CODE) return { body: auth404 };
-        return { body: authSuccess };
+        return { body: login };
       }
+
+      // The account this call is signed in as, and its library: a switch of account
+      // changes both, the way two accounts on one NAS differ.
+      const sidMatch = /[?&]_sid=([^&]*)/.exec(request.url);
+      const sid = sidMatch === null ? "" : decodeURIComponent(sidMatch[1]);
+      // A sid this stub handed out names its account; one saved before (a resumed
+      // session) carries the account after the prefix, as `FIXTURE-SID-<account>`.
+      const prefix = `${authSuccess.data.sid}-`;
+      const account = sidAccounts.get(sid) ?? (sid.startsWith(prefix) ? sid.slice(prefix.length) : "");
+      const { total, buckets, times, videos } = libraryOf(account);
 
       // With `requireSid` a request that carries no `_sid` on its URL is exactly
       // what a cleared session sends, and DSM answers 119 to it.

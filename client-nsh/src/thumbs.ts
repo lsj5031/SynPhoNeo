@@ -20,9 +20,15 @@ import {
  * machine's copies, not the session's), and the budget comes from the config.
  */
 let shared: ThumbService | null = null;
+/** The address the shared service fetches from; another one starts a new service. */
+let sharedUrl = "";
 
 export function sharedThumbs(config: { url: string; cacheBytes?: number }, sid: () => string): ThumbService {
-  if (shared !== null) return shared;
+  // The same NAS keeps its service (the sid is read on every fetch, so a login
+  // after a sign-out needs nothing here). Another address needs its own: the
+  // bytes come from `config.url`, which a service holds for good.
+  if (shared !== null && sharedUrl === config.url) return shared;
+  sharedUrl = config.url;
   const dir = ThumbCache.directory();
   const cache = new ThumbCache(cacheDiskFor(dir), config.cacheBytes ?? DEFAULT_BUDGET_BYTES);
   shared = new ThumbService({ cache, load: fetchThumbBytes(() => config.url, sid) });

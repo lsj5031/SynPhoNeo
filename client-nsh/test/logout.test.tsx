@@ -15,7 +15,7 @@ test("退出 clears the session, returns to the login and asks for nothing more"
   await app.waitFor("id:tile", { timeout: 20_000 });
   expect(app.texts()).not.toContain("none");
 
-  await app.press("id:logout");
+  await app.press("id:switch-account");
   await app.waitFor("id:password-input", { timeout: 20_000 });
 
   // The NAS was told, and the file the app resumes from is gone (did included).

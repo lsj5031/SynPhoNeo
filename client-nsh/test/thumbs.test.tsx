@@ -103,7 +103,7 @@ test("signing out keeps the cache: the photos are this machine's", async () => {
   const entries = cacheState(app).entries ?? 0;
   expect(entries).toBeGreaterThan(0);
 
-  await app.press("id:logout");
+  await app.press("id:switch-account");
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.wait(300);
   // Nothing was thrown away with the session. Not one entry fewer: a thumbnail

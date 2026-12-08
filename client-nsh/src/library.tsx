@@ -18,7 +18,9 @@ import {
 } from "nsh";
 import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
+import { colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
+import { focusLook, hoverLook, pressLook, statefulBase } from "./feedback";
 import {
   ChevronDown,
   ChevronLeft,
@@ -130,9 +132,10 @@ function Tile(props: {
       accessibilityLabel={item.filename}
       onPress={() => props.onOpen(props.index)}
       class="bg-muted"
-      style={{ flex: 1, height: "100%", borderRadius: 6, overflow: "hidden" }}
-      hoverStyle={{ opacity: 0.82 }}
-      activeStyle={{ opacity: 0.7 }}
+      style={{ flex: 1, height: "100%", borderRadius: 6, overflow: "hidden", ...statefulBase() }}
+      hoverStyle={{ opacity: 0.93 }}
+      activeStyle={{ opacity: 0.86, transform: [{ scale: 0.98 }] }}
+      focusVisibleStyle={focusLook()}
     >
       <If when={props.src !== ""}>
         <Image
@@ -177,8 +180,8 @@ export function Library(props: {
   onSessionExpired: () => void;
   /** Where density, filter and the top photo are kept between runs. */
   remember?: RememberStore;
-  /** Sign out: clear the session and go back to the password step. */
-  onLogout?: () => void;
+  /** Switch account: clear the session and open the address + account + password form. */
+  onSwitchAccount?: () => void;
   /** The thumbnail cache in front of the grid. */
   thumbs?: ThumbService;
   /** The month structure the last run wrote, so a cold start does not count again. */
@@ -1321,9 +1324,9 @@ export function Library(props: {
             onPress={() => setDensity("large")}
           />
         </View>
-        <If when={props.onLogout !== undefined}>
-          <Button testID="logout" size="sm" variant="secondary" onPress={() => props.onLogout?.()}>
-            退出
+        <If when={props.onSwitchAccount !== undefined}>
+          <Button testID="switch-account" size="sm" variant="outline" onPress={() => props.onSwitchAccount?.()}>
+            切换账号
           </Button>
         </If>
         <Button
@@ -1592,9 +1595,12 @@ export function Library(props: {
                           paddingVertical: 5,
                           paddingHorizontal: 6,
                           borderRadius: 4,
+                          ...statefulBase(selected ? colors.muted : "transparent"),
                         }}
                         class={selected ? "bg-muted" : undefined}
-                        hoverStyle={{ opacity: 0.8 }}
+                        hoverStyle={hoverLook(selected ? colors.muted : "transparent")}
+                        activeStyle={pressLook(selected ? colors.muted : "transparent")}
+                        focusVisibleStyle={focusLook()}
                       >
                         <Text
                           testID={`folder-name-${node.id}`}
@@ -1755,9 +1761,11 @@ export function Library(props: {
                 flexBasis: 0,
                 justifyContent: "center",
                 alignItems: "center",
+                ...statefulBase(),
               }}
-              hoverStyle={{ opacity: 0.7 }}
-              activeStyle={{ opacity: 0.5 }}
+              hoverStyle={hoverLook()}
+              activeStyle={pressLook()}
+              focusVisibleStyle={focusLook()}
             >
               <Text class="text-muted-foreground" style={type("muted")}>
                 {span.year}

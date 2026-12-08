@@ -46,3 +46,37 @@ test("login, code screen, grid and viewer", async () => {
   await app.waitUntil(() => app.texts().some((text) => text.includes("IMG_00001.jpg")));
   await app.screenshot("docs/screenshots/viewer.png");
 });
+
+test("the switch-account entry and form, and the four states", async () => {
+  const app = await open("../FixtureSwitch.tsx", {
+    network: dsmRoutes({
+      auth: "no-otp",
+      accounts: {
+        fixture: { total: 24, buckets: [{ year: 2026, month: 8, count: 24 }] },
+        second: { total: 7, buckets: [{ year: 2026, month: 7, count: 7 }] },
+      },
+    }),
+    width: 1280,
+    height: 860,
+  });
+
+  await app.waitFor("id:tile", { timeout: 20_000 });
+  try {
+    // The toolbar entry, with the pointer resting on it: its hover state in frame.
+    await app.hover("id:switch-account");
+    await app.screenshot("docs/screenshots/switch-entry.png");
+  } catch (error) {
+    console.log(`[shots] skipped, no drawing platform: ${error instanceof Error ? error.message : error}`);
+    return;
+  }
+
+  await app.press("id:switch-account");
+  await app.waitFor("id:switch-url", { timeout: 20_000 });
+  await app.screenshot("docs/screenshots/switch-account.png");
+
+  // Hover and pressed cannot be held on a real window from a test, so the states
+  // are drawn by a fixture that paints the same recipe on the same widgets.
+  const states = await open("../FixtureStates.tsx", { width: 980, height: 620 });
+  await states.waitFor("text:可点元素的四态", { timeout: 20_000 });
+  await states.screenshot("docs/screenshots/button-states.png");
+});
