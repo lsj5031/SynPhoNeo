@@ -1,0 +1,8 @@
+{
+  "success": true,
+  "data": {
+    "sid": "FIXTURE-SID",
+    "did": "FIXTURE-DID",
+    "is_portal_port": false
+  }
+}

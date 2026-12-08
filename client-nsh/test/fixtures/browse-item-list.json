@@ -1,0 +1,41 @@
+{
+  "success": true,
+  "data": {
+    "list": [
+      {
+        "id": 800000,
+        "filename": "IMG_00001.jpg",
+        "type": "photo",
+        "time": 1700000000,
+        "additional": {
+          "thumbnail": {
+            "unit_id": 900000,
+            "cache_key": "900000_1700000000",
+            "sm": "ready",
+            "m": "ready",
+            "xl": "ready",
+            "orientation": 1,
+            "resolution": { "width": 4032, "height": 3024 }
+          }
+        }
+      },
+      {
+        "id": 800001,
+        "filename": "IMG_00002.jpg",
+        "type": "photo",
+        "time": 1699996400,
+        "additional": {
+          "thumbnail": {
+            "unit_id": 900001,
+            "cache_key": "900001_1699996400",
+            "sm": "ready",
+            "m": "ready",
+            "xl": "ready",
+            "orientation": 1,
+            "resolution": { "width": 3024, "height": 4032 }
+          }
+        }
+      }
+    ]
+  }
+}

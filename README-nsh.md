@@ -44,8 +44,13 @@ nsh run            # 开发模式，真实窗口，改代码热重载
 
 ```bash
 nsh check client-nsh     # 类型检查
-nsh test client-nsh      # 单元测试 + 一条用假 NAS 路由跑的端到端测试
+nsh test client-nsh      # 全部测试（打桩 NAS，17 条）
+client-nsh/scripts/accept.sh                   # 一条命令：check + test + out/junit.xml
+ACCEPT_SHOTS=1 client-nsh/scripts/accept.sh    # 再顺带重拍真实窗口截图
 ```
+
+测试用的是 `test/fixtures/` 里的假 NAS（四个端点的正常/401/402/406/119 响应），
+不连真机、不需要凭据；覆盖哪些路径见 [`client-nsh/docs/parity.md`](client-nsh/docs/parity.md)。
 
 ## 填配置
 
@@ -107,6 +112,27 @@ cp nas.config.example.json nas.config.json
 重启也没在真 NAS 上跑过。已经验证到的是：真窗口里假 NAS 返回 403 → 弹出验证码框 → 404 的
 “验证码不对”留在原地可重试 → 正确码换到 sid + did，重启后能拿 `session` 文件里的
 sid 直接进网格（内存盘单测覆盖加解密、24 小时滑动过期和 did 保留）。
+
+## 截图
+
+真实 Windows 窗口、打桩数据（`ACCEPT_SHOTS=1 client-nsh/scripts/accept.sh` 重拍）。
+假 NAS 不提供缩略图，所以网格里的格子是空的——布局和数字是真的。
+
+| 登录 | 验证码 |
+| --- | --- |
+| ![登录](client-nsh/docs/screenshots/login.png) | ![验证码](client-nsh/docs/screenshots/otp.png) |
+
+| 网格 | 全屏 |
+| --- | --- |
+| ![网格](client-nsh/docs/screenshots/grid.png) | ![全屏](client-nsh/docs/screenshots/viewer.png) |
+
+## 文档
+
+- [`docs/parity.md`](client-nsh/docs/parity.md)：和 Web 版逐项对齐，含可判定的验收标准。
+- [`docs/perf.md`](client-nsh/docs/perf.md)：`--trace` 量出来的性能基线（标明打桩还是真机）。
+- [`docs/real-nas-smoke.md`](client-nsh/docs/real-nas-smoke.md)：真 NAS 冒烟清单与判成功标准。
+- [`docs/references.md`](client-nsh/docs/references.md)：参考实现与许可分档。
+- [`AGENTS.md`](client-nsh/AGENTS.md)：改动前必读的硬规矩。
 
 ## Windows 上的坑
 

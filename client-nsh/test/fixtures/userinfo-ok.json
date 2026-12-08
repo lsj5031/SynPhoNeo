@@ -1,0 +1,8 @@
+{
+  "success": true,
+  "data": {
+    "user_id": 1,
+    "is_admin": false,
+    "name": "fixture"
+  }
+}

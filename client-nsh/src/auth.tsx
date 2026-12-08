@@ -216,6 +216,7 @@ export function AuthGate(props: { config: NasConfig; store?: SessionStore }) {
 
           <If when={phase() === "password"}>
             <Input
+              testID="password-input"
               masked
               autoFocus
               value={passwordDraft()}
@@ -225,7 +226,9 @@ export function AuthGate(props: { config: NasConfig; store?: SessionStore }) {
               onSubmit={submitPassword}
               style={{ width: 240 }}
             />
-            <Button onPress={submitPassword}>登录</Button>
+            <Button testID="password-submit" onPress={submitPassword}>
+              登录
+            </Button>
           </If>
 
           <If when={phase() === "otp"}>
@@ -233,6 +236,7 @@ export function AuthGate(props: { config: NasConfig; store?: SessionStore }) {
               输入认证器里的 6 位验证码
             </Text>
             <Input
+              testID="otp-input"
               autoFocus
               value={codeDraft()}
               placeholder="123456"
@@ -242,8 +246,10 @@ export function AuthGate(props: { config: NasConfig; store?: SessionStore }) {
               style={{ width: 180 }}
             />
             <View style={{ flexDirection: "row", gap: 8 }}>
-              <Button onPress={() => void signIn()}>验证</Button>
-              <Button variant="secondary" onPress={() => askForPassword("")}>
+              <Button testID="otp-submit" onPress={() => void signIn()}>
+                验证
+              </Button>
+              <Button testID="otp-back" variant="secondary" onPress={() => askForPassword("")}>
                 返回
               </Button>
             </View>

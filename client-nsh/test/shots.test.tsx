@@ -1,0 +1,41 @@
+// Screenshots for README-nsh.md. Only a real platform draws the app, so this test
+// is a no-op headless and writes PNGs under:
+//   nsh test test/shots.test.tsx --target windows
+import { open, test } from "nsh/test";
+import { dsmRoutes, OTP_CODE } from "./fixtures/dsm";
+
+const PASSWORD = "fixture-password";
+
+test("login, code screen, grid and viewer", async () => {
+  const app = await open("../FixtureApp.tsx", {
+    network: dsmRoutes({ auth: "otp" }),
+    width: 1280,
+    height: 860,
+  });
+
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+
+  // Headless runs cannot draw the app: screenshot rejects, and the test is done.
+  try {
+    await app.screenshot("docs/screenshots/login.png");
+  } catch (error) {
+    console.log(`[shots] skipped, no drawing platform: ${error instanceof Error ? error.message : error}`);
+    return;
+  }
+
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+
+  await app.waitFor("id:otp-input", { timeout: 10_000 });
+  await app.screenshot("docs/screenshots/otp.png");
+
+  await app.type("id:otp-input", OTP_CODE);
+  await app.press("id:otp-submit");
+
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+  await app.screenshot("docs/screenshots/grid.png");
+
+  await app.press("label:IMG_00001.jpg");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("IMG_00001.jpg")));
+  await app.screenshot("docs/screenshots/viewer.png");
+});

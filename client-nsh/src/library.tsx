@@ -201,6 +201,7 @@ export function Library(props: {
         }}
       >
         <List
+          testID="photo-grid"
           each={photos()}
           keyExtractor={(item) => String(item.id)}
           numColumns={columns()}
