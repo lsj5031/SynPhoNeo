@@ -83,8 +83,9 @@ The library grid: month bar, density controls and the year rail.
 
 One album open, with its own name and count in the toolbar.
 
-Both captures come from the fixture NAS, which serves no thumbnails, so the
-tiles are empty. The layout, counts and labels are the real ones.
+![One photo open in the lightbox](docs/screenshots/native-lightbox.png)
+
+One photo in the lightbox, at 100%, with its dimensions.
 
 ## Requirements
 

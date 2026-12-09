@@ -273,7 +273,6 @@ export function Library(props: {
     const current = place();
     return current.kind === "albums" ? (current.albumId ?? null) : null;
   });
-  const albumWebError = signal("");
   /** The open album's photos, in the order the NAS lists them (newest first). */
   const albumPhotos = signal<PhotoItem[]>([]);
   /** What the album holds: its row's `item_count`, the NAS's own number. */
@@ -1865,7 +1864,6 @@ export function Library(props: {
     albums.set([]);
     albumsLoaded.set(false);
     albumError.set("");
-    albumWebError.set("");
     albumPhotos.set([]);
     albumTotal.set(0);
     albumPhotosError.set("");
@@ -2157,17 +2155,6 @@ export function Library(props: {
     const content = rowsCount * (tileSize() + GAP) + 2 * PAD;
     if (event.offset.y + event.size.height < content - tileSize() * 2) return;
     void loadAlbumPhotos(albumPhotos().length);
-  }
-
-  /** The way into an album this build cannot list: the NAS's own web UI. */
-  async function openAlbumWeb() {
-    albumWebError.set("");
-    try {
-      const result = await openUrl(`${base()}/photo/`);
-      if (!result.opened) albumWebError.set("打不开 NAS 网页版：系统里没有能打开它的应用");
-    } catch (error) {
-      albumWebError.set(`打不开 NAS 网页版：${messageOf(error)}`);
-    }
   }
 
   /**
@@ -3109,18 +3096,6 @@ export function Library(props: {
                     })}
                   </View>
                 </Scroll>
-
-                {/* The way out of a broken grid, kept small: the NAS's own page. */}
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}>
-                  <Button testID="album-web" size="sm" variant="secondary" onPress={() => void openAlbumWeb()}>
-                    网页版
-                  </Button>
-                  <If when={albumWebError() !== ""}>
-                    <Text testID="album-web-error" class="text-destructive" style={type("muted")}>
-                      {albumWebError()}
-                    </Text>
-                  </If>
-                </View>
               </View>
             </If>
           </If>
