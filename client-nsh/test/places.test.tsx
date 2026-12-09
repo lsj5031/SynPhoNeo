@@ -129,7 +129,7 @@ test("the path is one line in the toolbar, and the filter is the line under it",
   ).toBe(true);
 });
 
-test("the toolbar and the grid top stay put when the place changes", async () => {
+test("the toolbar keeps its height, and the album grid starts right under it", async () => {
   const app = await signIn();
 
   const bar = app.layout("id:main-toolbar");
@@ -144,12 +144,14 @@ test("the toolbar and the grid top stay put when the place changes", async () =>
   await app.waitFor("id:album-photos", { timeout: 20_000 });
   await app.waitUntil(() => app.shows("id:tile"), { timeout: 20_000 });
 
-  // Same toolbar, same height; the grid starts at the same y, filter line or not.
+  // Same toolbar, same height; no filter line in an album, so the grid starts
+  // right under the toolbar and the wasted row is gone.
   const barInAlbum = app.layout("id:main-toolbar");
   const albumGrid = app.layout("id:album-photos");
   expect(barInAlbum?.height).toBe(bar?.height);
   expect(barInAlbum?.y).toBe(bar?.y);
-  expect(albumGrid?.y).toBe(top);
+  expect(albumGrid?.y).toBe((barInAlbum?.y ?? 0) + (barInAlbum?.height ?? 0));
+  expect(albumGrid?.y ?? 0).toBeLessThan(top);
   expect(app.shows("id:filter-bar")).toBe(false);
 
   // And back on the timeline, still nothing moved.

@@ -111,8 +111,7 @@ import type { MonthBucket } from "./synology";
 
 const PAD = 16;
 const GAP = 8;
-/** The filter line's height: one thin row, the same under every place, so the grid
- *  top does not move when the place changes. */
+/** The filter line's height: one thin row that holds the chips and never grows. */
 const FILTER_LINE = 38;
 const MAX_COLUMNS = 10;
 const STICKY_HEIGHT = 30;
@@ -2674,12 +2673,6 @@ export function Library(props: {
           </Button>
         </If>
       </View>
-      </If>
-
-      {/* An album has no filter line, but its line stays: the grid keeps the same top
-          under every place instead of jumping up when a filter is not offered. */}
-      <If when={place().kind === "albums"}>
-        <View class="border-b border-border" style={{ height: FILTER_LINE }} />
       </If>
 
       {/* Absolute, so opening a panel moves nothing (rule 3): it hangs under the bar
