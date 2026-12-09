@@ -2364,7 +2364,7 @@ export function Library(props: {
     <View class="flex-1 bg-background">
       <View
         testID="main-toolbar"
-        class="flex-row items-center border-b border-border"
+        class="flex-row items-center"
         style={{ paddingHorizontal: PAD, paddingVertical: 10, gap: 10, position: "relative", zIndex: 42 }}
       >
         {/* The place, as one line of text in the toolbar: it costs no row of its own. */}
@@ -2676,10 +2676,11 @@ export function Library(props: {
       </If>
 
       {/* Absolute, so opening a panel moves nothing (rule 3): it hangs under the bar
-          and covers the top of the grid instead of pushing it. */}
+          and covers the top of the grid instead of pushing it. It carries no border: with
+          no panel open it has no size, and a border would still draw a 1 px line. */}
       <View
         style={{ position: "absolute", top: barHeight(), left: 0, right: 0, zIndex: 40 }}
-        class="bg-background border-b border-border"
+        class="bg-background"
       >
       <If when={panel() === "camera" || panel() === "lens" || panel() === "type"}>
         <View
@@ -2849,7 +2850,6 @@ export function Library(props: {
             zIndex: 25,
             display: panel() === "folder" ? "flex" : "none",
             borderRightWidth: 1,
-            borderTopWidth: 1,
           }}
         >
             <View
