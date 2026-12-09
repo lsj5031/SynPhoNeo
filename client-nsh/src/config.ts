@@ -1,7 +1,8 @@
 // Where the NAS connection lives. The app's own data directory first
-// (%APPDATA%\com.example.synphoneo\nas.config.json), so a packaged app needs no
-// project folder; a config next to the app from the old layout is read once and
-// copied there. No password is stored: the login asks for that.
+// (%APPDATA%\nz.lsj.synphoneo\nas.config.json), so a packaged app needs no
+// project folder; a config next to the app from the old layout, or in the data
+// directory of the old app id, is read once and copied there. No password is
+// stored: the login asks for that.
 
 import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import process from "process";
@@ -48,6 +49,19 @@ const DATA_DIR = process.dataDir ?? "";
 
 /** The one place the app reads and writes it now. */
 export const CONFIG_PATH = DATA_DIR === "" ? "" : `${DATA_DIR}/nas.config.json`;
+
+/**
+ * The config of the app id before `nz.lsj.synphoneo`. NSH keys the data directory
+ * by the id, so that directory is one level over from this one; its config is
+ * read once and copied here, like the old layout below, so an upgrade keeps the
+ * NAS address and the remembered accounts. The old file stays where it is.
+ */
+const OLD_ID_CONFIG = (() => {
+  const cut = Math.max(DATA_DIR.lastIndexOf("/"), DATA_DIR.lastIndexOf("\\"));
+  if (cut <= 0) return "";
+  const sep = DATA_DIR[cut];
+  return `${DATA_DIR.slice(0, cut)}${sep}com.example.synphoneo${sep}nas.config.json`;
+})();
 
 /**
  * The old layout, read once and copied to the data directory: `nas.config.json`
@@ -222,6 +236,7 @@ export interface ConfigSource {
 export async function findConfig(): Promise<ConfigSource | null> {
   const candidates: string[] = [];
   if (CONFIG_PATH !== "") candidates.push(CONFIG_PATH);
+  if (OLD_ID_CONFIG !== "" && OLD_ID_CONFIG !== CONFIG_PATH) candidates.push(OLD_ID_CONFIG);
   for (const path of LEGACY_PATHS) {
     if (!candidates.includes(path)) candidates.push(path);
   }

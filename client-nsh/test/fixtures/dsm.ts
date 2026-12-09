@@ -200,6 +200,13 @@ export interface StubOptions {
   requireSid?: boolean;
   /** Answer 801 to `Browse.Folder list`: the tree must say why, not show nothing. */
   folderError?: boolean;
+  /** How many albums `Browse.Album list` reports; unset: the three probed ones. */
+  albumTotal?: number;
+  /**
+   * Answer 801 to every album request after the first page: the NAS drops the rest
+   * of the list. A test clears it to let a retry finish the list.
+   */
+  albumFailAfterFirstPage?: boolean;
   /** How many items are videos; unset: every 12th. The real library has 63 of 20,067. */
   videos?: number;
   /** The videos' length in milliseconds (`video_meta.duration`). */
@@ -403,6 +410,15 @@ export function dsmRoutes(options: StubOptions = {}) {
   const times = itemTimes(buckets, total);
   const videos = videoPlan(total, options.videos);
   const durationMs = options.videoDurationMs ?? 10_000;
+  /** The albums the stub reports: the probed three, or `albumTotal` generated ones. */
+  const albumRows = () => options.albumTotal === undefined
+    ? ALBUMS
+    : Array.from({ length: options.albumTotal }, (_, index) => ({
+        id: 1000 + index,
+        name: `Album ${String(index + 1).padStart(3, "0")}`,
+        itemCount: 1 + (index % 9),
+        coverUnitId: 300_000 + index,
+      }));
   // sid → account, from the logins this stub answered: a photos call names its
   // account only through the sid it carries.
   const sidAccounts = new Map<string, string>();
@@ -520,11 +536,18 @@ export function dsmRoutes(options: StubOptions = {}) {
       }
 
       if (api === "SYNO.Foto.Browse.Album" && method === "list") {
+        const offset = Number(params.get("offset") ?? 0);
+        const limit = Number(params.get("limit") ?? 200);
+        // The NAS drops every request past the first page, until a test says otherwise.
+        if (offset > 0 && options.albumFailAfterFirstPage === true) {
+          return { body: { success: false, error: { code: 801 } } };
+        }
         return {
           body: {
             success: true,
             data: {
-              list: ALBUMS.map((album) => ({
+              // Like the NAS: a request answers at most `limit` rows.
+              list: albumRows().slice(offset, offset + limit).map((album) => ({
                 id: album.id,
                 name: album.name,
                 item_count: album.itemCount,

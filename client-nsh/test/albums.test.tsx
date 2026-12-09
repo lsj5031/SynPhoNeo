@@ -7,12 +7,14 @@
 // earlier round (and D31) mistook for "this DSM cannot list an album".
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
-import { ALBUMS, dsmRoutes, paramOf } from "./fixtures/dsm";
+import { ALBUMS, dsmRoutes, paramOf, type StubOptions } from "./fixtures/dsm";
 import { goAlbums, goTimeline } from "./fixtures/nav";
 
-async function signIn() {
+async function signIn(
+  options: StubOptions = { auth: "no-otp", buckets: compact.months, total: compact.total },
+) {
   const app = await open("../FixtureApp.tsx", {
-    network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
+    network: dsmRoutes(options),
     width: 1600,
     height: 1000,
   });
@@ -98,4 +100,49 @@ test("scrolling the album grid asks for its next page", async () => {
   await app.scroll("id:album-photos", 2600);
   await app.waitUntil(() => albumOffsets().includes(120), { timeout: 10_000 });
   expect(albumOffsets()).toEqual([0, 120]);
+});
+
+/** The album names the stub generates for a library bigger than one answer. */
+const albumNames = (app: { texts(): string[] }) =>
+  app.texts().filter((text) => /^Album \d{3}$/.test(text));
+
+const big = (albumTotal: number): StubOptions => ({
+  auth: "no-otp",
+  buckets: compact.months,
+  total: compact.total,
+  albumTotal,
+});
+
+test("a library bigger than one answer shows every album", async () => {
+  const total = 260;
+  const app = await signIn(big(total));
+
+  await goAlbums(app);
+  await app.waitFor("id:album-grid", { timeout: 10_000 });
+
+  // Every album the NAS holds reaches the grid: the first answer and the ones after it.
+  await app.waitUntil(() => albumNames(app).length === total, { timeout: 30_000 });
+  expect(albumNames(app).length).toBe(total);
+  expect(app.shows(`id:album-${1000 + total - 1}`)).toBe(true);
+  expect(app.shows("id:album-error")).toBe(false);
+  expect(app.shows("id:album-empty")).toBe(false);
+});
+
+test("a failure on a later page keeps the first albums on screen, and the retry finishes", async () => {
+  const total = 260;
+  const options: StubOptions = { ...big(total), albumFailAfterFirstPage: true };
+  const app = await signIn(options);
+
+  await goAlbums(app);
+  await app.waitFor("id:album-error", { timeout: 20_000 });
+
+  // The page that did arrive is still on screen, and the grid did not go blank.
+  expect(app.shows("id:album-1000")).toBe(true);
+  expect(app.shows("id:album-empty")).toBe(false);
+
+  // The failure sits where the list still is: one press reads the missing pages.
+  options.albumFailAfterFirstPage = false;
+  await app.press("id:album-retry");
+  await app.waitUntil(() => albumNames(app).length === total, { timeout: 30_000 });
+  expect(app.shows("id:album-error")).toBe(false);
 });

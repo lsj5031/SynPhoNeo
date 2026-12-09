@@ -21,7 +21,7 @@ client-nsh/dist/SynPhoNeo.zip              ← 同样的目录压成一个包，
 2. **登录账号**（DSM 用户名，不是密码）。
 
 点 **「保存并连接」**。这两项会写进
-`%APPDATA%\com.example.synphoneo\nas.config.json`，**密码不在这里**，下一步才输。
+`%APPDATA%\nz.lsj.synphoneo\nas.config.json`，**密码不在这里**，下一步才输。
 
 ## 3. 输密码（和网页版一样）
 
@@ -31,7 +31,7 @@ client-nsh/dist/SynPhoNeo.zip              ← 同样的目录压成一个包，
 ## 4. 以后
 
 再双击同一个 `SynPhoNeo.exe` 就直接进库：窗口大小和位置会记住（平台按窗口 id `main` 保存），
-上次的密度、筛选、看到哪一张也在 `%APPDATA%\com.example.synphoneo\view.json` 里。
+上次的密度、筛选、看到哪一张也在 `%APPDATA%\nz.lsj.synphoneo\view.json` 里。
 换 NAS 或换账号：把 `nas.config.json` 删掉再启动，表单会再出现一次。
 
 在项目目录里用 `nsh run .` 跑过的人：老的 `client-nsh/nas.config.json` 会在下一次开发启动时被读一次、

@@ -2052,13 +2052,17 @@ export function Library(props: {
     }
   }
 
-  /** The album list: asked once per session, and only when the 相册 view is opened. */
+  /**
+   * The album list: every page, once per session, and only when the 相册 view is
+   * opened. Each page lands as it arrives, so a later page that fails leaves the
+   * albums already read on screen beside the error and its retry.
+   */
   async function loadAlbums() {
     if (albumsLoaded() || albumsLoading()) return;
     albumsLoading.set(true);
     albumError.set("");
     try {
-      albums.set(await props.client().albums());
+      albums.set(await props.client().albums((partial) => albums.set(partial)));
       albumsLoaded.set(true);
     } catch (error) {
       if (error instanceof SessionExpiredError) {

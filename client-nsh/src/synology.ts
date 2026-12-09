@@ -537,33 +537,47 @@ export class SynologyPhotos {
    * The albums `Browse.Album list` reports. Probed 2026-12-08 (docs/api-probe.md §14):
    * name, the NAS's own `item_count`, and a cover thumbnail shaped exactly like a
    * photo's. What is inside one is `albumPage` below.
+   *
+   * One request answers at most `limit` rows, so a bigger library takes several:
+   * the loop asks the next page until the NAS answers short, which is how it says
+   * there is nothing more. A page that adds no album also stops the loop, so a
+   * NAS that ignored `offset` cannot spin forever.
+   *
+   * `onPage` receives the albums so far after every page: a later page that fails
+   * then leaves the ones already read on screen, next to the error.
    */
-  async albums(): Promise<AlbumNode[]> {
-    const data = (await this.request("SYNO.Foto.Browse.Album", ALBUM_VERSION, "list", {
-      offset: "0",
-      limit: "200",
-      additional: JSON.stringify(["thumbnail"]),
-    })) as { list?: unknown } | null;
-
-    const list = (data ?? {}).list;
-    if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的相册列表格式不对");
+  async albums(onPage?: (albums: AlbumNode[]) => void): Promise<AlbumNode[]> {
+    const limit = 200;
     const out: AlbumNode[] = [];
-    for (const entry of list as {
-      id?: unknown;
-      name?: unknown;
-      item_count?: unknown;
-      additional?: { thumbnail?: { unit_id?: unknown; cache_key?: unknown } } | null;
-    }[]) {
-      const id = asNumber(entry?.id);
-      if (id === undefined) continue;
-      const thumb = entry?.additional?.thumbnail;
-      out.push({
-        id,
-        name: asString(entry?.name),
-        itemCount: asNumber(entry?.item_count) ?? 0,
-        coverUnitId: asNumber(thumb?.unit_id),
-        coverCacheKey: asString(thumb?.cache_key) || undefined,
-      });
+    for (let offset = 0; ; offset += limit) {
+      const data = (await this.request("SYNO.Foto.Browse.Album", ALBUM_VERSION, "list", {
+        offset: String(offset),
+        limit: String(limit),
+        additional: JSON.stringify(["thumbnail"]),
+      })) as { list?: unknown } | null;
+
+      const list = (data ?? {}).list;
+      if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的相册列表格式不对");
+      const before = out.length;
+      for (const entry of list as {
+        id?: unknown;
+        name?: unknown;
+        item_count?: unknown;
+        additional?: { thumbnail?: { unit_id?: unknown; cache_key?: unknown } } | null;
+      }[]) {
+        const id = asNumber(entry?.id);
+        if (id === undefined) continue;
+        const thumb = entry?.additional?.thumbnail;
+        out.push({
+          id,
+          name: asString(entry?.name),
+          itemCount: asNumber(entry?.item_count) ?? 0,
+          coverUnitId: asNumber(thumb?.unit_id),
+          coverCacheKey: asString(thumb?.cache_key) || undefined,
+        });
+      }
+      onPage?.(out.slice());
+      if (list.length < limit || out.length === before) break;
     }
     return out;
   }
