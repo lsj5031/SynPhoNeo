@@ -6,7 +6,13 @@
 // tile therefore never touches the network, and the first screen of a second start
 // paints from the disk.
 
-import { thumbUrl, type PhotoItem, type ThumbSize } from "./synology";
+import {
+  runBeforeDeadline,
+  THUMB_TIMEOUT_MS,
+  thumbUrl,
+  type PhotoItem,
+  type ThumbSize,
+} from "./synology";
 import {
   cacheDiskFor,
   DEFAULT_BUDGET_BYTES,
@@ -81,13 +87,26 @@ export async function sweepThumbCache(): Promise<void> {
  */
 export const THUMB_CONCURRENCY = 8;
 
-/** `fetch` the thumbnail's URL and hand back its bytes, as DSM sends them. */
-export function fetchThumbBytes(base: () => string, sid: () => string): ThumbLoad {
-  return async (item, size) => {
-    const response = await fetch(thumbUrl(base(), sid(), item, size));
-    if (!response.ok) throw new Error(`缩略图 HTTP ${response.status}`);
-    return new Uint8Array(await response.arrayBuffer());
-  };
+/**
+ * `fetch` the thumbnail's URL and hand back its bytes, as DSM sends them. A NAS
+ * that stops answering fails the tile at the deadline, so the viewer shows its
+ * reason and its retry instead of a spinner for ever.
+ */
+export function fetchThumbBytes(
+  base: () => string,
+  sid: () => string,
+  timeoutMs: number = THUMB_TIMEOUT_MS,
+): ThumbLoad {
+  return async (item, size) =>
+    runBeforeDeadline(
+      async (signal) => {
+        const response = await fetch(thumbUrl(base(), sid(), item, size), { signal });
+        if (!response.ok) throw new Error(`缩略图 HTTP ${response.status}`);
+        return new Uint8Array(await response.arrayBuffer());
+      },
+      timeoutMs,
+      () => new Error("缩略图请求超时：NAS 没有响应"),
+    );
 }
 
 export interface ThumbServiceOptions {

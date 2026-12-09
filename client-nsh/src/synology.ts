@@ -31,6 +31,14 @@ const DEVICE_NAME = "SynPhoNeo";
 const USER_AGENT = "SynPhoNeo-Native";
 
 /**
+ * How long the NAS may take to answer one API call (login, list, heartbeat) before
+ * the app gives up. Generous: a NAS may be waking a disk that has been idle.
+ */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** A thumbnail is small and the grid asks for many, so it gives up sooner. */
+export const THUMB_TIMEOUT_MS = 10_000;
+
+/**
  * What a page asks the NAS to add to each row. `video_meta` only comes back for
  * videos (its `duration` is in milliseconds; `duration` as a field of its own
  * is refused with 120), and costs nothing for photos.
@@ -102,6 +110,40 @@ export class SessionExpiredError extends SynologyError {
   constructor() {
     super(119, "登录已过期，请重新登录");
     this.name = "SessionExpiredError";
+  }
+}
+
+/** The NAS did not answer before the request's deadline. The screen says so and offers a retry. */
+export class NasTimeoutError extends SynologyError {
+  constructor() {
+    super(undefined, "服务器没有响应（等待超时）。请检查 NAS 是否在线，然后重试。");
+    this.name = "NasTimeoutError";
+  }
+}
+
+/**
+ * Runs one request under a deadline. The abort signal goes to `fetch`, and the
+ * timer also settles the race, so an engine or a stub that ignores the signal
+ * still ends the wait instead of leaving the screen loading.
+ */
+export async function runBeforeDeadline<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => Error,
+): Promise<T> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(onTimeout()), timeoutMs);
+  });
+  try {
+    return await Promise.race([run(signal), expired]);
+  } catch (error) {
+    // Whichever side of the race lost, a fired signal means the deadline passed.
+    if (signal.aborted) throw onTimeout();
+    throw error;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -289,13 +331,15 @@ export interface LoginResult {
 export class SynologyPhotos {
   private sid: string;
   private did: string | undefined;
+  private readonly timeoutMs: number;
 
   constructor(
     private readonly config: NasConfig,
-    session: { sid?: string; did?: string } = {},
+    session: { sid?: string; did?: string; timeoutMs?: number } = {},
   ) {
     this.sid = session.sid ?? "";
     this.did = session.did;
+    this.timeoutMs = session.timeoutMs ?? REQUEST_TIMEOUT_MS;
   }
 
   get baseUrl(): string {
@@ -645,26 +689,32 @@ export class SynologyPhotos {
     const body = new URLSearchParams({ api, version: String(version), method, ...params });
     const query = signedIn && this.sid !== "" ? `?_sid=${encodeURIComponent(this.sid)}` : "";
 
-    let response: Response;
-    try {
-      response = await fetch(`${this.config.url}${ENTRY}${query}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": USER_AGENT,
-        },
-        body: body.toString(),
-      });
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new SynologyError(undefined, `连不上 NAS（${detail}）`);
-    }
-
     let envelope: { success?: unknown; data?: unknown; error?: { code?: unknown } };
     try {
-      envelope = await response.json();
-    } catch {
-      throw new SynologyError(undefined, `NAS 返回的不是 JSON（HTTP ${response.status}）`);
+      envelope = await runBeforeDeadline(
+        async (signal) => {
+          const response = await fetch(`${this.config.url}${ENTRY}${query}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded",
+              "User-Agent": USER_AGENT,
+            },
+            body: body.toString(),
+            signal,
+          });
+          try {
+            return await response.json();
+          } catch {
+            throw new SynologyError(undefined, `NAS 返回的不是 JSON（HTTP ${response.status}）`);
+          }
+        },
+        this.timeoutMs,
+        () => new NasTimeoutError(),
+      );
+    } catch (error) {
+      if (error instanceof SynologyError) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new SynologyError(undefined, `连不上 NAS（${detail}）`);
     }
 
     if (envelope.success === true) return envelope.data ?? null;
