@@ -9,6 +9,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
+import { pressWhenSettled } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1600, height: 1000 };
 
@@ -24,13 +25,9 @@ async function signIn(network: ReturnType<typeof dsmRoutes>) {
 async function pickCamera(app: Awaited<ReturnType<typeof signIn>>, id = 180) {
   await app.press("id:camera-toggle");
   await app.waitFor(`id:camera-option-${id}`, { timeout: 10_000 });
-  // A node that mounted this frame has no box yet; a press without a box lands
-  // top-left, on the toolbar, and the click looks swallowed. Wait for the box.
-  await app.waitUntil(() => {
-    const box = app.layout(`id:camera-option-${id}`);
-    return box !== null && box.width > 0 && box.height > 0;
-  }, { timeout: 10_000 });
-  await app.press(`id:camera-option-${id}`);
+  // A node that mounted this frame has no box yet, and the cached counts can still
+  // reorder the row: press it only once its box holds still.
+  await pressWhenSettled(app, `id:camera-option-${id}`);
 }
 
 const routes = () => dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total });
@@ -51,17 +48,17 @@ test("a click shows at once: the chip is on before the NAS answers", async () =>
 test("two chips in a row: the last one wins", async () => {
   const app = await signIn(routes());
 
-  // A camera and a date range: two conditions, two chips.
+  // A camera and a month of the timeline: two conditions, in two places.
   await pickCamera(app);
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 20_000 });
-  await app.type("id:date-from", "2024-06-01");
-  await app.submit("id:date-from");
-  await app.waitUntil(() => app.shows("id:chip-date"), { timeout: 20_000 });
+  await app.press("id:sticky-month");
+  await app.waitUntil(() => app.shows("id:path-date"), { timeout: 20_000 });
   await app.waitUntil(() => app.texts().includes("15 / 15 张"), { timeout: 20_000 });
 
-  // A fast second click must not be dropped by the first one's answer.
+  // Two actions in a row: each is taken, and the second is not dropped by the first.
+  await app.press("id:path-date-clear");
+  await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 20_000 });
   await app.press("id:chip-camera");
-  await app.press("id:chip-date");
 
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 20_000 });
   expect(app.shows("id:chip-camera")).toBe(false);

@@ -70,5 +70,5 @@ test("outside, Esc and picking a folder put it away; a press inside does not", a
   await app.waitFor("id:folder-node-90", { timeout: 10_000 });
   await app.press("id:folder-node-90");
   await app.waitUntil(() => !app.shows("id:folder-panel"), { timeout: 10_000 });
-  await app.waitFor("id:folder-chip", { timeout: 10_000 });
+  await app.waitFor("id:path-current", { timeout: 10_000 });
 });

@@ -45,6 +45,11 @@ export const ClearCacheIcon: IconNode = [
   ["path", { d: "M14 11v6" }],
 ];
 
+/** A folder: the tree of folders the NAS keeps, one level at a time. */
+export const FolderIcon: IconNode = [
+  ["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }],
+];
+
 /** A gear: the advanced settings, out of the daily path. */
 export const SettingsIcon: IconNode = [
   ["circle", { cx: "12", cy: "12", r: "3" }],

@@ -29,6 +29,7 @@ import {
   DensityLarge,
   DensityMedium,
   DensitySmall,
+  FolderIcon,
   Glyph,
   HelpIcon,
   IconButton,
@@ -48,7 +49,6 @@ import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
 import {
   dayLabel,
-  dayStart,
   folderAncestors,
   folderLeaf,
   hasConditions,
@@ -248,8 +248,10 @@ export function Library(props: {
   const viewer = signal<number | null>(null);
   const filter = signal<PhotoFilter>(NO_FILTER);
   const keywordDraft = signal("");
-  const fromDraft = signal("");
-  const toDraft = signal("");
+  /** The path's one list of places: closed until a press or Ctrl+L. */
+  const pathOpen = signal(false);
+  const pathQuery = signal("");
+  const pathIndex = signal(0);
   /** A keyword request is on the wire (the NAS takes 2–5 s for one). */
   const searching = signal(false);
   const tags = signal<TagNode[]>([]);
@@ -386,6 +388,8 @@ export function Library(props: {
   let cacheClearedAt = 0;
   /** The search input, for `/`. */
   let keywordInput: { focus(): void } | null = null;
+  /** The path popover's search box, focused by Ctrl+L when the list is long. */
+  let pathSearchRef: { focus(): void } | null = null;
   /** True for the one frame after the lightbox opens: the media is still at the tile. */
   const viewerEntering = signal(false);
 
@@ -395,6 +399,10 @@ export function Library(props: {
   const pendingPages = new Set<number>();
   const segmentHeights = new Map<number, number>();
   let dragSection: TimelineSection | undefined;
+  /** Where the axis drag started: a release in the same place is a click on the year. */
+  let axisStartY = 0;
+  /** The last axis release moved: the press it sends afterwards is that drag's. */
+  let axisWasDrag = false;
 
   const base = computed(() => props.client().baseUrl);
   const sid = computed(() => props.client().sessionId);
@@ -465,6 +473,193 @@ export function Library(props: {
   });
   const treeRowsNow = computed(() => visibleTreeRows(treeChildren(), treeExpanded()));
 
+  /** A month's first second and its last day's last second: what a header press asks for. */
+  function monthStartOf(year: number, month: number): number {
+    return Math.floor(Date.UTC(year, month - 1, 1) / 1000);
+  }
+  function monthEndOf(year: number, month: number): number {
+    return Math.floor(Date.UTC(year, month, 0) / 1000);
+  }
+
+  /** The date range in the path's words: `2024年6月`, `2024`, or two days. */
+  const datePathLabel = computed(() => {
+    const { from, to } = filter();
+    if (from === undefined && to === undefined) return "";
+    if (from === undefined || to === undefined) {
+      return `${from === undefined ? "最早" : dayLabel(from)} … ${to === undefined ? "最新" : dayLabel(to)}`;
+    }
+    const first = dayLabel(from);
+    const year = Number(first.slice(0, 4));
+    const month = Number(first.slice(5, 7));
+    if (from === monthStartOf(year, month) && to === monthEndOf(year, month)) return `${year}年${month}月`;
+    if (from === monthStartOf(year, 1) && to === monthEndOf(year, 12)) return `${year}`;
+    return `${first} … ${dayLabel(to)}`;
+  });
+
+  interface Crumb {
+    key: string;
+    label: string;
+    /** Up one level; the last crumb has none: it is the place itself. */
+    up?: () => void;
+  }
+
+  /** The path: where the photos come from, one item per level, the place last. */
+  const placeCrumbs = computed<Crumb[]>(() => {
+    const where = place();
+    const list: Crumb[] = [];
+    if (where.kind === "albums") {
+      if (where.albumId === undefined) {
+        list.push({ key: "all", label: "全部照片", up: () => showTimeline() });
+        list.push({ key: "albums", label: "相册" });
+      } else {
+        list.push({ key: "albums", label: "相册", up: () => place.set({ kind: "albums" }) });
+        list.push({ key: "album", label: where.name === undefined || where.name === "" ? "相册" : where.name });
+      }
+      return list;
+    }
+    if (where.kind === "timeline") {
+      list.push({ key: "all", label: "全部照片" });
+      return list;
+    }
+    const rows = treeRowsNow();
+    list.push({ key: "folders", label: "文件夹", up: () => showTimeline() });
+    const parts = where.path.split("/").filter((part) => part !== "");
+    let walked = "";
+    parts.forEach((part, index) => {
+      walked += `/${part}`;
+      const node = rows.find((row) => row.node.name === walked)?.node;
+      const last = index === parts.length - 1;
+      list.push({
+        key: `folder-${walked}`,
+        label: part,
+        up: last || node === undefined ? undefined : () => selectFolder(node),
+      });
+    });
+    return list;
+  });
+
+  interface PathEntry {
+    key: string;
+    label: string;
+    /** The heading it sits under: the library, 相册, or 文件夹. */
+    group: string;
+    depth: number;
+    run: () => void;
+  }
+
+  /** The popover's one list: the library, the albums, then the folder tree. */
+  const pathEntries = computed<PathEntry[]>(() => {
+    const needle = pathQuery().trim().toLowerCase();
+    const hit = (text: string) => needle === "" || text.toLowerCase().includes(needle);
+    const list: PathEntry[] = [];
+    if (hit("全部照片")) {
+      list.push({
+        key: "all",
+        label: "全部照片",
+        group: "",
+        depth: 0,
+        run: () => {
+          showTimeline();
+          closePath();
+        },
+      });
+    }
+    if (hit("相册")) {
+      list.push({
+        key: "albums",
+        label: "相册",
+        group: "",
+        depth: 0,
+        run: () => {
+          showAlbums();
+          closePath();
+        },
+      });
+    }
+    for (const album of albums()) {
+      if (!hit(album.name)) continue;
+      list.push({
+        key: `album-${album.id}`,
+        label: album.name,
+        group: "相册",
+        depth: 1,
+        run: () => {
+          closePath();
+          void openAlbumAt(album.id);
+        },
+      });
+    }
+    for (const row of treeRowsNow()) {
+      if (!hit(row.node.name)) continue;
+      list.push({
+        key: `folder-${row.node.id}`,
+        label: folderLeaf(row.node.name),
+        group: "文件夹",
+        depth: row.depth + 1,
+        run: () => selectFolder(row.node),
+      });
+    }
+    return list;
+  });
+  const pathNeedsSearch = computed(() => 2 + albums().length + treeRowsNow().length > 8);
+
+  function closePath() {
+    pathOpen.set(false);
+    pathQuery.set("");
+    pathIndex.set(0);
+  }
+
+  function togglePath() {
+    if (pathOpen()) return closePath();
+    pathOpen.set(true);
+    pathQuery.set("");
+    pathIndex.set(0);
+    if (!albumsLoaded()) void loadAlbums();
+    if (!treeSeeded) void seedTree();
+  }
+
+  function movePath(delta: number) {
+    const length = pathEntries().length;
+    if (length === 0) return;
+    pathIndex.set((pathIndex() + delta + length) % length);
+  }
+
+  function runPath(index: number) {
+    const entry = pathEntries()[index];
+    if (entry !== undefined) entry.run();
+  }
+
+  /** A month header: the month's own range, and the same header again lets it go. */
+  function setMonthRange(section: TimelineSection) {
+    if (section.unknown) return;
+    const from = monthStartOf(section.year, section.month);
+    const to = monthEndOf(section.year, section.month);
+    const same = filter().from === from && filter().to === to;
+    resetGridScroll();
+    applyFilter({ ...filter(), from: same ? undefined : from, to: same ? undefined : to }, `date=${section.year}-${section.month}`);
+  }
+
+  /** A year on the axis: January to December, the same year again clears it. */
+  function setYearRange(year: number) {
+    const from = monthStartOf(year, 1);
+    const to = monthEndOf(year, 12);
+    const same = filter().from === from && filter().to === to;
+    resetGridScroll();
+    applyFilter({ ...filter(), from: same ? undefined : from, to: same ? undefined : to }, `date=${year}`);
+  }
+
+  function setRangeForLabel(label: string) {
+    const section = sections().find((entry) => entry.label === label);
+    if (section !== undefined) setMonthRange(section);
+  }
+
+  /** The date path's ×: back to the whole place. */
+  function clearDate() {
+    if (filter().from === undefined && filter().to === undefined) return;
+    resetGridScroll();
+    applyFilter({ ...filter(), from: undefined, to: undefined }, "date=-");
+  }
+
   /** The NAS names the type facet `photo` / `video`; the bar says what people say. */
   function typeName(node: FacetNode): string {
     if (node.id === 0) return "照片";
@@ -514,16 +709,6 @@ export function Library(props: {
     };
   });
 
-  /** «上次 3 分钟前»: how old the facet snapshot on screen is. */
-  const facetAgeText = computed(() => {
-    const at = facetCachedAt();
-    if (at === 0) return "";
-    const minutes = Math.round((Date.now() - at) / 60_000);
-    if (minutes < 1) return "刚刚";
-    if (minutes < 60) return `${minutes} 分钟前`;
-    return `${Math.round(minutes / 60)} 小时前`;
-  });
-
   /** The album whose detail is open, when it still exists. */
   const openAlbum = computed(() => {
     const id = albumOpen();
@@ -545,19 +730,6 @@ export function Library(props: {
   const chips = computed(() => {
     const current = filter();
     const list: { key: string; label: string; clear: () => void }[] = [];
-    if (current.from !== undefined || current.to !== undefined) {
-      const from = current.from === undefined ? "最早" : dayLabel(current.from);
-      const to = current.to === undefined ? "最新" : dayLabel(current.to);
-      list.push({
-        key: "date",
-        label: `${from} … ${to}`,
-        clear: () => {
-          fromDraft.set("");
-          toDraft.set("");
-          applyFilter({ ...filter(), from: undefined, to: undefined }, "date=-");
-        },
-      });
-    }
     if (current.cameraId !== undefined) {
       const camera = cameras().find((entry) => entry.id === current.cameraId);
       list.push({
@@ -598,57 +770,24 @@ export function Library(props: {
     return list;
   });
 
-  /**
-   * What is on screen, in the words of whoever asked (rule 9): the camera, the lens,
-   * the folder or the search, then how many. "Canon EOS R6 · 1,204 张".
-   */
-  const contextTitle = computed(() => {
-    const current = filter();
-    const where = place();
-    // An album says its own name and the NAS's own count, never a filtered number.
-    if (where.kind === "albums") {
-      if (where.albumId === undefined) return "相册";
-      return `相册：${where.name ?? ""} · ${formatCount(albumTotal())} 张`;
-    }
-    const parts: string[] = [];
-    if (where.kind === "folder") parts.push(folderLabel());
-    const camera = cameras().find((entry) => entry.id === current.cameraId);
-    if (camera !== undefined) parts.push(camera.name);
-    const lens = lenses().find((entry) => entry.id === current.lensId);
-    if (lens !== undefined) parts.push(lens.name);
-    if (current.itemType !== undefined) {
-      const type = types().find((entry) => entry.id === current.itemType);
-      parts.push(type === undefined ? (current.itemType === 0 ? "照片" : "视频") : typeName(type));
-    }
-    if (isKeywordMode(current)) parts.push(`“${current.keyword.trim()}”`);
-    else if (current.tagIds.length > 0) parts.push(`标签 ${current.tagIds.length} 个`);
-    else if (parts.length === 0 && (current.from !== undefined || current.to !== undefined)) parts.push("按日期");
-    const subject = parts.length === 0 ? "全部照片" : parts.join(" · ");
-    if (total() === 0 && !loading()) return subject;
-    return `${subject} · ${formatCount(total())} 张`;
-  });
-
   /** The one notice an edge state says (rule 7): what, why, and the next step. */
   const emptyNotice = computed(() => {
     const current = filter();
     if (isKeywordMode(current)) {
       return {
         title: `没有找到「${current.keyword.trim()}」`,
-        detail: "换个词，或者清空搜索回到全部照片。",
         tone: "empty" as const,
       };
     }
     if (place().kind === "folder" && !hasNonFolderCondition()) {
       return {
         title: "这个文件夹是空的",
-        detail: `“${folderPath() === "" ? "选中的文件夹" : folderPath()}”里还没有照片；旁边的文件夹可能有。`,
         tone: "empty" as const,
       };
     }
     if (hasConditions(current)) {
       return {
         title: "没有符合条件的照片",
-        detail: `当前条件：${chips().map((chip) => chip.label).join("、")}。放宽一个，或者清空所有条件。`,
         tone: "empty" as const,
       };
     }
@@ -1247,20 +1386,6 @@ export function Library(props: {
     if (seq === filterSeq) scheduleSave();
   }
 
-  /** Applies the two date boxes; anything that is not `YYYY-MM-DD` is ignored. */
-  function applyDates() {
-    const from = dayStart(fromDraft());
-    const to = dayStart(toDraft());
-    applyFilter(
-      {
-        ...filter(),
-        from: from === null ? undefined : from,
-        to: to === null ? undefined : to,
-      },
-      `date=${from === null ? "-" : dayLabel(from)}..${to === null ? "-" : dayLabel(to)}`,
-    );
-  }
-
   /** Typing waits 300 ms, then the search goes out (the input stays responsive). */
   function onKeywordChange(text: string) {
     keywordDraft.set(text);
@@ -1453,18 +1578,14 @@ export function Library(props: {
   function clearFilter() {
     const previous = filter();
     if (!hasConditions(previous)) return;
-    const drafts = { keyword: keywordDraft(), from: fromDraft(), to: toDraft(), folder: folderPath() };
+    const drafts = { keyword: keywordDraft(), folder: folderPath() };
     keywordDraft.set("");
-    fromDraft.set("");
-    toDraft.set("");
     folderPath.set("");
     panel.set("none");
     applyFilter(NO_FILTER, "clear");
     showToast("已清空筛选", {
       undo: () => {
         keywordDraft.set(drafts.keyword);
-        fromDraft.set(drafts.from);
-        toDraft.set(drafts.to);
         folderPath.set(drafts.folder);
         void reload(previous);
       },
@@ -1705,8 +1826,6 @@ export function Library(props: {
     windowStart.set(0);
     filter.set(NO_FILTER);
     keywordDraft.set("");
-    fromDraft.set("");
-    toDraft.set("");
     firstLoadPending = true;
     monthsLoaded = false;
     provisionalPainted = false;
@@ -1785,8 +1904,6 @@ export function Library(props: {
     // A restart inside a folder opens the tree down to it, so the panel is ready.
     if (landing.kind === "folder" && landing.path !== "") void seedTree();
     keywordDraft.set(remembered.filter.keyword);
-    fromDraft.set(remembered.filter.from === undefined ? "" : dayLabel(remembered.filter.from));
-    toDraft.set(remembered.filter.to === undefined ? "" : dayLabel(remembered.filter.to));
     pendingRestore = remembered;
     // A remembered camera narrows the lens options again.
     if (remembered.filter.cameraId !== undefined) void loadFacets(remembered.filter.cameraId);
@@ -2181,6 +2298,8 @@ export function Library(props: {
     keymap.bind(
       {
         escape: () => {
+          // The path's list hangs over the grid: Esc takes it first of all.
+          if (pathOpen()) return closePath();
           // The folder overlay sits over the grid, so Esc takes it away first.
           if (panel() === "folder") return panel.set("none");
           if (paletteOpen()) return paletteOpen.set(false);
@@ -2191,11 +2310,31 @@ export function Library(props: {
           if (panel() !== "none") return panel.set("none");
         },
         "mod+k": () => paletteOpen.set(!paletteOpen()),
+        "mod+l": () => togglePath(),
         "shift+/": () => helpOpen.set(!helpOpen()),
       },
       { when: "always" },
     ),
   );
+
+  // The path's list takes the arrows and Enter while it is open; Esc is above.
+  effect(() => {
+    if (!pathOpen()) return;
+    return keymap.bind(
+      {
+        down: () => movePath(1),
+        up: () => movePath(-1),
+        enter: () => runPath(pathIndex()),
+      },
+      { when: "always", overFocused: true },
+    );
+  });
+
+  // Ctrl+L puts the keyboard in the list's search box, when there is one.
+  effect(() => {
+    if (!pathOpen() || !pathNeedsSearch()) return;
+    pathSearchRef?.focus();
+  });
 
   return (
     <View class="flex-1 bg-background">
@@ -2205,10 +2344,6 @@ export function Library(props: {
       >
         <Text class="text-foreground" style={type("title")}>
           SynPhoNeo
-        </Text>
-        {/* What is on screen, in words (rule 9): the camera or folder, then the count. */}
-        <Text testID="context-title" class="text-muted-foreground" style={type("body", { maxWidth: 340, numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
-          {contextTitle()}
         </Text>
         <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
           {countLabel()}
@@ -2303,48 +2438,145 @@ export function Library(props: {
           if (height > 0 && height !== barHeight()) barHeight.set(height);
         }}
       >
-      {/* Row one is the 地点: where the photos come from. It says nothing about
-          narrowing, and the filter never changes it. */}
+      {/* Row one is where the photos come from: one path, not three equal buttons.
+          The last item is the place; the ones before it go up a level, and the
+          caret opens the one list of places. */}
       <View
         testID="place-bar"
         class="border-b border-border"
-        style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingHorizontal: PAD,
+          paddingVertical: 4,
+          position: "relative",
+          zIndex: 41,
+        }}
       >
-        <Text class="text-muted-foreground" style={type("muted")}>
-          地点
-        </Text>
-        <View testID="view-switch" style={{ flexDirection: "row", gap: 2 }}>
-          <Button
-            testID="view-timeline"
-            size="sm"
-            variant={place().kind === "timeline" ? "default" : "secondary"}
-            onPress={() => showTimeline()}
-          >
-            时间线
-          </Button>
-          <Button
-            testID="view-albums"
-            size="sm"
-            variant={place().kind === "albums" ? "default" : "secondary"}
-            onPress={() => showAlbums()}
-          >
-            相册
-          </Button>
-          <Button
-            testID="folder-toggle"
-            size="sm"
-            variant={place().kind === "folder" ? "default" : "secondary"}
-            onPress={() => toggleFolderPanel()}
-          >
-            文件夹
-          </Button>
+        <View style={{ position: "relative" }}>
+          <View testID="place-path" style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+            {placeCrumbs().map((crumb, index) => {
+              const last = index === placeCrumbs().length - 1 && datePathLabel() === "";
+              return (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                  <If when={index > 0}>
+                    <Text class="text-muted-foreground" style={type("muted")}>
+                      ›
+                    </Text>
+                  </If>
+                  <Pressable
+                    testID={last ? "path-current" : `path-crumb-${index}`}
+                    label={crumb.label}
+                    onPress={() => (last || crumb.up === undefined ? togglePath() : crumb.up())}
+                    style={{ paddingHorizontal: 4, paddingVertical: 4 }}
+                  >
+                    <Text
+                      class={last ? "text-foreground" : "text-muted-foreground"}
+                      style={type("body", last ? { fontWeight: 600 } : {})}
+                    >
+                      {crumb.label}
+                    </Text>
+                  </Pressable>
+                </View>
+              );
+            })}
+            <If when={datePathLabel() !== ""}>
+              <Text class="text-muted-foreground" style={type("muted")}>
+                ›
+              </Text>
+              <Text testID="path-date" class="text-foreground" style={type("body", { fontWeight: 600 })}>
+                {datePathLabel()}
+              </Text>
+              <IconButton testID="path-date-clear" label="取消日期范围" icon={X} tone="muted" onPress={() => clearDate()} />
+            </If>
+            <IconButton testID="path-open" label="地点 (Ctrl+L)" icon={ChevronDown} tone="muted" onPress={() => togglePath()} />
+          </View>
+
+          {/* One list, under the path: the library, the albums, the folder tree. */}
+          <If when={pathOpen()}>
+            <View
+              testID="path-popover"
+              class="bg-background border border-border"
+              style={{
+                position: "absolute",
+                top: "100%",
+                left: 0,
+                width: 340,
+                borderRadius: 10,
+                padding: 8,
+                gap: 6,
+                zIndex: 45,
+                backgroundColor: colors.background,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+            >
+              <If when={pathNeedsSearch()}>
+                <Input
+                  testID="path-search"
+                  value={pathQuery()}
+                  placeholder="搜索相册与文件夹"
+                  onChange={(event) => {
+                    pathQuery.set(event.value);
+                    pathIndex.set(0);
+                  }}
+                  ref={(node) => {
+                    pathSearchRef = node;
+                  }}
+                  style={{ width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
+                />
+              </If>
+              <Scroll style={{ maxHeight: 380 }}>
+                <View style={{ gap: 1 }}>
+                  {pathEntries().map((entry, index) => (
+                    <View>
+                      <View style={{ flexDirection: "row", alignItems: "center" }}>
+                        <If when={entry.group === "文件夹"}>
+                          <IconButton
+                            testID={`path-${entry.key}-toggle`}
+                            label={treeExpanded().includes(Number(entry.key.slice("folder-".length))) ? "收起" : "展开"}
+                            icon={treeExpanded().includes(Number(entry.key.slice("folder-".length))) ? ChevronDown : ChevronRight}
+                            tone="muted"
+                            onPress={() => toggleTreeFolder(Number(entry.key.slice("folder-".length)))}
+                          />
+                        </If>
+                        <Pressable
+                          testID={`path-${entry.key}`}
+                          label={entry.label}
+                          selected={index === pathIndex()}
+                          base={index === pathIndex() ? colors.muted : undefined}
+                          onPress={() => runPath(index)}
+                          style={{
+                            flex: 1,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            paddingLeft: 6 + entry.depth * 12,
+                            paddingVertical: 5,
+                            borderRadius: 6,
+                          }}
+                        >
+                          <Text
+                            class="text-foreground"
+                            style={type("body", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}
+                          >
+                            {entry.label}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </Scroll>
+              <Text testID="path-hint" class="text-muted-foreground" style={type("muted", { paddingHorizontal: 8 })}>
+                Ctrl+L
+              </Text>
+            </View>
+          </If>
         </View>
-        {/* The folder the grid is in is a place, so its chip lives here. */}
-        <If when={place().kind === "folder"}>
-          <Button testID="folder-chip" size="sm" variant="secondary" onPress={clearFolder}>
-            {folderLabel()}
-          </Button>
-        </If>
+        {/* The tree is the one extra way into a folder: it sits by the path, not across
+            the row, so the row reads as one line. */}
+        <IconButton testID="folder-toggle" label="文件夹 (F)" icon={FolderIcon} tone="muted" onPress={() => toggleFolderPanel()} />
         <View style={{ flex: 1 }} />
       </View>
 
@@ -2378,31 +2610,13 @@ export function Library(props: {
               keywordInput = node;
             }}
             value={keywordDraft()}
-            placeholder="搜索文件名（按 / 聚焦）"
+            placeholder="搜索文件名"
             submitBehavior="submit"
             onChange={(event) => onKeywordChange(event.value)}
             onSubmit={() => applyFilter({ ...filter(), keyword: keywordDraft() }, `keyword=${JSON.stringify(keywordDraft())}`)}
             style={{ width: 180, fontFamily: FONT_SANS, fontSize: 13 }}
           />
         </View>
-        <Input
-          testID="date-from"
-          value={fromDraft()}
-          placeholder="起始 2023-01-01"
-          submitBehavior="submit"
-          onChange={(event) => fromDraft.set(event.value)}
-          onSubmit={applyDates}
-          style={{ width: 150, fontFamily: FONT_SANS, fontSize: 13 }}
-        />
-        <Input
-          testID="date-to"
-          value={toDraft()}
-          placeholder="结束 2023-12-31"
-          submitBehavior="submit"
-          onChange={(event) => toDraft.set(event.value)}
-          onSubmit={applyDates}
-          style={{ width: 150, fontFamily: FONT_SANS, fontSize: 13 }}
-        />
         <Button
           testID="camera-toggle"
           size="sm"
@@ -2508,19 +2722,11 @@ export function Library(props: {
               按名称
             </Button>
             <View style={{ flex: 1 }} />
-            <If when={facetAgeText() !== ""}>
-              <Text testID="facet-cache-age" class="text-muted-foreground" style={type("muted")}>
-                清单 {facetAgeText()}
-              </Text>
-            </If>
           </View>
 
           {/* The chosen one never falls behind 更多: it stays on top. */}
           <If when={facetPanel().chosen !== undefined}>
             <View testID="facet-picked" style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text class="text-muted-foreground" style={type("muted")}>
-                已选
-              </Text>
               <Button
                 testID={`${panel()}-option-${facetPanel().chosen!.id}`}
                 size="sm"
@@ -2611,6 +2817,15 @@ export function Library(props: {
       </If>
       </View>
       </View>
+
+      {/* A press anywhere else puts the path's list away. */}
+      <If when={pathOpen()}>
+        <View
+          testID="path-backdrop"
+          style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, zIndex: 26 }}
+          onPress={() => closePath()}
+        />
+      </If>
 
       <View style={{ flex: 1, flexDirection: "row", position: "relative" }}>
         {/* The tree floats over the grid (layer 25, specs/synphoneo-ui.md): it is out
@@ -2804,7 +3019,6 @@ export function Library(props: {
                   testID="album-loading"
                   tone="loading"
                   title="正在读相册…"
-                  detail="相册和封面会一起回来。"
                   style={{ padding: PAD }}
                 />
               </If>
@@ -2812,7 +3026,6 @@ export function Library(props: {
                 <Notice
                   testID="album-empty"
                   title="这个 NAS 上没有相册"
-                  detail="在 Synology Photos 里建一个相册，回来按刷新。"
                   action={{
                     label: "刷新",
                     testID: "album-refresh",
@@ -2829,22 +3042,7 @@ export function Library(props: {
             <If when={albumOpen() !== null}>
               <View testID="album-detail" style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: PAD, paddingBottom: 8 }}>
-                  <Button testID="album-back" size="sm" variant="secondary" onPress={() => place.set({ kind: "albums" })}>
-                    ← 所有相册
-                  </Button>
-                  {/* A long name is cut in the middle and shown whole on hover (rule 7). */}
-                  <View
-                    style={{ flex: 1 }}
-                    tooltip={
-                      <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
-                        <Text style={{ color: colors.background, fontSize: 12 }}>{openAlbum()?.name ?? ""}</Text>
-                      </Tooltip>
-                    }
-                  >
-                    <Text testID="album-title" class="text-foreground" style={type("title", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
-                      {openAlbum()?.name ?? ""}
-                    </Text>
-                  </View>
+                  {/* The path above says which album this is: the row keeps its count. */}
                   <Text testID="album-count" class="text-muted-foreground" style={type("body")}>
                     {`${formatCount(albumTotal())} 张`}
                   </Text>
@@ -2874,7 +3072,6 @@ export function Library(props: {
                     testID="album-photos-loading"
                     tone="loading"
                     title="正在读相册里的照片…"
-                    detail={`${formatCount(albumTotal())} 张会一页一页回来。`}
                     style={{ padding: PAD }}
                   />
                 </If>
@@ -2882,7 +3079,6 @@ export function Library(props: {
                   <Notice
                     testID="album-photos-empty"
                     title="这个相册是空的"
-                    detail="往相册里加几张照片，回来按重试。"
                     action={{ label: "重试", testID: "album-photos-retry", onPress: () => void loadAlbumPhotos(0) }}
                     style={{ padding: PAD }}
                   />
@@ -2923,7 +3119,7 @@ export function Library(props: {
                 {/* The way out of a broken grid, kept small: the NAS's own page. */}
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}>
                   <Button testID="album-web" size="sm" variant="secondary" onPress={() => void openAlbumWeb()}>
-                    在 NAS 网页版里打开
+                    网页版
                   </Button>
                   <If when={albumWebError() !== ""}>
                     <Text testID="album-web-error" class="text-destructive" style={type("muted")}>
@@ -2995,9 +3191,9 @@ export function Library(props: {
           </Scroll>
 
           <If when={sticky() !== ""}>
-            <View
+            <Pressable
               testID="sticky-month"
-              class="bg-background border-b border-border"
+              onPress={() => setRangeForLabel(sticky())}
               style={{
                 position: "absolute",
                 top: 0,
@@ -3006,12 +3202,15 @@ export function Library(props: {
                 height: STICKY_HEIGHT,
                 justifyContent: "center",
                 paddingHorizontal: PAD,
+                backgroundColor: colors.background,
+                borderBottomWidth: 1,
+                borderColor: colors.border,
               }}
             >
               <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
                 {sticky()}
               </Text>
-            </View>
+            </Pressable>
           </If>
 
           {/* One notice, one place, one next step (rule 7). */}
@@ -3045,6 +3244,7 @@ export function Library(props: {
               onLayout={(event) => segmentHeights.set(index, event.bounds.size.height)}
               onStartShouldSetResponder={() => true}
               onResponderGrant={(event) => {
+                axisStartY = event.locationY;
                 previewRatio(span.start);
                 event.stopPropagation();
               }}
@@ -3053,7 +3253,21 @@ export function Library(props: {
                 const within = height <= 0 ? 0 : clamp01(event.locationY / height);
                 previewRatio(span.start + within * (span.end - span.start));
               }}
-              onResponderRelease={() => commitAxis()}
+              onResponderRelease={(event) => {
+                // A drag jumps down the axis; the press that follows a drag is the
+                // drag's own, so a year is narrowed only by a press that did not move.
+                const moved = Math.abs(event.locationY - axisStartY) > 4;
+                axisWasDrag = moved;
+                axisPreview.set("");
+                if (moved) commitAxis();
+              }}
+              onPress={() => {
+                if (axisWasDrag) {
+                  axisWasDrag = false;
+                  return;
+                }
+                setYearRange(span.year);
+              }}
               style={{
                 flexGrow: Math.max(span.count, 1),
                 flexBasis: 0,
@@ -3168,9 +3382,6 @@ export function Library(props: {
                       <Text class="text-on-media" style={type("body")}>
                         载入中…
                       </Text>
-                      <Text class="text-on-media" style={type("muted")}>
-                        正在取大图
-                      </Text>
                     </View>
                   </If>
                   <If when={viewerNotice() !== ""}>
@@ -3248,9 +3459,6 @@ export function Library(props: {
                 style={{ width: "100%", height: "100%", objectFit: "contain" }}
               />
               <View style={{ position: "absolute", bottom: 16, alignItems: "center", gap: 8 }}>
-                <Text testID="video-fallback" class="text-on-media" style={type("body")}>
-                  用系统播放器打开
-                </Text>
                 <Button
                   testID="video-system"
                   size="sm"
@@ -3341,11 +3549,6 @@ export function Library(props: {
                 {exifLine(exifFields(), viewerSize())}
               </Text>
             </If>
-            <If when={!infoOpen()}>
-              <Text testID="info-hint" class="text-on-media" style={type("muted")}>
-                照片信息、路径与尺寸
-              </Text>
-            </If>
             <View style={{ flex: 1 }} />
             <Button testID="open-original" size="sm" variant="secondary" onPress={() => void openOriginal()}>
               打开原图
@@ -3374,9 +3577,6 @@ export function Library(props: {
             <IconButton label="上一张" icon={ChevronLeft} tone="onMedia" onPress={() => step(-1)} />
             <Text testID="zoom-level" class="text-on-media" style={type("num")}>
               {`${Math.round(viewerZoom() * 100)}%`}
-            </Text>
-            <Text class="text-on-media" style={type("body")}>
-              ← → 切换 · + − 缩放 · 0 复位 · I 信息 · Esc 退出
             </Text>
             <IconButton label="下一张" icon={ChevronRight} tone="onMedia" onPress={() => step(1)} />
           </View>

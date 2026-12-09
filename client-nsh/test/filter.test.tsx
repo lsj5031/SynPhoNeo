@@ -9,7 +9,13 @@ const VIEWPORT = { width: 2600, height: 1400 };
 const PASSWORD = "fixture-password";
 
 function monthLabels(app: { texts: () => string[] }) {
-  return app.texts().filter((text) => /^\d{4} 年 \d+ 月$/.test(text) || text === "未知日期" || text === "搜索结果");
+  // The sticky month is a control now, so its name and its text are both read:
+  // the months on screen are the distinct ones.
+  return [
+    ...new Set(
+      app.texts().filter((text) => /^\d{4} 年 \d+ 月$/.test(text) || text === "未知日期" || text === "搜索结果"),
+    ),
+  ];
 }
 
 /** The compact fixture by default; `real` opens the captured 20,067 distribution. */
@@ -27,18 +33,16 @@ async function signIn(real = false) {
   return app;
 }
 
-async function setDates(app: Awaited<ReturnType<typeof signIn>>, from: string, to: string) {
-  await app.type("id:date-from", from);
-  await app.submit("id:date-from");
-  await app.type("id:date-to", to);
-  await app.submit("id:date-to");
+/** The axis's year is a click now: it narrows the library to that year (§9.1). */
+async function setYear(app: Awaited<ReturnType<typeof signIn>>, year: number) {
+  await app.press(`id:axis-${year}`);
 }
 
-test("a date range narrows the library, its months and its axis", async () => {
+test("a year on the axis narrows the library, its months and its axis", async () => {
   const app = await signIn();
   expect(app.texts()).toContain("120 / 240 张");
 
-  await setDates(app, "2023-03-01", "2023-03-31");
+  await setYear(app, 2023);
   await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
 
   // 2023-03 is the compact fixture's last month: 120 photos, IMG_00121 first.
@@ -52,8 +56,16 @@ test("a date range narrows the library, its months and its axis", async () => {
   const counts = app.requests().filter((request) => (request.body ?? "").includes("count_with_filter"));
   const sent = new URLSearchParams(counts[counts.length - 1]?.body ?? "").get("time");
   expect(sent).toBe(
-    JSON.stringify([{ start_time: Math.floor(Date.UTC(2023, 2, 1) / 1000), end_time: Math.floor(Date.UTC(2023, 2, 31) / 1000) + 86_399 }]),
+    JSON.stringify([
+      {
+        start_time: Math.floor(Date.UTC(2023, 0, 1) / 1000),
+        end_time: Math.floor(Date.UTC(2023, 11, 31) / 1000) + 86_399,
+      },
+    ]),
   );
+  // The range is the path's last item, not a chip in the filter row.
+  expect(app.texts()).toContain("2023");
+  expect(app.shows("id:chip-date")).toBe(false);
 
   // Scrolling inside the filtered list keeps loading with the same condition.
   await app.scroll("id:photo-grid", 1200);
@@ -74,7 +86,10 @@ test("a folder narrows to its own photos, and the bar says which", async () => {
   await app.press("id:folder-node-101");
   // Every third fixture item is in folder 101: 80 of 240.
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
-  expect(app.texts()).toContain("文件夹：/2026/家庭照片");
+  // The path names the folder: 文件夹 › 2026 › 家庭照片.
+  expect(app.texts()).toContain("文件夹");
+  expect(app.texts()).toContain("2026");
+  expect(app.texts()).toContain("家庭照片");
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
   // The tree's own counts carry other folder ids too; the list is what the grid got.
   const lists = app.requests().filter((request) => (request.body ?? "").includes("list_with_filter"));
@@ -98,7 +113,7 @@ test("a tag narrows to the photos that carry it", async () => {
 test("a date range and a folder stack (AND); clearing keeps the place", async () => {
   const app = await signIn();
 
-  await setDates(app, "2023-03-01", "2023-03-31");
+  await setYear(app, 2023);
   await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
   await app.press("id:folder-toggle");
   await app.waitFor("id:folder-panel", { timeout: 10_000 });
@@ -115,10 +130,10 @@ test("a date range and a folder stack (AND); clearing keeps the place", async ()
   // dates go and the folder's own 80 photos stay.
   await app.press("id:filter-clear");
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
-  expect(app.shows("id:folder-chip")).toBe(true);
+  expect(app.shows("id:path-date")).toBe(false);
 
-  // The folder chip is the way out of the place: the whole library comes back.
-  await app.press("id:folder-chip");
+  // The first item of the path is the way out of the place: the library comes back.
+  await app.press("id:path-crumb-0");
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
   await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 10_000 });
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
@@ -152,8 +167,12 @@ test("the real 20,067 distribution filters to 2023-04 and back", async () => {
   const app = await signIn(true);
   await app.waitUntil(() => app.texts().includes("120 / 20,067 张"), { timeout: 10_000 });
 
-  // 2023-04 holds 322 photos in the captured distribution.
-  await setDates(app, "2023-04-01", "2023-04-30");
+  // 2023-04 holds 322 photos in the captured distribution: jump to it, then take
+  // its month header as the range.
+  await app.type("id:month-jump", "2023-04");
+  await app.submit("id:month-jump");
+  await app.waitUntil(() => monthLabels(app).includes("2023 年 4 月"), { timeout: 15_000 });
+  await app.press("id:sticky-month");
   await app.waitUntil(() => app.texts().includes("120 / 322 张"), { timeout: 10_000 });
   expect(monthLabels(app)).toEqual(["2023 年 4 月"]);
   expect(app.count("id:axis-2023")).toBe(1);

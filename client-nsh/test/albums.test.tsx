@@ -8,6 +8,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { ALBUMS, dsmRoutes, paramOf } from "./fixtures/dsm";
+import { goAlbums, goTimeline } from "./fixtures/nav";
 
 async function signIn() {
   const app = await open("../FixtureApp.tsx", {
@@ -25,7 +26,7 @@ async function signIn() {
 test("the 相册 view lists every album with its count and its cover", async () => {
   const app = await signIn();
 
-  await app.press("id:view-albums");
+  await goAlbums(app);
   await app.waitFor("id:album-grid", { timeout: 10_000 });
 
   for (const album of ALBUMS) {
@@ -38,7 +39,7 @@ test("the 相册 view lists every album with its count and its cover", async () 
   expect(app.texts()).toContain("779 张");
 
   // The timeline comes back, and with it the grid.
-  await app.press("id:view-timeline");
+  await goTimeline(app);
   await app.waitFor("id:photo-grid", { timeout: 10_000 });
   expect(app.shows("id:album-grid")).toBe(false);
 });
@@ -46,7 +47,7 @@ test("the 相册 view lists every album with its count and its cover", async () 
 test("an album opens on its own grid, and a tile opens the lightbox", async () => {
   const app = await signIn();
 
-  await app.press("id:view-albums");
+  await goAlbums(app);
   await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
   await app.press(`id:album-${ALBUMS[0].id}`);
 
@@ -88,7 +89,7 @@ test("scrolling the album grid asks for its next page", async () => {
       .filter((request) => (request.body ?? "").includes("method=list"))
       .map((request) => Number(new URLSearchParams(request.body ?? "").get("offset") ?? -1));
 
-  await app.press("id:view-albums");
+  await goAlbums(app);
   await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
   await app.press(`id:album-${ALBUMS[0].id}`);
   await app.waitFor("id:album-photos", { timeout: 10_000 });

@@ -24,18 +24,18 @@ export interface Shortcut {
 
 /** Every shortcut the client binds. The help sheet and the spec both read it. */
 export const SHORTCUTS: readonly Shortcut[] = [
-  { keys: "Ctrl+K", what: "命令面板：跳月份、切视图、切密度、开/清筛选、打开选中照片、重连 NAS" },
-  { keys: "?", what: "这份快捷键清单" },
-  { keys: "/", what: "聚焦搜索框" },
-  { keys: "← → ↑ ↓", what: "在网格里移动选中的照片" },
-  { keys: "Enter", what: "打开选中的照片" },
-  { keys: "Home / End", what: "回到第一张 / 最后一格" },
+  { keys: "Ctrl+K", what: "命令面板" },
+  { keys: "?", what: "快捷键" },
+  { keys: "/", what: "搜索" },
+  { keys: "← → ↑ ↓", what: "移动选中" },
+  { keys: "Enter", what: "打开选中" },
+  { keys: "Home / End", what: "第一张 / 最后一格" },
   { keys: "PageUp / PageDown", what: "上翻 / 下翻一屏" },
   { keys: "← →", what: "灯箱里上一张 / 下一张" },
-  { keys: "+ / −", what: "灯箱里放大 / 缩小" },
-  { keys: "0", what: "灯箱里复位到 1:1" },
-  { keys: "I", what: "灯箱里展开 / 收起拍摄信息" },
-  { keys: "Esc", what: "逐层退出：命令面板 → 设置 → 帮助 → 面板 → 相册详情 → 灯箱" },
+  { keys: "+ / −", what: "放大 / 缩小" },
+  { keys: "0", what: "复位到 1:1" },
+  { keys: "I", what: "拍摄信息" },
+  { keys: "Esc", what: "退一层" },
 ];
 
 /** Narrow a command list by what was typed; the title and the hint both count. */
@@ -96,9 +96,6 @@ export function ShortcutsHelp(props: { onClose: () => void }) {
             关闭
           </Button>
         </View>
-        <Text class="text-muted-foreground" style={type("muted")}>
-          整个流程不用鼠标也能走完；Esc 永远只退一层。
-        </Text>
         <View style={{ gap: 6 }}>
           {SHORTCUTS.map((shortcut) => (
             <View
@@ -197,7 +194,7 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
           ))}
           {matches().length === 0 ? (
             <Text testID="command-empty" class="text-muted-foreground" style={type("body", { padding: 8 })}>
-              没有匹配的命令；试试「相机」「2026-11」「相册」。
+              没有匹配的命令
             </Text>
           ) : undefined}
         </View>

@@ -24,8 +24,6 @@ test("a saved snapshot fills the panel when the NAS's own counts fail", async ()
   await app.waitUntil(() => app.texts().includes("Canon EOS R6 · 60"), { timeout: 10_000 });
   expect(app.texts()).toContain("X-T5 · 40");
   expect(app.texts()).toContain("Pixel 5 · 0");
-  // And it says how old the list is, instead of pretending it is live.
-  expect(app.texts().some((text) => /^清单 .+/.test(text))).toBe(true);
 
   // The lens panel reads the same snapshot.
   await app.press("id:lens-toggle");

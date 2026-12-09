@@ -13,6 +13,7 @@
 import { expect, open, test, type App } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { ALBUMS, dsmRoutes, ENDPOINT, itemPage, thumbRequests } from "./fixtures/dsm";
+import { goAlbums } from "./fixtures/nav";
 
 /** The big thumbnails the app asked for, as unit ids. */
 function xlUnits(app: { requests: () => { url: string }[] }): number[] {
@@ -58,7 +59,7 @@ async function signIn(network: ReturnType<typeof albumRoutes>) {
 
 async function openAlbum(reversed = true) {
   const app = await signIn(albumRoutes(reversed));
-  await app.press("id:view-albums");
+  await goAlbums(app);
   await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
   await app.press(`id:album-${ALBUMS[0].id}`);
   await app.waitFor("id:album-photos", { timeout: 10_000 });

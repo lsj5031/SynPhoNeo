@@ -3,6 +3,7 @@
 //   nsh test test/shots.test.tsx --target windows
 import { open, test } from "nsh/test";
 import { dsmRoutes, OTP_CODE } from "./fixtures/dsm";
+import { goAlbums, goTimeline } from "./fixtures/nav";
 
 const PASSWORD = "fixture-password";
 
@@ -45,7 +46,7 @@ test("login, code screen, grid and viewer", async () => {
   await app.screenshot("docs/screenshots/folder-overlay-closed.png");
 
   // 相册：列表、相册里的真网格、以及同一盏灯箱。
-  await app.press("id:view-albums");
+  await goAlbums(app);
   await app.waitFor("id:album-8", { timeout: 10_000 });
   await app.screenshot("docs/screenshots/album-list.png");
   await app.press("id:album-8");
@@ -61,7 +62,7 @@ test("login, code screen, grid and viewer", async () => {
   await app.wait(600);
   await app.screenshot("docs/screenshots/album-grid-viewer.png");
   await app.keyboard.press("escape");
-  await app.press("id:view-timeline");
+  await goTimeline(app);
   await app.waitFor("id:photo-grid", { timeout: 10_000 });
 
   // The month bar, the toolbar icons and a filter panel's Chinese (type names and
@@ -131,6 +132,46 @@ test("the login page, its account list, and the state matrix", async () => {
   const matrix = await open("../FixtureButtons.tsx", { width: 1100, height: 760 });
   await matrix.waitFor("id:matrix-note", { timeout: 20_000 });
   await matrix.screenshot("docs/screenshots/button-matrix.png");
+});
+
+// The three pictures of the top of the UI at 2200 x 1300, for the round that made
+// the place bar a path: the library, one album, and the folder overlay open.
+test("the path, an album and the folder overlay at 2200 x 1300", async () => {
+  const app = await open("../FixtureApp.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    width: 2200,
+    height: 1300,
+  });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+  await app.waitFor("id:tile-image", { timeout: 20_000 });
+  await app.wait(700);
+
+  try {
+    await app.screenshot("docs/screenshots/ui-place-library.png");
+  } catch (error) {
+    console.log(`[shots] skipped, no drawing platform: ${error instanceof Error ? error.message : error}`);
+    return;
+  }
+
+  // One album: its photos, the count, and the path that says whose list it is.
+  await goAlbums(app);
+  await app.waitFor("id:album-8", { timeout: 20_000 });
+  await app.press("id:album-8");
+  await app.waitFor("id:album-photos", { timeout: 20_000 });
+  await app.waitFor("id:tile-image", { timeout: 20_000 });
+  await app.wait(700);
+  await app.screenshot("docs/screenshots/ui-place-album.png");
+
+  // The folder overlay, open over the same grid.
+  await goTimeline(app);
+  await app.waitFor("id:photo-grid", { timeout: 10_000 });
+  await app.press("id:folder-toggle");
+  await app.waitFor("id:folder-node-90", { timeout: 20_000 });
+  await app.wait(400);
+  await app.screenshot("docs/screenshots/ui-place-folders.png");
 });
 
 // `docs/screenshots/pressed-real.png` is not taken here: the test agent runs one

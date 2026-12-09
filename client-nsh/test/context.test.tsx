@@ -4,6 +4,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
+import { goAlbums, goTimeline, pressWhenSettled } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1280, height: 860 };
 
@@ -28,7 +29,8 @@ test("a version 2 view file comes back to the albums, ordered by name", async ()
 
   // The album view, not the timeline, is what this start shows.
   await app.waitUntil(() => app.shows("id:album-grid") || app.shows("id:album-empty"), { timeout: 20_000 });
-  expect(app.shows("id:view-albums")).toBe(true);
+  expect(app.texts()).toContain("相册");
+  expect(app.shows("id:path-current")).toBe(true);
 
   // And the app writes the fields back, so a third start keeps them.
   await app.waitUntil(() => {
@@ -56,9 +58,9 @@ test("a new place starts at the top, and the filter comes along", async () => {
   await app.wait(400);
   expect(firstTile(app)).not.toBe("IMG_00001.jpg");
 
-  await app.press("id:view-albums");
+  await goAlbums(app);
   await app.waitUntil(() => app.shows("id:album-grid") || app.shows("id:album-empty"), { timeout: 15_000 });
-  await app.press("id:view-timeline");
+  await goTimeline(app);
 
   // The place switch clears the position: the grid is back at its first photo.
   await app.waitFor("label:IMG_00001.jpg", { timeout: 10_000 });
@@ -88,13 +90,9 @@ test("a chosen camera shows at once; the count catches up behind it", async () =
 
   await app.press("id:camera-toggle");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
-  // Press a button that has a box: one that mounted this frame has none yet, and
+  // Press a button that holds still: one that mounted this frame has no box yet, and
   // a press without a box lands top-left, on the toolbar, not on the option.
-  await app.waitUntil(() => {
-    const box = app.layout("id:camera-option-180");
-    return box !== null && box.width > 0 && box.height > 0;
-  }, { timeout: 10_000 });
-  await app.press("id:camera-option-180");
+  await pressWhenSettled(app, "id:camera-option-180");
 
   // Well inside the 3 s the count takes: the chip and the title are already the
   // camera's, because the action landed here first and asked later.

@@ -69,9 +69,6 @@ export function SettingsSheet(props: {
             关闭
           </Button>
         </View>
-        <Text class="text-muted-foreground" style={type("muted", { paddingBottom: 6 })}>
-          这些都和看图无关，日常界面里不出现。
-        </Text>
 
         {props.cache === undefined ? undefined : (
           <Row
@@ -81,14 +78,14 @@ export function SettingsSheet(props: {
             action={{ label: "清空", testID: "setting-cache-clear", onPress: props.cache.onClear }}
           />
         )}
-        <Row testID="setting-page" name="每页张数" value={`${props.pageSize} 张（缩略图 4 路并发）`} />
-        <Row testID="setting-data" name="数据目录" value={props.dataDir === "" ? "这个平台没有数据目录" : props.dataDir} />
-        <Row testID="setting-log" name="心跳日志" value={props.logPath === "" ? "这个平台没有日志" : props.logPath} />
+        <Row testID="setting-page" name="每页张数" value={`${props.pageSize} 张`} />
+        <Row testID="setting-data" name="数据目录" value={props.dataDir === "" ? "—" : props.dataDir} />
+        <Row testID="setting-log" name="心跳日志" value={props.logPath === "" ? "—" : props.logPath} />
         {props.onSwitchAccount === undefined ? undefined : (
           <Row
             testID="setting-account"
             name="账号"
-            value="换一个账号会回到地址与密码页，五秒内可以撤销"
+            value=""
             action={{ label: "切换账号", testID: "setting-switch-account", onPress: props.onSwitchAccount }}
           />
         )}

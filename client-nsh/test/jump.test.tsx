@@ -42,7 +42,7 @@ test("a typed month is a jump, and a month that is not there says so", async () 
   await app.waitUntil(() => app.texts().some((text) => text.includes("月份写成 2026-11")), { timeout: 10_000 });
 });
 
-test("the title says which subset is on screen, camera included", async () => {
+test("one line says which subset is on screen: the chip, not a second title", async () => {
   const app = await facetsApp();
   await app.waitUntil(() => app.texts().some((text) => text.includes("全部照片")), { timeout: 10_000 });
 
@@ -50,12 +50,11 @@ test("the title says which subset is on screen, camera included", async () => {
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
   await app.press("id:camera-option-180");
 
-  await app.waitUntil(
-    () => app.texts().some((text) => text.includes("Canon EOS R6") && text.includes("60 张")),
-    { timeout: 15_000 },
-  );
-  // The chip and the title agree: one subset, named twice on purpose.
+  await app.waitUntil(() => app.texts().some((text) => text.includes("60 / 60 张")), { timeout: 15_000 });
+  // The subset is named once, by its chip; the count is the only other line.
   expect(app.shows("id:chip-camera")).toBe(true);
+  expect(app.texts()).toContain("相机：Canon EOS R6");
+  expect(app.shows("id:context-title")).toBe(false);
 });
 
 test("设置 holds the cache, the paths and the account; the toolbar does not", async () => {
