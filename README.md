@@ -67,6 +67,25 @@ just a faster window onto the same library.
 
 ---
 
+## Native client (Windows)
+
+`client-nsh/` is a native Windows client for the same Synology Photos library: a
+Win32 window written with Native Shell, separate from the Docker app in `web/`
+and `gateway/`. It keeps the DSM password in the OS credential store (Windows
+Credential Manager) and the session encrypted on disk, so a restart signs in
+without asking for the password again.
+
+![The native client's library grid](docs/screenshots/native-library.png)
+
+The library grid: month bar, density controls and the year rail.
+
+![One album open in the native client](docs/screenshots/native-album.png)
+
+One album open, with its own name and count in the toolbar.
+
+Both captures come from the fixture NAS, which serves no thumbnails, so the
+tiles are empty. The layout, counts and labels are the real ones.
+
 ## Requirements
 
 - A **Synology NAS** with the **Synology Photos** package installed and a
