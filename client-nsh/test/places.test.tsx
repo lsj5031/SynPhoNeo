@@ -2,9 +2,9 @@
 //
 // The bug this covers: a filter was applied, then 相册 was pressed, and the photos
 // that came out had nothing to do with the album — one setting was doing two jobs.
-// The place is one path now (specs/synphoneo-ui.md §9.1): the last item is where the
-// user is, the items before it go up a level, and one list under the path holds the
-// library, the albums and the folders.
+// The place is one line of text in the toolbar now (specs/synphoneo-ui.md §9.1):
+// `全部照片`, `相册 › 旅行`, `文件夹 › 2026 › 家庭照片`. It costs no row of its own, so
+// the toolbar and the grid top do not move when the place changes.
 import { expect, open, test, type App } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { ALBUMS, dsmRoutes } from "./fixtures/dsm";
@@ -59,25 +59,17 @@ test("a filter, then an album: the album's own photos, and the filter waits", as
     expect(params.has("time")).toBe(false);
     expect(params.has("folder_filter")).toBe(false);
   }
-  // The count is the album's own, not the camera's 60 and not the library's 240.
+  // The count is the album's own, not the camera's 60 and not the library's 240,
+  // and the toolbar's path names it: 相册 › <name>, once.
   expect(app.texts()).toContain("199 张");
-  // The path says whose list this is: 相册 › <name>.
-  expect(app.texts()).toContain("相册");
-  expect(app.shows("id:path-current")).toBe(true);
+  expect(app.texts()).toContain(`相册 › ${ALBUMS[0].name}`);
+  expect(app.texts().filter((text) => text === ALBUMS[0].name).length).toBe(0);
 
-  // This DSM cannot narrow an album (§15), so the row is not here at all --
-  // and the screen does not say why in words (§9.1: no copy for limits).
+  // This DSM cannot narrow an album (§15), so the row is not here at all.
   expect(app.shows("id:filter-bar")).toBe(false);
-  expect(app.shows("id:album-filter-note")).toBe(false);
-  expect(app.texts().some((text) => text.includes("不能筛选"))).toBe(false);
-  // No empty slot is left where the row would be: the grid starts under the count.
-  const header = app.layout("id:album-count");
-  const grid = app.layout("id:album-photos");
-  if (header !== null && grid !== null) expect(grid.y - (header.y + header.height)).toBeLessThan(40);
 
-  // Going back to the chooser and in again fetches the album's first page again:
-  // no list from the last visit stands in for it.
-  await app.press("id:path-crumb-0");
+  // Up one level returns to the chooser; in again re-fetches the first page.
+  await app.press("id:path-up");
   await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
   const firstVisit = albumRequests(app).filter((params) => params.get("offset") === "0").length;
   await app.press(`id:album-${ALBUMS[0].id}`);
@@ -97,23 +89,27 @@ test("a filter, then an album: the album's own photos, and the filter waits", as
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 20_000 });
   expect(app.shows("id:chip-camera")).toBe(true);
   expect(app.shows("id:filter-bar")).toBe(true);
+  expect(app.texts()).toContain("全部照片");
 });
 
-test("the bar is two rows: the path first, 筛选 under it", async () => {
+test("the path is one line in the toolbar, and the filter is the line under it", async () => {
   const app = await signIn();
 
-  const place = app.layout("id:place-bar");
+  const bar = app.layout("id:main-toolbar");
   const filters = app.layout("id:filter-bar");
-  expect(place).not.toBe(null);
+  expect(bar).not.toBe(null);
   expect(filters).not.toBe(null);
-  if (place !== null && filters !== null) expect(filters.y).toBeGreaterThan(place.y);
-  // Where the photos come from lives in the first row, as a path, not among the filters.
-  expect(app.shows("id:place-bar >> id:place-path")).toBe(true);
-  expect(app.shows("id:place-path >> id:path-current")).toBe(true);
+  // The path lives in the toolbar itself: no second bar under it.
+  expect(app.shows("id:main-toolbar >> id:place-path")).toBe(true);
+  expect(app.shows("id:main-toolbar >> id:path-current")).toBe(true);
+  expect(app.shows("id:place-bar")).toBe(false);
   expect(app.texts()).toContain("全部照片");
-  expect(app.shows("id:place-bar >> id:folder-toggle")).toBe(true);
-  expect(app.shows("id:filter-bar >> id:place-path")).toBe(false);
-  // Three equal buttons are gone: the path replaced them.
+  // The filter line sits between the toolbar and the grid.
+  if (bar !== null && filters !== null) expect(filters.y).toBe(bar.y + bar.height);
+  // The search box takes the free width of the toolbar.
+  expect(app.layout("id:search-field")?.width ?? 0).toBeGreaterThan(300);
+  expect(app.shows("id:main-toolbar >> id:folder-toggle")).toBe(true);
+  // Three equal buttons are gone for good.
   expect(app.shows("id:view-timeline")).toBe(false);
   expect(app.shows("id:view-albums")).toBe(false);
 
@@ -122,9 +118,8 @@ test("the bar is two rows: the path first, 筛选 under it", async () => {
   await app.waitFor("id:folder-node-101", { timeout: 10_000 });
   await app.press("id:folder-node-101");
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 15_000 });
-  expect(app.texts()).toContain("文件夹");
-  expect(app.texts()).toContain("家庭照片");
-  expect(app.shows("id:place-bar >> id:place-path")).toBe(true);
+  expect(app.texts().some((text) => text.includes("文件夹 › 2026 › 家庭照片"))).toBe(true);
+  expect(app.shows("id:main-toolbar >> id:path-current")).toBe(true);
   expect(app.shows("id:filter-bar >> id:camera-toggle")).toBe(true);
   expect(
     app.requests().some((request) => {
@@ -134,25 +129,62 @@ test("the bar is two rows: the path first, 筛选 under it", async () => {
   ).toBe(true);
 });
 
+test("the toolbar and the grid top stay put when the place changes", async () => {
+  const app = await signIn();
+
+  const bar = app.layout("id:main-toolbar");
+  const grid = app.layout("id:photo-grid");
+  expect(bar).not.toBe(null);
+  expect(grid).not.toBe(null);
+  const top = grid?.y ?? -1;
+
+  await goAlbums(app);
+  await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
+  await app.press(`id:album-${ALBUMS[0].id}`);
+  await app.waitFor("id:album-photos", { timeout: 20_000 });
+  await app.waitUntil(() => app.shows("id:tile"), { timeout: 20_000 });
+
+  // Same toolbar, same height; the grid starts at the same y, filter line or not.
+  const barInAlbum = app.layout("id:main-toolbar");
+  const albumGrid = app.layout("id:album-photos");
+  expect(barInAlbum?.height).toBe(bar?.height);
+  expect(barInAlbum?.y).toBe(bar?.y);
+  expect(albumGrid?.y).toBe(top);
+  expect(app.shows("id:filter-bar")).toBe(false);
+
+  // And back on the timeline, still nothing moved.
+  await goTimeline(app);
+  await app.waitFor("id:photo-grid", { timeout: 10_000 });
+  expect(app.layout("id:main-toolbar")?.height).toBe(bar?.height);
+  expect(app.layout("id:photo-grid")?.y).toBe(top);
+});
+
 test("the item before the place goes up a level", async () => {
   const app = await signIn();
 
-  // 相册 is a place of its own, with the library one step above it.
+  // 相册 is a place of its own: one step above an album is the chooser.
   await goAlbums(app);
   await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
-  expect(app.texts()).toContain("全部照片");
-  await app.press("id:path-crumb-0");
-  await app.waitFor("id:photo-grid", { timeout: 10_000 });
-  expect(app.texts()).toContain("全部照片");
+  expect(app.texts()).toContain("全部照片 › 相册");
+  await app.press(`id:album-${ALBUMS[0].id}`);
+  await app.waitFor("id:album-photos", { timeout: 20_000 });
+  await app.press("id:path-up");
+  await app.waitFor("id:album-grid", { timeout: 10_000 });
+  expect(app.texts()).toContain("全部照片 › 相册");
 
-  // 文件夹 › 2026 › 家庭照片: the first item is the way out of the folder.
+  // 文件夹 › 2026 › 家庭照片: the first step up is the folder that holds it.
   await app.press("id:folder-toggle");
   await app.waitFor("id:folder-node-101", { timeout: 10_000 });
   await app.press("id:folder-node-101");
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 15_000 });
-  await app.press("id:path-crumb-0");
-  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 15_000 });
+  await app.press("id:path-up");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("文件夹 › 2026")), { timeout: 15_000 });
   expect(app.shows("id:photo-grid")).toBe(true);
+
+  // From the top of the folder tree, one more step is the whole library.
+  await app.press("id:path-up");
+  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 15_000 });
+  expect(app.texts()).toContain("全部照片");
 });
 
 test("one list under the path, and Esc puts it away", async () => {
@@ -183,8 +215,8 @@ test("a month header sets the date range, and its × lets it go", async () => {
   await app.waitFor("id:sticky-month", { timeout: 20_000 });
   await app.press("id:sticky-month");
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 15_000 });
-  await app.waitFor("id:path-date", { timeout: 10_000 });
-  expect(app.texts()).toContain("2024年6月");
+  await app.waitFor("id:path-date-clear", { timeout: 10_000 });
+  expect(app.texts()).toContain("全部照片 › 2024年6月");
   // The condition went out as that month's own range.
   const counts = app.requests().filter((request) => (request.body ?? "").includes("count_with_filter"));
   const sent = new URLSearchParams(counts[counts.length - 1]?.body ?? "").get("time");
@@ -200,7 +232,7 @@ test("a month header sets the date range, and its × lets it go", async () => {
   // The × on the path is the way back to the whole library.
   await app.press("id:path-date-clear");
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 15_000 });
-  expect(app.shows("id:path-date")).toBe(false);
+  expect(app.shows("id:path-date-clear")).toBe(false);
   // And the date lives in the path, not in the filter row.
   expect(app.shows("id:date-from")).toBe(false);
   expect(app.shows("id:date-to")).toBe(false);

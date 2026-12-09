@@ -87,9 +87,7 @@ test("a folder narrows to its own photos, and the bar says which", async () => {
   // Every third fixture item is in folder 101: 80 of 240.
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
   // The path names the folder: 文件夹 › 2026 › 家庭照片.
-  expect(app.texts()).toContain("文件夹");
-  expect(app.texts()).toContain("2026");
-  expect(app.texts()).toContain("家庭照片");
+  expect(app.texts().some((text) => text.includes("文件夹 › 2026 › 家庭照片"))).toBe(true);
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
   // The tree's own counts carry other folder ids too; the list is what the grid got.
   const lists = app.requests().filter((request) => (request.body ?? "").includes("list_with_filter"));
@@ -132,8 +130,10 @@ test("a date range and a folder stack (AND); clearing keeps the place", async ()
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
   expect(app.shows("id:path-date")).toBe(false);
 
-  // The first item of the path is the way out of the place: the library comes back.
-  await app.press("id:path-crumb-0");
+  // The path's list is the way out of the place: the library comes back.
+  await app.press("id:path-open");
+  await app.waitFor("id:path-all", { timeout: 10_000 });
+  await app.press("id:path-all");
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
   await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 10_000 });
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);

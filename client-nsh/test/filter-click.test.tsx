@@ -52,7 +52,7 @@ test("two chips in a row: the last one wins", async () => {
   await pickCamera(app);
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 20_000 });
   await app.press("id:sticky-month");
-  await app.waitUntil(() => app.shows("id:path-date"), { timeout: 20_000 });
+  await app.waitUntil(() => app.shows("id:path-date-clear"), { timeout: 20_000 });
   await app.waitUntil(() => app.texts().includes("15 / 15 张"), { timeout: 20_000 });
 
   // Two actions in a row: each is taken, and the second is not dropped by the first.

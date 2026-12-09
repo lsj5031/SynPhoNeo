@@ -109,8 +109,10 @@ test("a folder and a date range stack, and the count is their intersection", asy
   expect(last).toContain("time=");
   expect(last).toContain(`folder_filter=${encodeURIComponent(JSON.stringify([101]))}`);
 
-  // The path's first item drops the folder and keeps the dates…
-  await app.press("id:path-crumb-0");
+  // The path's list drops the folder and keeps the dates…
+  await app.press("id:path-open");
+  await app.waitFor("id:path-all", { timeout: 10_000 });
+  await app.press("id:path-all");
   await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
   // …and 清空 drops everything.
   await app.press("id:filter-clear");
@@ -127,7 +129,7 @@ test("an empty folder says so instead of showing a blank grid", async () => {
   await app.waitUntil(() => app.texts().includes("0 张"), { timeout: 10_000 });
   // The path names it (the overlay closed itself once the folder was chosen),
   // and the grid's hint says which kind of nothing this is.
-  expect(app.texts()).toContain("空文件夹");
+  expect(app.texts().some((text) => text.includes("文件夹 › 空文件夹"))).toBe(true);
   expect(app.shows("id:folder-panel")).toBe(false);
   expect(app.count("id:tile")).toBe(0);
 });
@@ -150,12 +152,12 @@ test("a restart comes back to the same folder, and remembers a new one", async (
   // The grid is the remembered folder's: 80 of the 240 photos.
   await app.waitFor("id:tile", { timeout: 20_000 });
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 20_000 });
-  expect(app.texts()).toContain("家庭照片");
+  expect(app.texts().some((text) => text.includes("文件夹 › 2026 › 家庭照片"))).toBe(true);
 
   // The tree opened down to it: /2026 is expanded and the folder is on screen.
   await app.press("id:folder-toggle");
   await app.waitFor("id:folder-node-101", { timeout: 10_000 });
-  expect(app.texts()).toContain("家庭照片");
+  expect(app.texts().some((text) => text.includes("文件夹 › 2026 › 家庭照片"))).toBe(true);
 
   // Choosing another folder is written to the view file with its path.
   await app.press("id:folder-node-102");

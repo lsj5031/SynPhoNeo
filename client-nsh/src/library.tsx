@@ -111,6 +111,9 @@ import type { MonthBucket } from "./synology";
 
 const PAD = 16;
 const GAP = 8;
+/** The filter line's height: one thin row, the same under every place, so the grid
+ *  top does not move when the place changes. */
+const FILTER_LINE = 38;
 const MAX_COLUMNS = 10;
 const STICKY_HEIGHT = 30;
 const HEADER_HEIGHT = 34;
@@ -445,6 +448,8 @@ export function Library(props: {
   const open = computed(() => viewer() !== null);
   const countLabel = computed(() => {
     if (searching()) return "搜索中…";
+    // An album says the NAS's own count for it, next to its name in the path.
+    if (place().kind === "albums" && albumOpen() !== null) return `${formatCount(albumTotal())} 张`;
     // A folder (or a filter) with nothing in it is not still loading.
     if (total() === 0) return loading() ? "载入中…" : "0 张";
     const loaded = loadedCount();
@@ -537,6 +542,26 @@ export function Library(props: {
     });
     return list;
   });
+
+  /** Where the user is, in one line: the crumbs, the date range, joined by `›`. */
+  const pathText = computed(() => {
+    const parts = placeCrumbs().map((crumb) => crumb.label);
+    if (datePathLabel() !== "") parts.push(datePathLabel());
+    return parts.join(" › ");
+  });
+
+  /** The nearest level above the place, when there is one (`undefined` at the top). */
+  const canGoUp = computed(() => placeCrumbs().some((crumb) => crumb.up !== undefined));
+  function goUp() {
+    const crumbs = placeCrumbs();
+    for (let index = crumbs.length - 1; index >= 0; index--) {
+      const up = crumbs[index]?.up;
+      if (up !== undefined) {
+        up();
+        return;
+      }
+    }
+  }
 
   interface PathEntry {
     key: string;
@@ -2339,155 +2364,30 @@ export function Library(props: {
   return (
     <View class="flex-1 bg-background">
       <View
+        testID="main-toolbar"
         class="flex-row items-center border-b border-border"
-        style={{ paddingHorizontal: PAD, paddingVertical: 10, gap: 12 }}
+        style={{ paddingHorizontal: PAD, paddingVertical: 10, gap: 10, position: "relative", zIndex: 42 }}
       >
-        <Text class="text-foreground" style={type("title")}>
-          SynPhoNeo
-        </Text>
-        <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
-          {countLabel()}
-        </Text>
-        <View style={{ flex: 1 }} />
-        <If when={errorText() !== ""}>
-          <View testID="offline-banner" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text class="text-destructive" style={type("muted", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
-              离线：{errorText()}
-            </Text>
-            <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
-              重连
-            </Button>
-          </View>
-        </If>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Glyph icon={Search} tone="muted" />
-          <Input
-            testID="month-jump"
-            value={monthDraft()}
-            placeholder="跳到 2026-11"
-            submitBehavior="submit"
-            onChange={(event) => monthDraft.set(event.value)}
-            onSubmit={() => jumpToMonth(monthDraft())}
-            style={{ width: 116, fontFamily: FONT_SANS, fontSize: 13 }}
-          />
-        </View>
-        <View style={{ flexDirection: "row", gap: 2 }}>
-          <IconButton
-            testID="density-small"
-            label="缩略图小"
-            icon={DensitySmall}
-            pressed={density() === "small"}
-            active={density() === "small"}
-            onPress={() => setDensity("small")}
-          />
-          <IconButton
-            testID="density-medium"
-            label="缩略图中"
-            icon={DensityMedium}
-            pressed={density() === "medium"}
-            active={density() === "medium"}
-            onPress={() => setDensity("medium")}
-          />
-          <IconButton
-            testID="density-large"
-            label="缩略图大"
-            icon={DensityLarge}
-            pressed={density() === "large"}
-            active={density() === "large"}
-            onPress={() => setDensity("large")}
-          />
-        </View>
-        <If when={props.onSwitchAccount !== undefined}>
-          <Button testID="switch-account" size="sm" variant="outline" onPress={() => props.onSwitchAccount?.()}>
-            切换账号
-          </Button>
-        </If>
-        <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
-          {refreshing() ? "刷新中…" : "刷新"}
-        </Button>
-        <IconButton
-          testID="command-open"
-          label="命令面板 (Ctrl+K)"
-          icon={Search}
-          tone="muted"
-          onPress={() => paletteOpen.set(true)}
-        />
-        <IconButton
-          testID="help-open"
-          label="快捷键 ( ? )"
-          icon={HelpIcon}
-          tone="muted"
-          onPress={() => helpOpen.set(true)}
-        />
-        {/* The advanced things live behind this (rule 2), not in the bar. */}
-        <IconButton
-          testID="settings-open"
-          label="设置"
-          icon={SettingsIcon}
-          tone="muted"
-          onPress={() => settingsOpen.set(true)}
-        />
-      </View>
-
-      {/* The bar and the panels sit in one relative box: a panel opens over the grid
-          instead of pushing it down, so nothing under the pointer moves (rule 3). */}
-      <View
-        style={{ position: "relative", zIndex: 30 }}
-        onLayout={(event) => {
-          const height = event.bounds.size.height;
-          if (height > 0 && height !== barHeight()) barHeight.set(height);
-        }}
-      >
-      {/* Row one is where the photos come from: one path, not three equal buttons.
-          The last item is the place; the ones before it go up a level, and the
-          caret opens the one list of places. */}
-      <View
-        testID="place-bar"
-        class="border-b border-border"
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingHorizontal: PAD,
-          paddingVertical: 4,
-          position: "relative",
-          zIndex: 41,
-        }}
-      >
-        <View style={{ position: "relative" }}>
+        {/* The place, as one line of text in the toolbar: it costs no row of its own. */}
+        <View style={{ position: "relative", flexShrink: 1, maxWidth: 420 }}>
           <View testID="place-path" style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-            {placeCrumbs().map((crumb, index) => {
-              const last = index === placeCrumbs().length - 1 && datePathLabel() === "";
-              return (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-                  <If when={index > 0}>
-                    <Text class="text-muted-foreground" style={type("muted")}>
-                      ›
-                    </Text>
-                  </If>
-                  <Pressable
-                    testID={last ? "path-current" : `path-crumb-${index}`}
-                    label={crumb.label}
-                    onPress={() => (last || crumb.up === undefined ? togglePath() : crumb.up())}
-                    style={{ paddingHorizontal: 4, paddingVertical: 4 }}
-                  >
-                    <Text
-                      class={last ? "text-foreground" : "text-muted-foreground"}
-                      style={type("body", last ? { fontWeight: 600 } : {})}
-                    >
-                      {crumb.label}
-                    </Text>
-                  </Pressable>
-                </View>
-              );
-            })}
+            <If when={canGoUp()}>
+              <IconButton testID="path-up" label="上一级" icon={ChevronLeft} tone="muted" onPress={() => goUp()} />
+            </If>
+            <Pressable
+              testID="path-current"
+              label={pathText()}
+              onPress={() => togglePath()}
+              style={{ flexShrink: 1, paddingHorizontal: 4, paddingVertical: 4 }}
+            >
+              <Text
+                class="text-foreground"
+                style={type("body", { fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" })}
+              >
+                {pathText()}
+              </Text>
+            </Pressable>
             <If when={datePathLabel() !== ""}>
-              <Text class="text-muted-foreground" style={type("muted")}>
-                ›
-              </Text>
-              <Text testID="path-date" class="text-foreground" style={type("body", { fontWeight: 600 })}>
-                {datePathLabel()}
-              </Text>
               <IconButton testID="path-date-clear" label="取消日期范围" icon={X} tone="muted" onPress={() => clearDate()} />
             </If>
             <IconButton testID="path-open" label="地点 (Ctrl+L)" icon={ChevronDown} tone="muted" onPress={() => togglePath()} />
@@ -2574,24 +2474,15 @@ export function Library(props: {
             </View>
           </If>
         </View>
-        {/* The tree is the one extra way into a folder: it sits by the path, not across
-            the row, so the row reads as one line. */}
-        <IconButton testID="folder-toggle" label="文件夹 (F)" icon={FolderIcon} tone="muted" onPress={() => toggleFolderPanel()} />
-        <View style={{ flex: 1 }} />
-      </View>
-
-      {/* Row two is the 筛选: what narrows the place. An album's list takes no filter
-          on this DSM (docs/api-probe.md §15: a filter replaces `album_id` and the
-          whole library comes back), so it is not offered there. */}
-      <If when={place().kind !== "albums"}>
-      <View
-        testID="filter-bar"
-        class="border-b border-border"
-        style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}
-      >
+        <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
+          {countLabel()}
+        </Text>
+        {/* The search takes the free width; an album has no search, so it is not drawn. */}
         <View
           testID={searchFocused() ? "search-focused" : "search-field"}
           style={{
+            flex: 1,
+            display: place().kind === "albums" ? "none" : "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
@@ -2601,22 +2492,130 @@ export function Library(props: {
             borderColor: searchFocused() ? colors.ring : "transparent",
           }}
         >
+            <Glyph icon={Search} tone="muted" />
+            <Input
+              testID="keyword-input"
+              onFocus={() => searchFocused.set(true)}
+              onBlur={() => searchFocused.set(false)}
+              ref={(node) => {
+                keywordInput = node;
+              }}
+              value={keywordDraft()}
+              placeholder="搜索文件名"
+              submitBehavior="submit"
+              onChange={(event) => onKeywordChange(event.value)}
+              onSubmit={() =>
+                applyFilter({ ...filter(), keyword: keywordDraft() }, `keyword=${JSON.stringify(keywordDraft())}`)
+              }
+              style={{ flex: 1, width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
+            />
+          </View>
+        <If when={errorText() !== ""}>
+          <View testID="offline-banner" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text class="text-destructive" style={type("muted", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
+              离线：{errorText()}
+            </Text>
+            <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
+              重连
+            </Button>
+          </View>
+        </If>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Glyph icon={Search} tone="muted" />
           <Input
-            testID="keyword-input"
-            onFocus={() => searchFocused.set(true)}
-            onBlur={() => searchFocused.set(false)}
-            ref={(node) => {
-              keywordInput = node;
-            }}
-            value={keywordDraft()}
-            placeholder="搜索文件名"
+            testID="month-jump"
+            value={monthDraft()}
+            placeholder="跳到 2026-11"
             submitBehavior="submit"
-            onChange={(event) => onKeywordChange(event.value)}
-            onSubmit={() => applyFilter({ ...filter(), keyword: keywordDraft() }, `keyword=${JSON.stringify(keywordDraft())}`)}
-            style={{ width: 180, fontFamily: FONT_SANS, fontSize: 13 }}
+            onChange={(event) => monthDraft.set(event.value)}
+            onSubmit={() => jumpToMonth(monthDraft())}
+            style={{ width: 116, fontFamily: FONT_SANS, fontSize: 13 }}
           />
         </View>
+        <View style={{ flexDirection: "row", gap: 2 }}>
+          <IconButton
+            testID="density-small"
+            label="缩略图小"
+            icon={DensitySmall}
+            pressed={density() === "small"}
+            active={density() === "small"}
+            onPress={() => setDensity("small")}
+          />
+          <IconButton
+            testID="density-medium"
+            label="缩略图中"
+            icon={DensityMedium}
+            pressed={density() === "medium"}
+            active={density() === "medium"}
+            onPress={() => setDensity("medium")}
+          />
+          <IconButton
+            testID="density-large"
+            label="缩略图大"
+            icon={DensityLarge}
+            pressed={density() === "large"}
+            active={density() === "large"}
+            onPress={() => setDensity("large")}
+          />
+        </View>
+        <IconButton testID="folder-toggle" label="文件夹 (F)" icon={FolderIcon} tone="muted" onPress={() => toggleFolderPanel()} />
+        <If when={props.onSwitchAccount !== undefined}>
+          <Button testID="switch-account" size="sm" variant="outline" onPress={() => props.onSwitchAccount?.()}>
+            切换账号
+          </Button>
+        </If>
+        <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
+          {refreshing() ? "刷新中…" : "刷新"}
+        </Button>
+        <IconButton
+          testID="command-open"
+          label="命令面板 (Ctrl+K)"
+          icon={Search}
+          tone="muted"
+          onPress={() => paletteOpen.set(true)}
+        />
+        <IconButton
+          testID="help-open"
+          label="快捷键 ( ? )"
+          icon={HelpIcon}
+          tone="muted"
+          onPress={() => helpOpen.set(true)}
+        />
+        {/* The advanced things live behind this (rule 2), not in the bar. */}
+        <IconButton
+          testID="settings-open"
+          label="设置"
+          icon={SettingsIcon}
+          tone="muted"
+          onPress={() => settingsOpen.set(true)}
+        />
+      </View>
+
+      {/* The bar and the panels sit in one relative box: a panel opens over the grid
+          instead of pushing it down, so nothing under the pointer moves (rule 3). */}
+      <View
+        style={{ position: "relative", zIndex: 30 }}
+        onLayout={(event) => {
+          const height = event.bounds.size.height;
+          if (height > 0 && height !== barHeight()) barHeight.set(height);
+        }}
+      >
+      {/* The 筛选, one thin line: the tools on the left, the active conditions beside
+          them, 清空 on the right. It never wraps, so a chip cannot make it taller. An
+          album's list takes no filter on this DSM (docs/api-probe.md §15). */}
+      <If when={place().kind !== "albums"}>
+      <View
+        testID="filter-bar"
+        class="border-b border-border"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          height: FILTER_LINE,
+          paddingHorizontal: PAD,
+          overflow: "hidden",
+        }}
+      >
         <Button
           testID="camera-toggle"
           size="sm"
@@ -2651,6 +2650,23 @@ export function Library(props: {
             {filter().tagIds.length > 0 ? `标签 (${filter().tagIds.length})` : "标签"}
           </Button>
         </If>
+        <If when={chips().length > 0}>
+          <View
+            testID="filter-chips"
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, overflow: "hidden" }}
+          >
+            {chips().map((chip) => (
+              <Button
+                testID={chip.key === "folder" ? "folder-chip" : `chip-${chip.key}`}
+                size="sm"
+                variant="secondary"
+                onPress={chip.clear}
+              >
+                {chip.label} ×
+              </Button>
+            ))}
+          </View>
+        </If>
         <View style={{ flex: 1 }} />
         <If when={hasConditions(filter())}>
           <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
@@ -2660,22 +2676,10 @@ export function Library(props: {
       </View>
       </If>
 
-      <If when={chips().length > 0 && place().kind !== "albums"}>
-        <View
-          testID="filter-chips"
-          style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: PAD, paddingBottom: 6 }}
-        >
-          {chips().map((chip) => (
-            <Button
-              testID={chip.key === "folder" ? "folder-chip" : `chip-${chip.key}`}
-              size="sm"
-              variant="secondary"
-              onPress={chip.clear}
-            >
-              {chip.label} ×
-            </Button>
-          ))}
-        </View>
+      {/* An album has no filter line, but its line stays: the grid keeps the same top
+          under every place instead of jumping up when a filter is not offered. */}
+      <If when={place().kind === "albums"}>
+        <View class="border-b border-border" style={{ height: FILTER_LINE }} />
       </If>
 
       {/* Absolute, so opening a panel moves nothing (rule 3): it hangs under the bar
@@ -3041,13 +3045,6 @@ export function Library(props: {
 
             <If when={albumOpen() !== null}>
               <View testID="album-detail" style={{ flex: 1 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: PAD, paddingBottom: 8 }}>
-                  {/* The path above says which album this is: the row keeps its count. */}
-                  <Text testID="album-count" class="text-muted-foreground" style={type("body")}>
-                    {`${formatCount(albumTotal())} 张`}
-                  </Text>
-                </View>
-
                 {/* One notice, one place, one next step (rule 7). */}
                 <If when={albumPhotosError() !== ""}>
                   <Notice

@@ -29,7 +29,7 @@ test("a version 2 view file comes back to the albums, ordered by name", async ()
 
   // The album view, not the timeline, is what this start shows.
   await app.waitUntil(() => app.shows("id:album-grid") || app.shows("id:album-empty"), { timeout: 20_000 });
-  expect(app.texts()).toContain("相册");
+  expect(app.texts().some((text) => text.includes("相册"))).toBe(true);
   expect(app.shows("id:path-current")).toBe(true);
 
   // And the app writes the fields back, so a third start keeps them.

@@ -54,8 +54,8 @@ test("an album opens on its own grid, and a tile opens the lightbox", async () =
   await app.waitFor("id:album-photos", { timeout: 10_000 });
   await app.waitUntil(() => app.shows("id:tile"), { timeout: 15_000 });
 
-  // The title keeps the name and the NAS's count; the photos are the album's own.
-  expect(app.texts()).toContain(ALBUMS[0].name);
+  // The toolbar's path keeps the name and the NAS's count; the photos are its own.
+  expect(app.texts()).toContain(`相册 › ${ALBUMS[0].name}`);
   expect(app.texts()).toContain("199 张");
   // The scalar spelling is what the NAS honours (an array would answer the library).
   expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "album_id")).toBe("8");
