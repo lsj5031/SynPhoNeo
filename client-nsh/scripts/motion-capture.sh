@@ -5,13 +5,14 @@
 #   scripts/motion-capture.sh lightbox-open   # one of them
 #   KEEP=1 scripts/motion-capture.sh          # keep the raw frames too
 #
-# For each move it opens the app on the Windows development host at 1280 x 860 and
-# runs `scripts/motion-grab` beside it — a grab that asks the window to paint itself
-# into a bitmap, so nothing on screen is covered and the keyboard is never taken.
-# The grab samples every 16.7 ms and keeps every frame whose pixels changed, with the
-# time of each; how fast the host could present them is in each CSV's `gap_ms` (47 ms
-# on a locked desktop, 16.7 ms on one in use). Presses reach the app; keystrokes need
-# the window to have the keyboard, and a locked machine gives it to the lock screen. `scripts/motion_frames.py` then cuts the frames of
+# For each move it opens the app on the Windows development host at 1280 x 860, raises
+# it, and runs `scripts/motion-grab` beside it — a grab that copies the window's place
+# on the screen, so what it records is what the eye sees (a window asked to paint
+# itself answers black once a text field has the caret). The grab samples every
+# 16.7 ms and keeps every frame whose pixels changed, with the time of each; how fast
+# the host could present them is in each CSV's `gap_ms` (16.7 ms on an unlocked host).
+# Presses reach the app; keystrokes need the window to have the keyboard, and a locked
+# machine gives it to the lock screen. `scripts/motion_frames.py` then cuts the frames of
 # the move the test marked and writes `docs/motion/<move>.gif` (and `.png`, an APNG
 # with the real frame times) and `docs/motion/<move>.csv`, a row per frame. The raw
 # frames live in the system's temp folder and are deleted at the end unless KEEP=1.
@@ -63,7 +64,13 @@ for move in "${MOVES[@]}"; do
   nsh test test/motion-capture.test.tsx --target windows --foreground --filter "motion: $move" >"$log" 2>&1 &
   test_pid=$!
   sleep 1
-  "$GRAB" --title "SynPhoNeo motion" --out "$raw" --fps 60 --seconds 18 --raise --wait 40 || true
+  # A text field with the caret answers PrintWindow black once keys are typed into it,
+  # so the typing move copies the screen; every other move asks the window to paint
+  # itself, which cannot catch a torn frame mid-repaint. `album-back` copies the screen
+  # too: the window painted black for the frame after the album is left under PrintWindow.
+  grab_mode=""
+  if [ "$move" = "month-panel" ] || [ "$move" = "album-back" ]; then grab_mode="--screen"; fi
+  "$GRAB" --title "SynPhoNeo motion" --out "$raw" --fps 60 --seconds 18 --raise $grab_mode --wait 40 || true
   wait "$test_pid" || { echo "[motion] $move: the test failed, see $log"; tail -5 "$log"; continue; }
   at=$(grep -o '\[motion\] at=[0-9]*' "$log" | tail -1 | cut -d= -f2 || true)
   if [ -z "${at:-}" ]; then

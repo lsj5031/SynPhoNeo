@@ -5,7 +5,13 @@
 // every frame's index and time (identical frames are not written again).
 //
 //   motion-grab --title SynPhoNeo --out DIR [--fps 60] [--seconds 12]
-//               [--wait 30] [--crop x,y,w,h]
+//               [--wait 30] [--crop x,y,w,h] [--screen]
+//
+// `--screen` copies the window's place on the screen instead of asking the window to
+// paint itself. `PrintWindow` answers black once a text field has the caret: the month
+// panel's take was a black window from the first keystroke (docs/motion/README.md).
+// The screen copy needs the window to be in front; --raise puts it there without
+// taking the keyboard.
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -34,6 +40,7 @@ sealed class Grab
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern IntPtr GetWindowDC(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -80,7 +87,7 @@ sealed class Grab
         string title = "SynPhoNeo", outDir = "frames";
         int fps = 60;
         double seconds = 12, wait = 30;
-        bool raise = false, blt = false, front = false;
+        bool raise = false, blt = false, front = false, screen = false;
         int cropX = 0, cropY = 0, cropW = 0, cropH = 0;
         for (int i = 0; i < args.Length - 1; i++)
         {
@@ -93,6 +100,7 @@ sealed class Grab
                 case "--wait": wait = double.Parse(args[++i]); break;
                 case "--raise": raise = true; break;
                 case "--blt": blt = true; break;
+                case "--screen": screen = true; break;
                 case "--front": front = true; break;
                 case "--crop":
                     var parts = args[++i].Split(',');
@@ -169,7 +177,7 @@ sealed class Grab
             }
         }
 
-        IntPtr winDc = GetWindowDC(hwnd);
+        IntPtr winDc = screen ? GetDC(IntPtr.Zero) : GetWindowDC(hwnd);
         IntPtr memDc = CreateCompatibleDC(winDc);
         IntPtr bmp = CreateCompatibleBitmap(winDc, fullW, fullH);
         IntPtr previous = SelectObject(memDc, bmp);
@@ -195,7 +203,11 @@ sealed class Grab
         while (true)
         {
             double due = clock.Elapsed.TotalMilliseconds;
-            bool ok = blt ? BitBlt(memDc, 0, 0, fullW, fullH, winDc, 0, 0, 0x00CC0020) : PrintWindow(hwnd, memDc, 2);
+            bool ok = screen
+                ? BitBlt(memDc, 0, 0, fullW, fullH, winDc, wr.Left, wr.Top, 0x00CC0020)
+                : blt
+                    ? BitBlt(memDc, 0, 0, fullW, fullH, winDc, 0, 0, 0x00CC0020)
+                    : PrintWindow(hwnd, memDc, 2);
             GetDIBits(memDc, bmp, 0, (uint)fullH, pixels, ref info, 0);
             bool changed = !any;
             if (!any) any = true;
@@ -252,7 +264,7 @@ sealed class Grab
         SelectObject(memDc, previous);
         DeleteObject(bmp);
         DeleteDC(memDc);
-        ReleaseDC(hwnd, winDc);
+        ReleaseDC(screen ? IntPtr.Zero : hwnd, winDc);
         SetThreadExecutionState(0x80000000); // CONTINUOUS off: the display may sleep again
         Console.WriteLine($"frames={index} written={painted} seconds={clock.Elapsed.TotalSeconds:F2}");
         return 0;

@@ -1,225 +1,190 @@
 # The moves, as frames
 
-**Recorded while the machine was unlocked.** The takes here were made on a locked
-desktop, so the host presented a frame every 47 ms instead of every 16.7 (see "The
-sampling interval" below). One clean pass at 60 fps on every move waits for an
-unlocked machine, and so do three moves that have no take at all: `album-back`,
-`month-panel` and `month-jump` need the keyboard, which a locked desktop does not give
-the app. Run the pass from `client-nsh/` with:
+**Recorded on the unlocked machine, at 60 fps, from one build.** This morning's pass
+took every move the client makes in one run: the seven from the locked session, and the
+two that the lock screen had kept out (`album-back`, `month-panel`). `month-jump` was
+one of the seven; it is recorded again here because the keyboard now reaches the app.
+The host presented a frame every 16.5–16.8 ms in every take (worst 21.6 ms), so these
+takes can show a 16 ms hitch — the earlier 47 ms takes could not.
+
+`album-back` has **no take**: its last frame came back black (see below). It is the one
+move in this folder that is not in `recording.json`.
 
 ```sh
-scripts/motion-capture.sh <move>     # one of the nine, e.g. album-back
+scripts/motion-capture.sh <move>     # one of the nine, e.g. month-panel
 scripts/motion-capture.sh           # every move
 ```
 
-Each file here is one move, recorded from the app running on the Windows host and cut
-to the move itself:
+Each file here is one move, cut to the move itself:
 
 - `<move>.gif` — the move, at the delay of each frame.
 - `<move>.png` — an APNG with the same frame times; a browser plays it at speed.
-- `<move>.csv` — one row per frame: `t_ms`, `gap_ms` (how long that frame was on
-  screen), `dist_start`, `dist_end`, `progress` (0 at the frame the move starts from,
-  1 at the frame it ends on), `luma`, and `bx,by,bw,bh`, the box of what changed since
-  the frame before.
-
-Record them again with:
-
-```sh
-scripts/motion-capture.sh              # every move the test can drive
-scripts/motion-capture.sh lightbox-open
-```
+- `<move>.csv` — one row per frame: `t_ms`, `gap_ms`, `dist_start`, `dist_end`,
+  `progress` (0 at the frame the move starts from, 1 at the frame it ends on), `luma`,
+  and `bx,by,bw,bh`, the box of what changed since the frame before.
 
 `test/motion-capture.test.tsx` opens `FixtureMotion.tsx` at 1280 x 860 and makes the
-move; `scripts/motion-grab` takes the window's frames beside it, sampling every
-16.7 ms (60 a second); the test marks the moment on the same clock
-(`[motion] at=…`) and `scripts/motion_frames.py` cuts from there, writing only the
-frames whose pixels changed. Raw frames go to the system's temp folder.
+move; `scripts/motion-grab` records the window beside it, sampling every 16.7 ms; the
+test marks the moment on the same clock (`[motion] at=…`) and `scripts/motion_frames.py`
+cuts from there and keeps only the frames whose pixels changed.
 
-`FixtureMotion.tsx` exists for this: the stub NAS answers a thumbnail with a fake
-JPEG, which a real decoder rejects, so the test fixtures record as empty boxes. It
-hands the tile service a real picture instead.
+## How a window is grabbed, and why two ways
 
-## The sampling interval, which is not 60 fps
+`PrintWindow(…, PW_RENDERFULLCONTENT)` asks the window to paint itself into a bitmap. It
+gives whole frames with no tearing, but **it answers black once keys are typed into a
+text field while the grab runs** — the first `month-panel` take was a black window from
+the first keystroke. So the typing move copies the window's place on the screen instead
+(`--screen`); every other move asks the window to paint itself.
 
-The grab asks the window for a frame every 16.7 ms and keeps it when its pixels
-changed. **The host presented a frame every 47 ms in every take below** (`gap_ms`,
-median 46.8–47.4, worst 49.7): the machine was locked — Leo had gone to bed — and a
-window on a locked desktop is composited at about 21 frames a second, not 60. The app
-agrees with the recording: `nsh test --fps` reports `gap 36–46 ms` in the same
-session.
+`album-back` is the exception that proves it: with `PrintWindow` its last frame was
+**black** (`luma` 0.0, whole window), because the window had just swapped its page. The
+screen copy was tried for the re-take, but the app was not the front window for the
+seconds the copy ran (Leo was typing in another window), so no frame after the mark
+changed and the take was refused. The move is a placement in the code (see below); its
+test passes, but there is no frame record of it.
 
-So every number here is exact about *what was on screen and when*, and coarse about
-*motion inside 47 ms*: a 16 ms hitch cannot be seen in these takes, only a hitch that
-lasts a whole frame. An earlier take of `lightbox-open` on this branch, recorded while
-the machine was in use, kept 16.7 ms between frames; its CSV was replaced by the take
-below and its numbers are no longer here to compare.
+The app is raised (`HWND_TOP`, no activation) for the seconds a take runs; the keyboard
+is never taken from the person at the machine.
 
-## What the frames showed, and what changed
+## The four checks
 
-### The lightbox waited a frame before it moved
+For every move, from its CSV:
 
-The lightbox was a CSS transition armed with `setTimeout(…, FRAME_MS)`: the layer
-mounted on one frame at the tile, the transition was armed on the next, and the move
-began on the third. At 60 fps the first take showed the press frame followed by two
-frames of nothing, then the move. Recorded at 47 ms, the same press showed the tile
-`progress` at 0.106 twice in a row.
+1. **No property goes backwards.** `progress` never falls by more than the metric's
+   noise (one thousandth); for a scroll, the offset never reverses (the `bx,by` box
+   follows the content).
+2. **No value repeats mid-move.** Frames with the same `progress` are listed; a hold
+   that is the host (a frame it did not draw) is named as the host's.
+3. **First and last frame are exactly the start and end state.** The take opens three
+   frames before the first change, so frame 0 is the state before the press.
+4. **The duration is the one in `src/motion.ts`.** `motion_ms` is the moving part, from
+   the first frame past 2% to the last below 98%; the tails are the sampling.
 
-It is now a native motion (`createMotion`, `src/motion.ts`): `viewerFrames` and
-`scrimFrames` are played from the values put down on the press, in the same frame the
-layer mounts, so the first frame with the window on it is already the move.
+## What each move did
 
-| frame | t | gap | `progress` | luma | what is on screen |
-| --- | --- | --- | --- | --- | --- |
-| 0–2 | 0–94 ms | 47 | 0 | 183.7 | the grid, before the press |
-| 3 | 141 ms | 47.0 | **0.106** | 165.6 | the grid already dimming, the photo at its tile |
-| 4 | 189 ms | 47.7 | 0.110 | 165.0 | one frame the host did not advance |
-| 5 | 236 ms | 46.7 | 0.751 | 113.1 | dimming, photo growing |
-| 6 | 283 ms | 47.1 | 0.770 | 113.8 | the photo nearly full |
-| 7 | 330 ms | 47.7 | 1.000 | 120.2 | the photo, full |
+### `lightbox-open` — 55 frames, 901.5 ms take, motion 150.8 ms
 
-The first frame after the press has `progress` 0.106 and the grid already dim (183.7 →
-165.6), which is the property that was missing. Frame 4 repeats frame 3: the app drew
-no new frame in that 47 ms. That is the host, not the move — the same take's frame 5
-is where the animation's own clock is.
+The first frame after the press (50.9 ms) is `progress` **0.1065** with the grid already
+dim (183.6 → 165.4), and the move rises to 1.0. That is `MOTION.viewer` (180 ms); the
+take's 901 ms is the window around it. Frames 1–2 dip by 0.0004 (the metric's noise on
+a still frame), and there is no real backwards step, no repeated value, no stall.
 
-### The close cut to black for two frames
+| frame | t | gap | `progress` | luma |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | — | 0 | 183.6 |
+| 3 | 50.9 ms | 16.2 | **0.1065** | 165.4 |
+| 4 | 68.1 ms | 17.2 | 0.1508 | 152.1 |
+| 5 | 85.4 ms | 17.3 | 0.2638 | 119.4 |
+| 8 | 136.7 ms | 19.3 | 0.669 | 111.4 |
 
-Played as a transition, the close put the photo away before the black left: two frames
-at luma 41 on a window that should have been showing the grid. It is now played the
-same way as the open (`viewerFrames(…, back)`, fading to 0 as it shrinks into the
-tile), and the window is taken away one frame after the move lands.
+### `lightbox-close` — 13 frames, 200.2 ms, motion 116.5 ms
 
-| frame | t | gap | `progress` | luma | what is on screen |
-| --- | --- | --- | --- | --- | --- |
-| 0–1 | 0–47 ms | 47.1 | 0 | 120.2 | the photo, before the press |
-| 2 | 94 ms | 47.1 | −0.001 | 120.1 | the press, nothing drawn yet |
-| 3 | 141 ms | 47.4 | 0.839 | 167.0 | the photo into its tile, the grid back |
-| 4 | 189 ms | 47.9 | 0.858 | 168.9 | the same, one frame on |
-| 5 | 237 ms | 47.6 | 1.000 | 183.7 | the grid, whole |
+No dark frame: luma 120.2 → 113.2 → 119.2 → 135.8 → 150.4 → 161.2 → 183.6. The first
+frame after the press is 0.0711, not 0.839 (that was the 47 ms take, which skipped the
+first part of the fade). No backwards step, no repeat.
 
-No frame in the close is dark: 120.2 → 167.0 → 183.7. The two frames at ~0.84 are the
-47 ms sampling; the motion itself is `MOTION.viewer` (180 ms) and its own clock ends
-the take at 237 ms after the press.
+### `album-open` — 9 frames, 134.3 ms, motion 49.7 ms
 
-### An album's grid used to start its fade before it had anything to show
+The grid is placed whole with its first page: frames 3–5 are the pressed card answering
+(`正在读…`, 0.015 → 0.060), and the page lands at 134.3 ms with `progress` **1.0** and
+its photos already in it. The card's text makes frame 7 step back by **0.0013** — a
+thousandth, the text changing inside the same card — and frame 5 holds for one frame.
+There is no entrance of the grid to be incomplete; the `49.7 ms` is the card's answer.
 
-This one is fixed by ordering, and its take is the one that found it: the album's grid
-faded in while its first page was still on the wire, so the surface arrived empty
-(`progress` 0.027 at 141 ms) and the photos came 94 ms later (0.696 at 235 ms), with a
-frame in between that went *back* to 0.011 because the empty panel was slightly
-brighter than the list it replaced. An entrance may not move backwards, and the thing
-that was still loading is what moved it.
+The old dip (0.027 → 0.011 while the page was on the wire) was fixed by placing the grid
+with the page; that take is rejected.
 
-That take (`album-open.csv`, nine frames, 376 ms):
+### `album-back` — no take
 
-| frame | t | `progress` | luma |
-| --- | --- | --- | --- |
-| 0–2 | 0–94 ms | 0 | 242.5 |
-| 3 | 141 ms | 0.027 | 240.4 |
-| 4 | 189 ms | **0.011** | 242.9 |
-| 5 | 235 ms | 0.696 | 196.2 |
-| 6–8 | 282–376 ms | 0.92 → 1.0 | 181.6 → 176.2 |
+A placement, not a move: the code swaps the album page for the list in one commit
+(`place.set({ kind: "albums" })`), and the list is mounted all the way through, so its
+scroll and its cards are already where they were. Duration 0 ms is the honest number:
+there is no entrance.
 
-The step from 0.027 back to 0.011 is one frame of an empty panel over a white page:
-the covers were still loading at 189 ms, so the surface was brighter than the list it
-replaced, which is further from the grid it was on its way to.
+**Why not a fade.** The list is the same paper as the page behind it, so a fade of the
+surface is invisible; the take showed a dim, half-drawn grid for **50 ms** (three frames
+at `progress` −0.058, luma 171.3) and then a fade with no surface in it, because keeping
+the grid behind the list made the grid remount and its tiles fall back to placeholders.
+That take is rejected; the cut is what a person gets.
 
-The grid is now placed whole, on the frame its page is in (`albumDetailReady`): its
-photos, its failure or its emptiness, whichever comes first. The list stays until then
-and the pressed card reads `正在读…`, so the press answers at once and the surface is
-never on screen without its content. `test/albums.test.tsx` holds the order with a page
-that takes 400 ms to answer: the grid is not on screen while it is on the wire, the
-card says `正在读…`, and the frame the grid appears on already has its photos. A fresh
-take will show `progress` rising from 0 to 1 with no step back; the take in this folder
-(`album-open.*`) is the one that found the dip and is kept as the "before".
+### `month-panel` — 159 frames, 2641.7 ms take, motion 166.5 ms
 
-### Scrolling
+Typing in the month box drops the list out of the field (`-4 pt`, opacity 0 → 1) with
+`enterFrames()` — `MOTION.enter`, 160 ms, `cubic-bezier(0.2, 0, 0, 1)`. The take is 2.6 s
+because it also types the second value and the rows change; the row changes are not part
+of the arrival and do not replay it (`monthListShown` only fires when the list appears).
 
-`grid-chunk` (76 frames, 3533 ms), `scroll-grid` (25 frames, 1131 ms) and
-`scroll-axis` (14 frames, 611 ms) move content, so `progress` — a distance in
-luminance — rises and falls with what scrolls past; the "no backwards step" rule is
-about the *scroll offset*, and the `bx,by` box of each frame follows the content
-instead. At 47 ms a scroll is 20 frames at best, and `scroll-axis` (a drag down the
-year axis) is 14: it is a coarse reading of a continuous move, not a judgement of its
-smoothness.
+The moving part is 166.5 ms, 6.5 ms (under half a frame) over the configured 160; the
+sampling is 16.7 ms, so this is the table's precision, not a longer motion.
 
-## What cannot be recorded tonight
+The judge's `progress` dips to **−0.0566** on frames 4–6. That is the metric, not the
+move: the white panel is a little brighter than its final state with the rows, so the
+luminance distance to the end grows for a moment. The panel's own distance from the
+start rises on every frame (4.29 → 5.93 → 7.41 → 7.86 → 8.52 → 10.13 → 11.22 → 13.15),
+and its opacity and offset only go one way. The panel's top settles by frame 4 (67 ms);
+the rest of the window is the rows and the field's text.
 
-The session was locked at the keyboard. `nsh test --target windows` drives the app's
-window with real input, and while the lock screen has the keyboard, every keystroke
-goes to it: all five of `test/keyboard.test.tsx` fail under `--target windows`
-(`id:password-input showing never happened`), with and without `--foreground`. Presses
-still land, which is why the close above is recorded with the window's × instead of
-Escape.
+### `month-jump` — 36 frames, 583.1 ms, motion 133.9 ms
 
-So these three have no recording here:
+The take starts with the month list already open (the test types before the mark), and
+the jump is **one frame** — `specs/synphoneo-ui.md` §4 has the jump land with
+`scrollTo({ animated: false })`: the month's header under the sticky bar, one frame, no
+slide. The `progress` at frame 3 is −0.89 because the start frame is the open panel, not
+the grid. The photos of the landed month then load (0.86 → 0.99) with holds of up to
+100 ms (frames 22–28); that is a network read, not the move. The jump is not a motion to
+judge for smoothness.
 
-- `album-back` — the album grid goes back to the list on Escape only; there is no
-  pointer control that leaves the grid.
-- `month-panel` — the panel opens on typing in the month field; with no keyboard it
-  never opens.
-- `month-jump` — typed, then Return.
+### Scrolling — `grid-chunk` 207 frames/3440.7 ms, `scroll-grid` 25/400.2, `scroll-axis` 33/533.1
 
-Each one is a test in `test/motion-capture.test.tsx` and will record on an unlocked
-host. A still frame of any of them would not be the move, so none is shipped.
-
-`month-jump.gif`, `.png` and `.csv` in this folder are the previous round's take
-(`1641d18`) and were not recorded again tonight; the other five takes are from this
-session, at the 47 ms interval above. `album-open.*` is the take from `8408429`, before
-the grid started waiting for its page; a fresh one comes with the unlocked pass.
-
-## What was rejected, and why
-
-- **A CSS transition armed a frame late.** What the lightbox had. It cannot start on
-  the frame it mounts, so the first frame a person sees is the old state.
-- **An away frame held for `FRAME_MS`.** Tried first: mount at the tile, wait 24 ms,
-  then transition. It reads as two frames of nothing followed by a move.
-- **Making the close a transition but the open a motion.** Tried: the close then put
-  the photo away before the black left, and recorded two frames at luma 41.
-- **`SetForegroundWindow`, `AttachThreadInput`, dropping `WS_EX_NOACTIVATE`,
-  `SW_MAXIMIZE` + `HWND_TOPMOST`, `nsh test --foreground`.** All of them to make the
-  window present at 60 fps with another window in front. All of them fail: the
-  process's foreground window stays whatever Windows chose (`fg=198624` while our
-  window was topmost), and tonight the lock screen is what has it. The window is
-  raised (`SWP_NOACTIVATE`) and grabbed with `PrintWindow(…, PW_RENDERFULLCONTENT)`,
-  which needs no focus, so the grab works — at the rate the host composites, which
-  under the lock is 21 fps.
-- **`app.screenshot` and `app.press`.** A screenshot costs ~46 ms (21 fps) and a press
-  waits for the app to be quiet, so neither can see a 180 ms move.
+`progress` is a luminance distance, so it rises and falls as photos pass the viewport;
+the rule is that the **offset** never reverses, and the `bx,by` boxes move with the
+content. `grid-chunk` (a 2400 pt drag) is 207 frames at 16.7 ms — nearly three times the
+frames the 47 ms take had. `scroll-axis` (a drag down the year rail) starts with the
+rail's preview, which is why its first frame jumps in luma; the scroll itself is one
+direction. The `backwards` lists in `recording.json` for these three are content passing
+the viewport, not the drag reversing.
 
 ## The numbers, side by side
 
-| move | take | frames | median gap | first frame after the press | last frame | backwards | repeated value mid-move | duration |
+| move | frames | median gap | first frame after the press | last frame | backwards | repeated mid-move | motion | inside `motion.ts` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| lightbox-open | before (this branch, `1641d18`) | 9 | 47 ms | 0.106, repeated on the next frame | 1.0 | none | 1 | 377 ms |
-| lightbox-open | **now** | 8 | 47.1 ms | **0.106, grid already dim** | 1.0 | none | 1 (host) | 330 ms |
-| lightbox-close | before | 7 | 47 ms | 0.0, then 0.308 | 1.0 | none | 2 frames at luma 41 (black) | 284 ms |
-| lightbox-close | **now** | 6 | 47.4 ms | **0.839, no dark frame** | 1.0 | none | 1 (host) | 237 ms |
-| album-open | 1641d18 | 8 | 47 ms | 0.0155, repeated | 1.0 | none | 1 | 328 ms |
-| album-open | 8408429 (the take that found it) | 9 | 47.1 ms | 0.027, then **0.011 back**, then the content at 235 ms | 1.0 | **one step of 0.016** | none | 376 ms |
-| album-open | **now** | — | — | the grid is placed with its page, no separate arrival | — | — | — | a fresh take is pending |
-| grid-chunk | **now** | 76 | 47.1 ms | content follows the drag | — | offset monotonic | — | 3533 ms |
-| scroll-grid | **now** | 25 | 47.1 ms | content follows the drag | — | offset monotonic | — | 1131 ms |
-| scroll-axis | **now** | 14 | 46.8 ms | content follows the drag | — | offset monotonic | — | 611 ms |
-| album-back | — | — | — | — | — | — | — | not recorded (Escape only) |
-| month-panel | — | — | — | — | — | — | — | not recorded (typing) |
-| month-jump | — | — | — | — | — | — | — | not recorded (typing) |
+| lightbox-open | 55 | 16.5 ms | 0.1065, grid already dim | 1.0 | −0.0004 frames 1–2 (noise) | none | 150.8 ms | `viewer` 180 |
+| lightbox-close | 13 | 16.7 | 0.0711, no dark frame | 1.0 | none | none | 116.5 ms | `viewer` 180 |
+| album-open | 9 | 16.7 | 0.0151, the card's `正在读…` | 1.0 at 134.3 ms | −0.0013 frame 7 (card text) | frame 5 (card text) | 49.7 ms | card only; grid placed |
+| album-back | — | — | no take | — | — | — | 0 (placed) | no entrance, by choice |
+| month-panel | 159 | 16.8 | −0.0082, panel dropping | 1.0 | −0.057 frames 3–6 (luma metric) | none | 166.5 ms | `enter` 160 (half a frame over) |
+| month-jump | 36 | 16.6 | the landed month (panel was the start) | 1.0 at 583.1 ms | frame 3 = panel → grid, by spec | photo loads, frames 22–28 | 133.9 ms of content loading | one-frame land, by spec |
+| grid-chunk | 207 | 16.7 | content follows the drag | — | content passing | host holds | 1984.5 ms | a drag, not a motion |
+| scroll-grid | 25 | 16.6 | content follows the drag | — | content passing | host hold | 333.3 ms | a drag |
+| scroll-axis | 33 | 16.7 | the rail's preview, then the drag | — | content passing | host holds | 116.3 ms | a drag |
 
-Durations are inside `src/motion.ts` for every move that has one: `MOTION.enter` 160 ms
-and `MOTION.viewer` 180 ms are the moves; the takes read 330–376 ms because the mark is
-printed before the press is delivered and the window is taken away after the move
-lands.
+## What was rejected, and why
+
+- **A crossfade for `album-back`.** Keeping the grid behind the list made the grid
+  remount: 50 ms of half-drawn grid with placeholder tiles, `progress` −0.058 for three
+  frames, then a fade whose surface is white on white. A placement has none of it.
+- **A CSS transition armed a frame late.** What the lightbox had: the first frame a
+  person sees is the old state. A motion is played from its first keyframe in the frame
+  it mounts.
+- **An away frame held for `FRAME_MS`.** Two frames of nothing, then the move.
+- **`PrintWindow` for the typing move.** Black from the first keystroke; see above.
+- **`app.screenshot` and `app.press` for a take.** A screenshot costs ~46 ms and a press
+  waits for the app to be quiet, so neither can see a 180 ms move.
+- **`SetForegroundWindow`, `AttachThreadInput`, `nsh test --foreground`** to make the
+  window present at 60 fps behind another one. It is not needed now: the machine is
+  unlocked, the window is raised, and the host presents 16.7 ms.
 
 ## What still looks wrong
 
-- **The album's grid has no arrival of its own any more**, by choice: it is placed on
-  the frame its page is in. The press is answered by the card's `正在读…` while the page
-  is on the wire, so a slow album shows the list for as long as it loads — that wait is
-  the cost of a surface that is never empty.
-- **The host at 21 fps** makes a 16 ms hitch invisible in these takes. `scroll-axis`
-  reads as 14 frames for a drag that used to give 33 at 60 fps.
-- **`album-back` and `month-panel`** are the two moves Leo asked for that this machine
-  cannot drive tonight. They need the keyboard, and the keyboard is on the lock screen.
+- **`album-back` has no frame record.** The code places the list and its test passes,
+  but the one take was black and the re-take had no visible window. This is the gap this
+  pass leaves.
+- **The month panel and the jump read badly through a luminance distance.** A white
+  panel over a near-white page, and a one-frame scroll land, are not a fade; their
+  `progress` numbers dip even though the panel's offset and opacity only go forward.
+- **The toolbar overflows at 1100 pt** (and at 1280 with the timeline's search box): the
+  last icons (help, settings) sit off the bar. The album pictures are taken at the width
+  where the bar is whole. This is a layout bug, not a motion one, and is not fixed here.
 
-The honest test of this is a host that draws offscreen at a fixed 60 fps. Until then:
-`scripts/motion-capture.sh` on an unlocked machine with nothing else on the screen.
+The honest test of a hitch shorter than a frame is still a host that draws offscreen at a
+fixed 60 fps; this pass is the real window at the rate the host could present.

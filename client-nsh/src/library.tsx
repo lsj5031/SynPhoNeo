@@ -464,9 +464,7 @@ export function Library(props: {
   /** The photo's place and the black behind it, moved natively (see `viewerFrames`). */
   const viewerMove = createMotion({});
   const scrimMove = createMotion({});
-  /** True for the first frame of a surface that just arrived: its fade-in. */
-  /** The list, the album and the month panel, each arriving as a played motion. */
-  const albumMove = createMotion({});
+  /** The month panel, arriving as a played motion. */
   const monthMove = createMotion({});
   /** The album grid's scroll offset, so its lightbox can open out of its own tile. */
   const albumScrollY = signal(0);
@@ -2611,23 +2609,11 @@ export function Library(props: {
     return !albumPhotosBusy();
   });
 
-  // Coming back to the list is a surface arriving where the grid was: its cards are
-  // already there, so it fades in over one frame. Opening is not: the grid is placed
-  // whole when its page is in (albumDetailReady), because there is nothing to fade in
-  // before that — a white panel over a white page showed nothing and moved the take
-  // backwards.
-  let lastAlbumOpen: number | null = null;
-  effect(() => {
-    const id = albumOpen();
-    if (id === lastAlbumOpen) return;
-    lastAlbumOpen = id;
-    if (id !== null) return;
-    albumMove.stop();
-    albumMove.opacity.set(0);
-    albumMove.translateY.set(ENTER_OFFSET);
-    void albumMove.play(enterFrames(ENTER_OFFSET));
-  });
-
+  // Coming back to the list is a placement, not an arrival: the list has been mounted
+  // all along (so its scroll and its cards are where they were) and a page, list or
+  // grid that is drawn over a page of the same colour cannot fade in — the take showed
+  // a dim, half-drawn grid for 50 ms and then a fade with no surface in it. Both ways
+  // across are now the same: whatever is shown is placed whole, with its content.
   /**
    * A month to land on. A page that just arrived is drawn on the next pass, and a
    * scroll sent before that pass is clamped to the old, shorter grid — so the jump
@@ -3672,7 +3658,6 @@ export function Library(props: {
               style={{
                 flex: 1,
                 display: albumOpen() === null || !albumDetailReady() ? "flex" : "none",
-                ...albumMove.style,
               }}
             >
               <Scroll testID="album-grid" style={{ flex: 1 }}>
