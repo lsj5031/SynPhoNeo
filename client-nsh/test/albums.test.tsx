@@ -131,6 +131,85 @@ test("an album's grid is placed with its photos, not before them", async () => {
   expect(app.texts()).not.toContain("正在读…");
 });
 
+/** The album that will not open without a passphrase, and the conditional one. */
+const LOCKED = ALBUMS.find((album) => album.passphrase !== undefined)!;
+const CONDITIONAL = ALBUMS.find((album) => album.conditional === true)!;
+
+test("a shared album says so in the list", async () => {
+  const app = await signIn();
+
+  await goAlbums(app);
+  await app.waitFor("id:album-grid", { timeout: 10_000 });
+
+  // The mark is the NAS's own `shared` field, on the card where the album is chosen.
+  await app.waitFor(`id:album-shared-${ALBUMS[0].id}`, { timeout: 10_000 });
+  expect(app.texts()).toContain("共享");
+  // An album nobody shared carries no mark.
+  expect(app.shows(`id:album-shared-${ALBUMS[2].id}`)).toBe(false);
+});
+
+test("a shared album asks for its passphrase, and a wrong one keeps the field", async () => {
+  const app = await signIn();
+
+  await goAlbums(app);
+  await app.waitFor(`id:album-${LOCKED.id}`, { timeout: 10_000 });
+  await app.press(`id:album-${LOCKED.id}`);
+
+  // The field is in the album's own surface: no dialog, no second screen.
+  await app.waitFor("id:album-passphrase-input", { timeout: 10_000 });
+  expect(app.shows("id:album-photos")).toBe(false);
+
+  await app.type("id:album-passphrase-input", "not-the-passphrase");
+  await app.press("id:album-passphrase-open");
+
+  await app.waitFor("id:album-passphrase-error", { timeout: 10_000 });
+  expect(app.texts()).toContain("密码不对，再试一次");
+  // The panel is still up and the text is still in the field, ready for one fix.
+  expect(app.shows("id:album-passphrase-input")).toBe(true);
+  expect(app.value("id:album-passphrase-input")).toBe("not-the-passphrase");
+  expect(app.shows("id:tile")).toBe(false);
+});
+
+test("the right passphrase opens the album, and is not asked again this session", async () => {
+  const app = await signIn();
+
+  await goAlbums(app);
+  await app.waitFor(`id:album-${LOCKED.id}`, { timeout: 10_000 });
+  await app.press(`id:album-${LOCKED.id}`);
+  await app.waitFor("id:album-passphrase-input", { timeout: 10_000 });
+
+  await app.type("id:album-passphrase-input", LOCKED.passphrase!);
+  await app.press("id:album-passphrase-open");
+
+  // The same grid as any other album, with the album's own count.
+  await app.waitFor("id:album-photos", { timeout: 10_000 });
+  await app.waitUntil(() => app.shows("id:tile"), { timeout: 15_000 });
+  expect(app.texts()).toContain(`${LOCKED.itemCount} 张`);
+  // It went as `passphrase=`, never as `album_id` (the NAS refuses both at once).
+  expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "passphrase")).toBe(LOCKED.passphrase);
+
+  // Back to the list and in again: this session already knows it.
+  await app.keyboard.press("escape");
+  await app.waitFor(`id:album-${LOCKED.id}`, { timeout: 10_000 });
+  await app.press(`id:album-${LOCKED.id}`);
+  await app.waitFor("id:album-photos", { timeout: 10_000 });
+  expect(app.shows("id:album-passphrase-input")).toBe(false);
+});
+
+test("a conditional album opens on the same grid", async () => {
+  const app = await signIn();
+
+  await goAlbums(app);
+  await app.waitFor(`id:album-${CONDITIONAL.id}`, { timeout: 10_000 });
+  await app.press(`id:album-${CONDITIONAL.id}`);
+
+  await app.waitFor("id:album-photos", { timeout: 10_000 });
+  await app.waitUntil(() => app.shows("id:tile"), { timeout: 15_000 });
+  expect(app.texts()).toContain(`${CONDITIONAL.itemCount} 张`);
+  // Months and the year axis are the album grid's, not a second set of screens.
+  expect(app.texts()).not.toContain("网页版");
+});
+
 test("scrolling the album grid asks for its next page", async () => {
   const app = await signIn();
 
@@ -148,7 +227,9 @@ test("scrolling the album grid asks for its next page", async () => {
   await app.waitFor("id:album-photos", { timeout: 10_000 });
   await app.waitUntil(() => albumOffsets().includes(0), { timeout: 15_000 });
 
-  await app.scroll("id:album-photos", 2600);
+  // Far enough to be at the end whatever the tile size: a scroll past the content is
+  // clamped there, and the last row is what asks for the next page.
+  await app.scroll("id:album-photos", 4000);
   await app.waitUntil(() => albumOffsets().includes(120), { timeout: 10_000 });
   expect(albumOffsets()).toEqual([0, 120]);
 });

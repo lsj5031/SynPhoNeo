@@ -607,3 +607,87 @@ additional=["thumbnail","resolution","orientation","video_meta"]
 
 所以客户端只给四种（拍摄时间 新↔旧、文件名 A↔Z），`src/sort.ts` 是唯一一张表；
 库与相册用同一对参数（`Browse.Item list` 与 `list_with_filter` 都吃）。
+
+## 17. 共享相册的口令，与条件相册（2026-12-10 真机）
+
+探测脚本是临时的（`probe-albums*.mjs`，没有进仓库），用应用自己落盘的会话，一行地址、账号、sid、did
+都不打出来。口令的值也不写进本文档：下面只说「口令正确 / 口令不对」。
+
+### 17.1 列表里怎么分辨
+
+`Browse.Album list`（v5）的行字段与 §13.1 一样，这一轮真正用到的是 `shared`、`passphrase`、
+`temporary_shared`、`type`、`condition`。本账号的 3 个相册：
+
+| id | 名字 | `item_count` | `shared` | `passphrase` | `type` |
+| --- | --- | --- | --- | --- | --- |
+| 8 | Big Fur and Little Fur | 199 | **true** | **非空** | `normal` |
+| 7 | v | 8 | false | `""` | `normal` |
+| 1 | Z5 selected | 779 | false | `""` | `normal` |
+
+（§14.6 当时记的是「三个都是 `shared: false`」；2026-12-10 复查时 id 8 已经是 `shared: true` 且带口令。
+以本节为准。）
+
+### 17.2 本人账号打开共享相册：不问口令
+
+| 请求 | 结果 |
+| --- | --- |
+| `Browse.Item list album_id=8`（不带口令） | 200，**199 行**，首行 `id=237465` |
+| `Browse.Item count album_id=8` | 200，`count: 199` |
+| `Browse.Item list album_id=8 passphrase=…` | **120**，`errors.reason = "Bad parameters. album id and passphrase both set are not allowed."` |
+
+也就是说：相册的所有者用自己的会话打开它，NAS 不要求口令；`album_id` 与 `passphrase`
+**不能同时出现**，带了就是 120。
+
+### 17.3 共享路径：`passphrase` 单独出现
+
+对方从分享链接进来时，没有 `album_id`，只有口令。实测（同一个会话，同一个相册 8）：
+
+| 请求 | 结果 |
+| --- | --- |
+| `Browse.Item list passphrase=<正确>` `offset=0&limit=2` | 200，2 行，**与 `album_id=8` 同一批行**（首行同为 `id=237465`，字段同形：`id/filename/type/time/folder_id/additional.thumbnail.unit_id/cache_key`） |
+| `Browse.Item count passphrase=<正确>` | 200，`count: 199` |
+| `Browse.Item list passphrase=<正确> + sort_by=takentime desc` | 200，首行 `IMG_20260713_133834_1.MOV`（与 §16 一致） |
+| `Browse.Item list passphrase=<正确> + sort_by=filename asc` | 200，首行 `IMG_20241119_151812.JPG`（同上） |
+| `Browse.Item list passphrase=<正确> offset=197&limit=5` | 200，**2 行**（199 张的尾巴，分页与 `album_id` 一样） |
+| `Browse.Item list passphrase=<正确> + 多一个字符` | **610** |
+| `Browse.Item count passphrase=<正确> + 多一个字符` | **610** |
+| `Browse.Item count passphrase=`（空串） | 200，`count: 87,734` —— **空口令被当成「整库」**，不是错误 |
+| `Browse.Album get id=8`（不带口令） | 200，`{list: []}`（空数组，不是错误） |
+| `Browse.Album get id=8 passphrase=<正确>` | 200，就是 17.1 的那一行 |
+| `Browse.Album get id=8 passphrase=<不对>` | **610** |
+| `Browse.Album get id=8 passphrase=<正确>` 的 `additional=["share"]` | 120（`additional` 只认 `thumbnail`） |
+
+要点：
+
+- **口令对不对只看 610**：对与不对是同一个码，没有「需要口令」的单独码，也没有文案。
+- **空口令绝不能发**：它会静默变成整库（87,734 行），比报错危险。
+- 口令路径下排页、排序、分页、缩略图字段与 `album_id` 路径完全一致，所以客户端只换参数、不换界面。
+- `SYNO.Foto.Sharing.Passphrase`（v1）在 `API.Info` 里有，但 `check` 方法回 **103**，没有可用的校验方法；
+  客户端不依赖它。
+- 列表行把这个相册的口令**明文给本人**（`passphrase` 字段）。客户端**不读、不存、不用**这个字段：
+  一用就再也不会问人，而分享给别人靠的正是这一步。
+
+### 17.4 条件相册：这台机器上没有
+
+| 请求 | 结果 |
+| --- | --- |
+| `Browse.ConditionAlbum list`（v4） | 200，`{list: []}` |
+| `Browse.ConditionAlbum get id=1` | 200，`{list: []}` |
+| `Browse.NormalAlbum list`（v4） | **103**（方法不存在） |
+| `Browse.Album list` 的每一行 | `type: "normal"`，`condition: {}`，`cant_migrate_condition: {}` |
+
+`SYNO.Foto.Browse.ConditionAlbum` 存在（1–4），但这台 NAS 上一个条件相册都没有，所以
+**「条件相册在列表里长什么样、`album_id` 能不能读它的内容」没有实测答案**，不能当已验证。
+按现有证据只能确定：它在 `Browse.Album list` 里与普通相册并列（同一套字段），因此客户端的列表
+不用为它另做一块。
+
+### 17.5 客户端怎么接（这一轮）
+
+- `src/synology.ts`：`albums()` 读行里的 `shared`；`albumPage(…, passphrase?)` 在有口令时发
+  `passphrase=<口令>`、**不发** `album_id`；610 单独成一个 `PassphraseError`，不与别的错误混。
+- `src/library.tsx`：列表卡片上给 `shared` 的相册一个「共享」小标；打开时先照常发 `album_id`，
+  **只有 NAS 回 610 才**在相册自己的面上出现一个口令框（不是弹窗），错了就在框下说一句、保留已输入的
+  内容；对了照常取第一页。口令只存在这个窗口的内存里（按相册 id），不写 `view.json`、不进会话快照、
+  不进日志；关掉窗口就没了。
+- 条件相册：与普通相册走同一个入口和同一个网格。NAS 若对某个相册回了它读不了的码（除 610 以外的
+  带码错误），界面显示相册为空的状态，而不是一个用户没有办法处理的错误。

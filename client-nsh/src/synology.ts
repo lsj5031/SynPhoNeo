@@ -48,6 +48,12 @@ export type ThumbSize = "sm" | "m" | "xl";
 export interface AlbumNode {
   id: number;
   name: string;
+  /**
+   * `shared: true` on the album row: someone shared it and it carries a
+   * passphrase (docs/api-probe.md §17). The row also hands the passphrase out in
+   * plain text; this client never reads it — the user types it, once per session.
+   */
+  shared?: boolean;
   /** What the album holds; the NAS counts it itself. */
   itemCount: number;
   /** The cover's thumbnail unit id; undefined when the album has no cover yet. */
@@ -126,6 +132,17 @@ export class SessionExpiredError extends SynologyError {
   constructor() {
     super(119, "登录已过期，请重新登录");
     this.name = "SessionExpiredError";
+  }
+}
+
+/**
+ * NAS error 610: a shared album needs its passphrase, or was given the wrong one
+ * (docs/api-probe.md §17 — the same code for "needed" and "wrong").
+ */
+export class PassphraseError extends SynologyError {
+  constructor() {
+    super(610, "密码不对，再试一次");
+    this.name = "PassphraseError";
   }
 }
 
@@ -588,6 +605,7 @@ export class SynologyPhotos {
       id?: unknown;
       name?: unknown;
       item_count?: unknown;
+      shared?: unknown;
       additional?: { thumbnail?: { unit_id?: unknown; cache_key?: unknown } } | null;
     }[]) {
       const id = asNumber(entry?.id);
@@ -596,6 +614,7 @@ export class SynologyPhotos {
       out.push({
         id,
         name: asString(entry?.name),
+        shared: entry?.shared === true,
         itemCount: asNumber(entry?.item_count) ?? 0,
         coverUnitId: asNumber(thumb?.unit_id),
         coverCacheKey: asString(thumb?.cache_key) || undefined,
@@ -616,9 +635,20 @@ export class SynologyPhotos {
     offset: number,
     limit: number,
     sort: SortKey = DEFAULT_SORT,
+    /**
+     * A shared album's passphrase, when the NAS asked for one (error 610). Then it
+     * is sent INSTEAD of `album_id` — the two together are refused with 120
+     * (docs/api-probe.md §17) — and it names the same album: 199 of 87,734 rows.
+     * Never an empty string: that one is silently taken as the whole library.
+     */
+    passphrase?: string,
   ): Promise<PhotoItem[]> {
+    const target: Record<string, string> =
+      passphrase === undefined || passphrase === ""
+        ? { album_id: String(albumId) }
+        : { passphrase };
     const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, "list", {
-      album_id: String(albumId),
+      ...target,
       offset: String(offset),
       limit: String(limit),
       ...sortParams(sort),
@@ -717,6 +747,7 @@ export class SynologyPhotos {
 
     const code = asNumber(envelope.error?.code);
     if (code === 119) throw new SessionExpiredError();
+    if (code === 610) throw new PassphraseError();
     if (api === AUTH_API) throw authErrorFor(code ?? 0);
     throw new SynologyError(code, code === undefined ? "NAS 返回了无法识别的响应" : (ERROR_TEXT[code] ?? `NAS 错误 ${code}`));
   }
