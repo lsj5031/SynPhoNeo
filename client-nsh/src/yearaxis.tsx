@@ -3,7 +3,7 @@
 // a year that did not drag. The library and an album both draw this — one
 // implementation, so the two cannot drift apart (specs/synphoneo-ui.md §9.3).
 
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { focusLook, hoverLook, pressLook, statefulBase } from "./feedback";
 import { clamp01, type YearSpan } from "./timeline";
 import { type } from "./typography";
@@ -26,18 +26,20 @@ export function YearAxis(props: {
 }) {
   /** Each segment's height, so a drag inside one maps to its own share of the axis. */
   const heights = new Map<number, number>();
+  /** The bar's own height, so a year with few photos knows its share is too small to label. */
+  const barHeight = signal(0);
   let startY = 0;
   let wasDrag = false;
 
   return (
+    // A wide grid beside it must never take the axis's width: the column keeps its
+    // 56 points, and the grid gives up the room instead. It takes the row's whole
+    // height too: a segment is a share of the bar, so a bar of no height draws nothing.
     <View
       testID={props.testID}
-      // A wide grid beside it must never take the axis's width: the column keeps its
-      // 56 points, and the grid gives up the room instead.
-      // It takes the row's whole height: a segment is a share of the bar, so a bar of
-      // no height draws nothing.
       style={{ width: 56, minWidth: 56, flexShrink: 0, alignSelf: "stretch", height: "100%", flexDirection: "column", borderLeftWidth: 1, paddingVertical: 4 }}
       class="border-border"
+      onLayout={(event) => barHeight.set(event.bounds.size.height)}
     >
       {props.spans.map((span, index) => {
         const current = span.year === props.current;
@@ -82,12 +84,16 @@ export function YearAxis(props: {
             activeStyle={pressLook()}
             focusVisibleStyle={focusLook()}
           >
-            <Text
-              class={current ? "text-foreground" : "text-muted-foreground"}
-              style={type("muted", current ? { fontWeight: 600 } : undefined)}
-            >
-              {span.year}
-            </Text>
+            {/* A year with a sliver of the bar has no room for its number: two labels
+                stacked on top of each other say less than one. The year in view keeps it. */}
+            <If when={current || (span.end - span.start) * barHeight() >= 10}>
+              <Text
+                class={current ? "text-foreground" : "text-muted-foreground"}
+                style={type("muted", current ? { fontWeight: 600 } : undefined)}
+              >
+                {span.year}
+              </Text>
+            </If>
           </View>
         );
       })}

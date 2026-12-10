@@ -430,10 +430,10 @@ export function Library(props: {
    */
   const albumSections = computed(() => sectionsOfItems(albumPhotos()));
   /**
-   * The album grid's own width and tiles: the axis beside it takes AXIS_WIDTH first,
-   * so a row cannot be one column wider than the room it has.
+   * The album grid's own width and tiles. `gridWidth` is the middle alone — the axis
+   * beside it is a sibling, so its AXIS_WIDTH is already out of this number.
    */
-  const albumWidth = computed(() => Math.max(240, gridWidth() - AXIS_WIDTH));
+  const albumWidth = computed(() => Math.max(240, gridWidth()));
   const albumColumns = computed(() =>
     Math.max(2, Math.min(MAX_COLUMNS, Math.floor((albumWidth() - 2 * PAD + GAP) / (DENSITY_TILE[density()] + GAP)))),
   );

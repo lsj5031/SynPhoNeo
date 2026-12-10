@@ -10,6 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 nsh package --target windows --out dist --icon icon.png --name SynPhoNeo
+python scripts/embed-manifest.py dist/SynPhoNeo/SynPhoNeo.exe
 python scripts/embed-icon.py dist/SynPhoNeo/SynPhoNeo.exe
 python scripts/zip-dist.py dist/SynPhoNeo dist/SynPhoNeo.zip
 
