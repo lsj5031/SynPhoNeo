@@ -111,11 +111,39 @@ export const FACET_TYPES = [
  * a name, the NAS's own `item_count`, and a cover thumbnail with its own unit id.
  * `firstIndex` is where this stub's album starts in the library's item list.
  */
-export const ALBUMS = [
-  { id: 8, name: "Big Fur and Little Fur", itemCount: 199, coverUnitId: 236872, firstIndex: 0 },
+export interface StubAlbum {
+  id: number;
+  name: string;
+  itemCount: number;
+  coverUnitId: number;
+  firstIndex: number;
+  /** `shared: true` on the row: the album carries a passphrase (probed). */
+  shared?: boolean;
+  /**
+   * An album the stub will not open by id: it answers 610 until this passphrase is
+   * sent instead. The real NAS does not ask its own account for one (owner path),
+   * so this is the state of a shared album seen by someone else.
+   */
+  passphrase?: string;
+  /** A conditional album: the row says `type: "condition"` (never seen on the NAS). */
+  conditional?: boolean;
+}
+
+export const ALBUMS: readonly StubAlbum[] = [
+  { id: 8, name: "Big Fur and Little Fur", itemCount: 199, coverUnitId: 236872, firstIndex: 0, shared: true },
   { id: 7, name: "v", itemCount: 8, coverUnitId: 236873, firstIndex: 200 },
   { id: 1, name: "Z5 selected", itemCount: 779, coverUnitId: 236874, firstIndex: 300 },
-] as const;
+  {
+    id: 9,
+    name: "2026 夏日",
+    itemCount: 40,
+    coverUnitId: 236875,
+    firstIndex: 40,
+    shared: true,
+    passphrase: "foxglove",
+  },
+  { id: 10, name: "2026 家庭", itemCount: 60, coverUnitId: 236876, firstIndex: 100, conditional: true },
+];
 
 /** Which items are videos: by default every 12th from index 6, or exactly N spread out. */
 function videoPlan(total: number, count?: number): ReadonlySet<number> {
@@ -531,8 +559,8 @@ export function dsmRoutes(options: StubOptions = {}) {
                 id: album.id,
                 name: album.name,
                 item_count: album.itemCount,
-                type: "normal",
-                shared: false,
+                type: album.conditional === true ? "condition" : "normal",
+                shared: album.shared === true,
                 additional: {
                   thumbnail: {
                     unit_id: album.coverUnitId,
@@ -603,8 +631,23 @@ export function dsmRoutes(options: StubOptions = {}) {
         // library comes back — so this stub ignores it the same way.
         const albumParam = params.get("album_id");
         const albumId = albumParam === null || albumParam === "" || albumParam.startsWith("[") ? null : albumParam;
-        if (albumId !== null) {
-          const album = ALBUMS.find((entry) => String(entry.id) === albumId);
+        const passphrase = params.get("passphrase") ?? "";
+        // Both at once are refused by the real NAS with 120 (docs/api-probe.md §17).
+        if (albumId !== null && passphrase !== "") {
+          return { body: { success: false, error: { code: 120, errors: { name: "album_id" } } } };
+        }
+        // A passphrase names its album on its own; a wrong one is the NAS's 610.
+        const byPassphrase = passphrase === "" ? undefined : ALBUMS.find((entry) => entry.passphrase === passphrase);
+        if (passphrase !== "" && byPassphrase === undefined) {
+          return { body: { success: false, error: { code: 610 } } };
+        }
+        if (albumId !== null || byPassphrase !== undefined) {
+          const album =
+            albumId === null ? byPassphrase : ALBUMS.find((entry) => String(entry.id) === albumId);
+          // This album has not been given its passphrase: the NAS asks for it.
+          if (albumId !== null && album !== undefined && album.passphrase !== undefined) {
+            return { body: { success: false, error: { code: 610 } } };
+          }
           const count = album === undefined ? 0 : album.itemCount;
           if (method === "count" || method === "count_with_filter") {
             return { body: { success: true, data: { ...browseCount.data, count } } };

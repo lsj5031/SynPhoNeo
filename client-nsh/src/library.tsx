@@ -104,7 +104,7 @@ import {
   type FacetStore,
 } from "./facets";
 import { formatCount, messageOf, startedAt } from "./shared";
-import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, albumCoverUrl, type AlbumNode, type PhotoItem, type ThumbSize } from "./synology";
+import { originalUrl, PassphraseError, SessionExpiredError, SynologyError, SynologyPhotos, thumbUrl, albumCoverUrl, type AlbumNode, type PhotoItem, type ThumbSize } from "./synology";
 import { byDate, DEFAULT_SORT, sortLabel, SORT_OPTIONS, type SortKey } from "./sort";
 import type { ThumbService, ThumbState } from "./thumbs";
 import {
@@ -326,6 +326,17 @@ export function Library(props: {
   const albumTotal = signal(0);
   const albumPhotosBusy = signal(false);
   const albumPhotosError = signal("");
+  /**
+   * The passphrases typed this session, by album id. Memory only: not in `view.json`,
+   * not in the session snapshot, not in a log — the NAS's 610 asks for one, and the
+   * answer lives as long as this window does (docs/api-probe.md §17).
+   */
+  const albumPassphrases = new Map<number, string>();
+  /** True while the NAS says the open album needs its passphrase (error 610). */
+  const albumLocked = signal(false);
+  /** What has been typed into the passphrase field; kept as typed when it is wrong. */
+  const albumPassphrase = signal("");
+  const albumPassphraseError = signal("");
   /**
    * The list the lightbox steps through: the album grid that opened it, or the
    * timeline. The opener says which, and only the opener changes it.
@@ -2494,6 +2505,11 @@ export function Library(props: {
     place.set({ kind: "albums", albumId: id, name: album?.name ?? "" });
     albumPhotos.set([]);
     albumPhotosError.set("");
+    // A passphrase already typed this session is not asked for again; a fresh album
+    // starts with an empty field and no error (docs/api-probe.md §17).
+    albumLocked.set(false);
+    albumPassphrase.set("");
+    albumPassphraseError.set("");
     albumSticky.set("");
     albumAxisPreview.set("");
     pendingAlbumJump.set(null);
@@ -2576,7 +2592,13 @@ export function Library(props: {
     const request = ++albumRequest;
     let more = false;
     try {
-      const page = await props.client().albumPage(album, offset, pageSize(), openAlbumSort());
+      const page = await props.client().albumPage(
+        album,
+        offset,
+        pageSize(),
+        openAlbumSort(),
+        albumPassphrases.get(album),
+      );
       if (request !== albumRequest) return;
       albumPhotos.update((list) => [...list, ...page]);
       if (page.length > 0) props.thumbs?.want(page, "m", 0);
@@ -2594,6 +2616,25 @@ export function Library(props: {
         return;
       }
       if (request !== albumRequest) return;
+      if (error instanceof PassphraseError) {
+        // The NAS asked, and only here does the app ask back. A passphrase already
+        // typed is dropped, so a second press asks again instead of retrying it.
+        albumPassphrases.delete(album);
+        albumPhotos.set([]);
+        albumTotal.set(openAlbum()?.itemCount ?? albumTotal());
+        albumPassphraseError.set(albumPassphrase() === "" ? "" : "密码不对，再试一次");
+        albumLocked.set(true);
+        return;
+      }
+      if (error instanceof SynologyError && error.code !== undefined) {
+        // The NAS answered and this grid cannot draw the answer (a conditional
+        // album it will not list, a count it refuses): the empty state is the
+        // honest screen, not an error the user has no move for.
+        console.error(`[albums] ${messageOf(error)}`);
+        albumPhotos.set([]);
+        albumTotal.set(0);
+        return;
+      }
       albumPhotosError.set(messageOf(error));
       console.error(`[albums] ${messageOf(error)}`);
     } finally {
@@ -2602,6 +2643,26 @@ export function Library(props: {
         if (more) void loadAlbumPhotos(albumPhotos().length);
       }
     }
+  }
+
+  /**
+   * The passphrase the user typed. It is kept in memory for this session and sent
+   * INSTEAD of the album id, which is the only spelling the NAS accepts for a shared
+   * album (docs/api-probe.md §17). A wrong one leaves the panel up, with the text
+   * still in the field, and the NAS's 610 lands next to it as its own sentence.
+   */
+  function submitAlbumPassphrase() {
+    const album = albumOpen();
+    if (album === null) return;
+    const typed = albumPassphrase();
+    if (typed === "") return;
+    albumPassphrases.set(album, typed);
+    albumLocked.set(false);
+    albumPassphraseError.set("");
+    albumPhotos.set([]);
+    albumTotal.set(openAlbum()?.itemCount ?? albumTotal());
+    albumRequest += 1;
+    void loadAlbumPhotos(0);
   }
 
   // An album's rows: rebuilt when its months or its column count change, and the top
@@ -3809,12 +3870,34 @@ export function Library(props: {
                       onPress={() => void openAlbumAt(album.id)}
                       style={{ width: 196, gap: 6, padding: 6, borderRadius: 8 }}
                     >
-                      <Image
-                        testID={`album-cover-${album.id}`}
-                        src={albumCoverUrl(base(), sid(), album, "m")}
-                        fadeDuration={120}
-                        style={{ width: 184, height: 184, borderRadius: 6, objectFit: "cover" }}
-                      />
+                      <View style={{ width: 184, height: 184 }}>
+                        <Image
+                          testID={`album-cover-${album.id}`}
+                          src={albumCoverUrl(base(), sid(), album, "m")}
+                          fadeDuration={120}
+                          style={{ width: 184, height: 184, borderRadius: 6, objectFit: "cover" }}
+                        />
+                        {/* A shared album says so where it is chosen, not after it is
+                            opened (the NAS's own `shared` field). */}
+                        <If when={album.shared === true}>
+                          <View
+                            testID={`album-shared-${album.id}`}
+                            style={{
+                              position: "absolute",
+                              top: 6,
+                              left: 6,
+                              paddingHorizontal: 5,
+                              paddingVertical: 1,
+                              borderRadius: 4,
+                              backgroundColor: "rgba(0, 0, 0, 0.62)",
+                            }}
+                          >
+                            <Text class="text-on-media" style={type("muted")}>
+                              共享
+                            </Text>
+                          </View>
+                        </If>
+                      </View>
                       <View
                         tooltip={
                           <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
@@ -3871,6 +3954,49 @@ export function Library(props: {
                   photos in it. There is no fade, because there is nothing to show until
                   they are there (see albumDetailReady). */}
               <View testID="album-detail" style={{ flex: 1, position: "relative" }}>
+                {/* A shared album the NAS will not open: the field is here, in the
+                    album's own surface, not in a second dialog. Its grid is behind it
+                    and empty until the passphrase is right (docs/api-probe.md §17). */}
+                <If when={albumLocked()}>
+                  <View
+                    testID="album-passphrase"
+                    style={{
+                      margin: PAD,
+                      padding: PAD,
+                      gap: 8,
+                      maxWidth: 380,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      backgroundColor: colors.background,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Input
+                        testID="album-passphrase-input"
+                        autoFocus
+                        accessibilityLabel="共享相册的口令"
+                        value={albumPassphrase()}
+                        placeholder="口令"
+                        masked
+                        submitBehavior="submit"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        onChange={(event) => albumPassphrase.set(event.value)}
+                        onSubmit={() => submitAlbumPassphrase()}
+                        style={{ flex: 1, fontFamily: FONT_SANS, fontSize: 13 }}
+                      />
+                      <Button testID="album-passphrase-open" size="sm" onPress={() => submitAlbumPassphrase()}>
+                        打开
+                      </Button>
+                    </View>
+                    <If when={albumPassphraseError() !== ""}>
+                      <Text testID="album-passphrase-error" class="text-destructive" style={type("muted")}>
+                        {albumPassphraseError()}
+                      </Text>
+                    </If>
+                  </View>
+                </If>
                 {/* One notice, one place, one next step (rule 7). It hangs over the
                     grid instead of pushing it down: a failed page must not move the
                     photos the user is reading. */}
@@ -3920,7 +4046,7 @@ export function Library(props: {
                 {/* The album's own grid: the same month sections, tiles, sticky header
                     and lightbox as the timeline. Its year axis sits beside the panel,
                     where the timeline's axis sits (below), so one structure serves both. */}
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, display: albumLocked() ? "none" : "flex" }}>
                   <Scroll
                     testID="album-photos"
                     style={{ flex: 1 }}
