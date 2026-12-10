@@ -7,6 +7,8 @@ build/
 
 # visual review captures (`pnpm shots`)
 screenshots/
+# …but the README's captures live here on purpose.
+!docs/screenshots/
 
 # test output
 coverage/

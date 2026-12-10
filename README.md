@@ -75,16 +75,30 @@ and `gateway/`. It keeps the DSM password in the OS credential store (Windows
 Credential Manager) and the session encrypted on disk, so a restart signs in
 without asking for the password again.
 
-![The native client's library grid](docs/screenshots/native-library.png)
+![An album grouped by month in the native client](docs/screenshots/album-months-light.png)
 
-The library grid: month bar, density controls and the year rail.
+An album grouped by month. The month header stays under the toolbar while the
+grid scrolls, the year rail is on the right, and the toolbar has a box to jump
+to a month.
 
-![One album open in the native client](docs/screenshots/native-album.png)
+![The same album in dark appearance](docs/screenshots/album-months-dark.png)
 
-One album open, with its own name and count in the toolbar.
+The same album in dark appearance.
 
-Both captures come from the fixture NAS, which serves no thumbnails, so the
-tiles are empty. The layout, counts and labels are the real ones.
+![The sort menu](docs/screenshots/sort-menu-light.png)
+
+The sort menu. Each grid keeps its own order, and the current choice has a tick.
+
+![The same album sorted by file name](docs/screenshots/album-filename-order-light.png)
+
+The same album sorted by file name: one flat run, with no month headers, no
+year rail and no jump box.
+
+![One photo in the lightbox](docs/screenshots/lightbox-light.png)
+
+One photo in the lightbox.
+
+The captures come from a real Synology NAS library, at the real window size.
 
 ## Requirements
 
