@@ -167,11 +167,11 @@ sealed class Grab
                 AttachThreadInput(ours, theirs, false);
                 Thread.Sleep(200);
                 Console.WriteLine($"foreground={GetForegroundWindow() == hwnd} asked={took} fg={GetForegroundWindow()}");
-                // Still behind something: take the whole screen, so it is drawn.
+                // Still behind something: put it above them, at its own size, so the
+                // copy of its place on the screen is the app and not the window in front.
                 if (GetForegroundWindow() != hwnd)
                 {
-                    ShowWindow(hwnd, 3); // SW_MAXIMIZE
-                    SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002);
+                    SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
                     Thread.Sleep(400);
                 }
             }

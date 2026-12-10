@@ -68,8 +68,12 @@ for move in "${MOVES[@]}"; do
   # so the typing move copies the screen; every other move asks the window to paint
   # itself, which cannot catch a torn frame mid-repaint. `album-back` copies the screen
   # too: the window painted black for the frame after the album is left under PrintWindow.
+  # Every move lets the window paint itself (`PrintWindow`). The typing move cannot:
+  # a caret in a text field turns its answer black (checked against the app's own
+  # screenshot, which is white). It copies the screen instead, with the window put
+  # topmost for the seconds of the take (`--front`, no resize).
   grab_mode=""
-  if [ "$move" = "month-panel" ] || [ "$move" = "album-back" ]; then grab_mode="--screen"; fi
+  if [ "$move" = "month-panel" ]; then grab_mode="--screen --front"; fi
   "$GRAB" --title "SynPhoNeo motion" --out "$raw" --fps 60 --seconds 18 --raise $grab_mode --wait 40 || true
   wait "$test_pid" || { echo "[motion] $move: the test failed, see $log"; tail -5 "$log"; continue; }
   at=$(grep -o '\[motion\] at=[0-9]*' "$log" | tail -1 | cut -d= -f2 || true)

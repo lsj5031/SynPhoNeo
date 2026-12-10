@@ -96,6 +96,13 @@ export const SortIcon: IconNode = [
   ["path", { d: "M15 16l3 3 3-3" }],
 ];
 
+/** The toolbar's overflow: the actions that do not fit the row at this width. */
+export const MoreIcon: IconNode = [
+  ["circle", { cx: "5", cy: "12", r: "1" }],
+  ["circle", { cx: "12", cy: "12", r: "1" }],
+  ["circle", { cx: "19", cy: "12", r: "1" }],
+];
+
 /** Where an icon takes its color: the media bars are drawn on a dark cover. */
 export type IconTone = "foreground" | "muted" | "onMedia";
 

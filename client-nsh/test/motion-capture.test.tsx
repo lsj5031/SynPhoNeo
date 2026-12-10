@@ -83,7 +83,9 @@ const MOVES: Record<string, () => Promise<void>> = {
     await app.wait(800);
     await app.wait(LEAD_IN);
     mark("album-back");
-    await app.keyboard.press("escape");
+    // The back button, not Escape: a press reaches the app without the keyboard, so
+    // the window can paint itself behind the person's work.
+    await app.press("id:path-up");
     await app.wait(1400);
   },
   "month-panel": async () => {

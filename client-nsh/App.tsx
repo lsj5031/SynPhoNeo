@@ -215,7 +215,13 @@ function App() {
 }
 
 mount(() => (
-  <Window id="main" title="SynPhoNeo" defaultSize={{ width: 1280, height: 860 }} restoreBounds>
+  <Window
+    id="main"
+    title="SynPhoNeo"
+    defaultSize={{ width: 1280, height: 860 }}
+    minSize={{ width: 960, height: 640 }}
+    restoreBounds
+  >
     {App}
   </Window>
 ));

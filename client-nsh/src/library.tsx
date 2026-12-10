@@ -34,6 +34,7 @@ import {
   HelpIcon,
   IconButton,
   InfoIcon,
+  MoreIcon,
   Pause,
   Play,
   Search,
@@ -451,6 +452,14 @@ export function Library(props: {
   const searchFocused = signal(false);
   /** The filter bar's height, so a panel opens right under it without taking layout. */
   const barHeight = signal(0);
+  /** The toolbar's own width: the row folds what does not fit, it never clips it. */
+  const toolbarWidth = signal(0);
+  /** Below this the row keeps only its primary actions (jump, sort, refresh) and 更多. */
+  const compact = computed(() => toolbarWidth() > 0 && toolbarWidth() < 1200);
+  /** The narrowest row the app allows: the path and the count give way before a control. */
+  const tight = computed(() => toolbarWidth() > 0 && toolbarWidth() < 1040);
+  /** The 更多 menu: the actions the row folded away, still one press or Ctrl+K from use. */
+  const moreOpen = signal(false);
   /** Tiles on screen when the cache was cleared, for the "再取一次" after it. */
   let cacheClearedAt = 0;
   /** The search input, for `/`. */
@@ -968,6 +977,10 @@ export function Library(props: {
     list.push({ id: "filter-clear", title: "清空所有筛选", run: () => clearFilter() });
     list.push({ id: "open-selected", title: "打开选中的照片", hint: "Enter", run: () => openSelected() });
     list.push({ id: "reconnect", title: "重连 NAS", run: () => void refreshNow() });
+    list.push({ id: "folder", title: "文件夹", hint: "F", run: () => toggleFolderPanel() });
+    if (props.onSwitchAccount !== undefined) {
+      list.push({ id: "switch-account", title: "切换账号", run: () => props.onSwitchAccount?.() });
+    }
     list.push({ id: "settings", title: "设置（缓存、路径）", run: () => settingsOpen.set(true) });
     list.push({ id: "help", title: "快捷键清单", run: () => helpOpen.set(true) });
     return list;
@@ -2867,6 +2880,8 @@ export function Library(props: {
     keymap.bind(
       {
         escape: () => {
+          // The toolbar's menu hangs over the grid: Esc takes it first of all.
+          if (moreOpen()) return moreOpen.set(false);
           // An open month list is the nearest thing: Esc puts it away, box emptied.
           if (monthOpen()) return closeMonth();
           // The path's list hangs over the grid: Esc takes it first of all.
@@ -2929,10 +2944,14 @@ export function Library(props: {
       <View
         testID="main-toolbar"
         class="flex-row items-center"
+        onLayout={(event) => {
+          const width = event.bounds.size.width;
+          if (width > 0 && width !== toolbarWidth()) toolbarWidth.set(width);
+        }}
         style={{ paddingHorizontal: PAD, paddingVertical: 10, gap: 10, position: "relative", zIndex: 42 }}
       >
         {/* The place, as one line of text in the toolbar: it costs no row of its own. */}
-        <View style={{ position: "relative", flexShrink: 1, maxWidth: 420 }}>
+        <View style={{ position: "relative", flexShrink: 1, maxWidth: tight() ? 180 : compact() ? 260 : 320 }}>
           <View testID="place-path" style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
             <If when={canGoUp()}>
               <IconButton testID="path-up" label="上一级" icon={ChevronLeft} tone="muted" onPress={() => goUp()} />
@@ -3037,9 +3056,11 @@ export function Library(props: {
             </View>
           </If>
         </View>
-        <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
-          {countLabel()}
-        </Text>
+        <If when={!tight()}>
+          <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
+            {countLabel()}
+          </Text>
+        </If>
         {/* The search takes the free width; an album has no search, so it is not drawn. */}
         <View
           testID={searchFocused() ? "search-focused" : "search-field"}
@@ -3047,7 +3068,7 @@ export function Library(props: {
             flex: 1,
             // The path gives up its width first: a search box too narrow to read is no
             // search box at all.
-            minWidth: 132,
+            minWidth: tight() ? 100 : 132,
             display: place().kind === "albums" ? "none" : "flex",
             flexDirection: "row",
             alignItems: "center",
@@ -3200,6 +3221,7 @@ export function Library(props: {
           tone="muted"
           onPress={() => sortMenuOpen.update((open) => !open)}
         />
+        <If when={!compact()}>
         <View style={{ flexDirection: "row", gap: 2 }}>
           <IconButton
             testID="density-small"
@@ -3227,9 +3249,10 @@ export function Library(props: {
           />
         </View>
         <IconButton testID="folder-toggle" label="文件夹 (F)" icon={FolderIcon} tone="muted" onPress={() => toggleFolderPanel()} />
-        <If when={props.onSwitchAccount !== undefined}>
+        </If>
+        <If when={props.onSwitchAccount !== undefined && !tight()}>
           <Button testID="switch-account" size="sm" variant="outline" onPress={() => props.onSwitchAccount?.()}>
-            切换账号
+            {compact() ? "账号" : "切换账号"}
           </Button>
         </If>
         <View
@@ -3243,6 +3266,7 @@ export function Library(props: {
             {refreshing() ? "刷新中…" : "刷新"}
           </Button>
         </View>
+        <If when={!compact()}>
         <IconButton
           testID="command-open"
           label="命令面板 (Ctrl+K)"
@@ -3265,6 +3289,67 @@ export function Library(props: {
           tone="muted"
           onPress={() => settingsOpen.set(true)}
         />
+        </If>
+        {/* The row never clips a control: what does not fit folds into this menu, and
+            every row in it is also a command (Ctrl+K), so the keyboard reaches it too. */}
+        <If when={compact()}>
+          <IconButton
+            testID="toolbar-more"
+            label="更多工具"
+            icon={MoreIcon}
+            pressed={moreOpen()}
+            active={moreOpen()}
+            tone="muted"
+            onPress={() => moreOpen.update((open) => !open)}
+          />
+          <If when={moreOpen()}>
+            <View
+              testID="toolbar-more-menu"
+              class="bg-background border border-border"
+              style={{
+                position: "absolute",
+                top: "100%",
+                right: PAD,
+                marginTop: 4,
+                width: 230,
+                zIndex: 47,
+                borderWidth: 1,
+                borderRadius: 8,
+                padding: 4,
+                gap: 1,
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+              }}
+            >
+              {[
+                { id: "more-density-small", label: "缩略图：小", run: () => setDensity("small") },
+                { id: "more-density-medium", label: "缩略图：中", run: () => setDensity("medium") },
+                { id: "more-density-large", label: "缩略图：大", run: () => setDensity("large") },
+                { id: "more-folder", label: "文件夹 (F)", run: () => toggleFolderPanel() },
+                ...(props.onSwitchAccount !== undefined && tight()
+                  ? [{ id: "more-switch", label: "切换账号", run: () => props.onSwitchAccount?.() }]
+                  : []),
+                { id: "more-palette", label: "命令面板 (Ctrl+K)", run: () => paletteOpen.set(true) },
+                { id: "more-help", label: "快捷键 (?)", run: () => helpOpen.set(true) },
+                { id: "more-settings", label: "设置", run: () => settingsOpen.set(true) },
+              ].map((row) => (
+                <Pressable
+                  testID={row.id}
+                  label={row.label}
+                  onPress={() => {
+                    moreOpen.set(false);
+                    row.run();
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}
+                >
+                  <Text class="text-foreground" style={type("body")}>
+                    {row.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </If>
+        </If>
       </View>
 
       {/* The bar and the panels sit in one relative box: a panel opens over the grid
