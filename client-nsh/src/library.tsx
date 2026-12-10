@@ -2598,13 +2598,30 @@ export function Library(props: {
     }
   }
 
-  // Opening an album, and coming back to the list, is one surface arriving where the
-  // other was: it fades in over a frame instead of appearing between two frames.
+  /**
+   * The open album's grid, as soon as it has something to show: its first page, its
+   * failure, or nothing at all because the album is empty. Until then the list stays.
+   * The grid used to fade in while its page was still on the wire, so the arrival
+   * landed on an empty surface and the photos came after it: `progress` in the take
+   * read 0.027 then 0.011 — an entrance going backwards (docs/motion/README.md).
+   */
+  const albumDetailReady = computed(() => {
+    if (albumOpen() === null) return false;
+    if (albumPhotos().length > 0 || albumPhotosError() !== "") return true;
+    return !albumPhotosBusy();
+  });
+
+  // Coming back to the list is a surface arriving where the grid was: its cards are
+  // already there, so it fades in over one frame. Opening is not: the grid is placed
+  // whole when its page is in (albumDetailReady), because there is nothing to fade in
+  // before that — a white panel over a white page showed nothing and moved the take
+  // backwards.
   let lastAlbumOpen: number | null = null;
   effect(() => {
     const id = albumOpen();
     if (id === lastAlbumOpen) return;
     lastAlbumOpen = id;
+    if (id !== null) return;
     albumMove.stop();
     albumMove.opacity.set(0);
     albumMove.translateY.set(ENTER_OFFSET);
@@ -3652,7 +3669,11 @@ export function Library(props: {
                 arrives instead of appearing in one frame. */}
             <View
               testID="album-list"
-              style={{ flex: 1, display: albumOpen() === null ? "flex" : "none", ...albumMove.style }}
+              style={{
+                flex: 1,
+                display: albumOpen() === null || !albumDetailReady() ? "flex" : "none",
+                ...albumMove.style,
+              }}
             >
               <Scroll testID="album-grid" style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, padding: PAD }}>
@@ -3684,8 +3705,12 @@ export function Library(props: {
                           {album.name}
                         </Text>
                       </View>
-                      <Text class="text-muted-foreground" style={type("muted")}>
-                        {formatCount(album.itemCount)} 张
+                      {/* The press answers here while the page is on the wire: the card
+                          says it is being read instead of nothing happening at all. */}
+                      <Text testID={`album-count-${album.id}`} class="text-muted-foreground" style={type("muted")}>
+                        {albumOpen() === album.id && !albumDetailReady()
+                          ? "正在读…"
+                          : `${formatCount(album.itemCount)} 张`}
                       </Text>
                     </Pressable>
                   ))}
@@ -3716,8 +3741,11 @@ export function Library(props: {
               </If>
             </View>
 
-            <If when={albumOpen() !== null}>
-              <View testID="album-detail" style={{ flex: 1, position: "relative", ...albumMove.style }}>
+            <If when={albumDetailReady()}>
+              {/* Placed, not arrived: it is drawn on the frame its page lands, with the
+                  photos in it. There is no fade, because there is nothing to show until
+                  they are there (see albumDetailReady). */}
+              <View testID="album-detail" style={{ flex: 1, position: "relative" }}>
                 {/* One notice, one place, one next step (rule 7). It hangs over the
                     grid instead of pushing it down: a failed page must not move the
                     photos the user is reading. */}
