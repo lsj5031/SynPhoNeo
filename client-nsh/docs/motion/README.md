@@ -137,6 +137,10 @@ So these three have no recording here:
 Each one is a test in `test/motion-capture.test.tsx` and will record on an unlocked
 host. A still frame of any of them would not be the move, so none is shipped.
 
+`month-jump.gif`, `.png` and `.csv` in this folder are the previous round's take
+(`1641d18`) and were not recorded again tonight; the other five takes are from this
+session, at the 47 ms interval above.
+
 ## What was rejected, and why
 
 - **A CSS transition armed a frame late.** What the lightbox had. It cannot start on
