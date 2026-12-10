@@ -7,7 +7,7 @@
 // earlier round (and D31) mistook for "this DSM cannot list an album".
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
-import { ALBUMS, dsmRoutes, paramOf } from "./fixtures/dsm";
+import { ALBUMS, dsmRoutes, ENDPOINT, paramOf } from "./fixtures/dsm";
 import { goAlbums, goTimeline } from "./fixtures/nav";
 
 async function signIn() {
@@ -34,6 +34,8 @@ test("the 相册 view lists every album with its count and its cover", async () 
     expect(app.shows(`id:album-cover-${album.id}`)).toBe(true);
     expect(app.shows(`id:album-${album.id}`)).toBe(true);
   }
+  // No way out to the NAS's own page: the client draws its own screens.
+  expect(app.texts()).not.toContain("网页版");
   // The counts are the NAS's own `item_count`, not something counted here.
   expect(app.texts()).toContain("199 张");
   expect(app.texts()).toContain("779 张");
@@ -60,6 +62,11 @@ test("an album opens on its own grid, and a tile opens the lightbox", async () =
   // The scalar spelling is what the NAS honours (an array would answer the library).
   expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "album_id")).toBe("8");
 
+  // The 网页版 button that commit d373f81 removed is not here and cannot come back:
+  // the album screen shows the client's own grid, with no entry to the NAS's page.
+  expect(app.shows("id:album-web")).toBe(false);
+  expect(app.texts()).not.toContain("网页版");
+
   // A tile opens the same lightbox the timeline uses, with the album's photos
   // behind it: no count from the rest of the library leaks in.
   await app.press("id:tile >> nth=0");
@@ -76,6 +83,52 @@ test("an album opens on its own grid, and a tile opens the lightbox", async () =
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.texts().some((text) => text.includes("Esc 退出")));
   expect(app.shows("id:album-photos")).toBe(true);
+});
+
+/** The same NAS, but an album's first page takes `ms` to answer. */
+function slowAlbum(ms: number) {
+  const base = dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total });
+  const handler = base[ENDPOINT];
+  return {
+    ...base,
+    [ENDPOINT]: async (request: { url: string; body?: string | null }) => {
+      const params = new URLSearchParams(request.body ?? "");
+      const album = params.get("album_id") ?? "";
+      if (params.get("api") === "SYNO.Foto.Browse.Item" && album !== "" && params.get("method") === "list") {
+        await new Promise((done) => setTimeout(done, ms));
+      }
+      return handler(request);
+    },
+  };
+}
+
+// An entrance never lands on an empty surface (docs/motion/README.md): the album's
+// grid is placed on the frame its page is in, with the photos, and the card says the
+// page is being read until then. Recorded, the arrival used to start at 141 ms and its
+// content at 235 ms, and `progress` went backwards in between.
+test("an album's grid is placed with its photos, not before them", async () => {
+  const app = await open("../FixtureApp.tsx", {
+    network: slowAlbum(400),
+    width: 1600,
+    height: 1000,
+  });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", "fixture-password");
+  await app.press("id:password-submit");
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+
+  await goAlbums(app);
+  await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
+  await app.press(`id:album-${ALBUMS[0].id}`);
+
+  // The page is on the wire: the list is still what is on screen, and it says so.
+  expect(app.shows("id:album-detail")).toBe(false);
+  expect(app.texts()).toContain("正在读…");
+
+  // It arrives whole: on the first frame the grid is on screen, the photos are too.
+  await app.waitFor("id:album-detail", { timeout: 10_000 });
+  expect(app.shows("id:tile")).toBe(true);
+  expect(app.texts()).not.toContain("正在读…");
 });
 
 test("scrolling the album grid asks for its next page", async () => {

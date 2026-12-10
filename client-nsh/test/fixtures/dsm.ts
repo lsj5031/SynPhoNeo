@@ -166,7 +166,9 @@ export type AuthScenario =
   /** 406: DSM forces the code on every login. */
   | "forced-otp"
   /** 400: the password is wrong. */
-  | "bad-password";
+  | "bad-password"
+  /** 407: DSM blocks this IP. */
+  | "ip-blocked";
 
 export interface StubOptions {
   auth?: AuthScenario;
@@ -448,6 +450,7 @@ export function dsmRoutes(options: StubOptions = {}) {
         }
         if (scenario === "disabled") return { body: auth401 };
         if (scenario === "no-photos") return { body: auth402 };
+        if (scenario === "ip-blocked") return { body: { success: false, error: { code: 407 } } };
 
         const otp = params.get("otp_code");
         const account = params.get("account") ?? "";
@@ -689,7 +692,7 @@ export function listOffsets(requests: { body?: string | null }[]): number[] {
 }
 
 /** The login requests the app made (not the heartbeat, not the list). */
-export function loginRequests(requests: { body?: string | null }[]) {
+export function loginRequests(requests: { url: string; body?: string | null }[]) {
   return requests.filter((request) => (request.body ?? "").includes("SYNO.API.Auth"));
 }
 

@@ -36,6 +36,23 @@ export interface NasConfig {
 }
 
 /**
+ * An address typed into a form, in the shape the app stores it. A host on its own
+ * gets the scheme its port implies — DSM serves https on 5001 and 443, http
+ * everywhere else — and a trailing slash goes. So `nas.local:5001` is understood,
+ * and the form never answers a typed host with a rule about schemes.
+ */
+export function resolveAddress(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (trimmed === "") return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  // Another scheme is left as typed, for the check to name it rather than guess.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
+  const port = /:(\d+)$/.exec(trimmed)?.[1];
+  const scheme = port === "5001" || port === "443" ? "https" : "http";
+  return `${scheme}://${trimmed}`;
+}
+
+/**
  * A file URL as a native path. NSH's `fileURLToPath` keeps a leading slash on Windows
  * (`/D:/app/App.tsx`), which the file APIs then cannot open, so the conversion is here.
  */

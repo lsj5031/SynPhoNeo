@@ -8,7 +8,14 @@ import type { MonthBucket } from "./synology";
 /** A section header row's height, in points. */
 export const HEADER_HEIGHT = 34;
 /** The space under a photo row, between it and the next row. */
-export const ROW_GAP = 8;
+/**
+ * A row's height: a month header row is `HEADER_HEIGHT`, a photos row is exactly
+ * `tileSize`. The grids draw a photos row as one line of tiles `tileSize` tall, with
+ * the gap between the tiles across the row and none down it, so counting a row gap
+ * here made every row start 8 points above where it was drawn: `rowStarts` drifted
+ * from the grid by a gap a row, and the pinned month named the boundary the sum had
+ * reached rather than the one on screen (and a jump landed short).
+ */
 /** Label of the section undated photos fall into; always last. */
 export const UNKNOWN_LABEL = "未知日期";
 
@@ -100,7 +107,10 @@ export function buildRows(
   const safeColumns = Math.max(1, Math.floor(columns));
   const rows: TimelineRow[] = [];
   sections.forEach((section, index) => {
-    rows.push({ key: `${section.key}:header`, kind: "header", section: index, from: section.offset, count: 0 });
+    // A section with no label is not a month: it is the whole list, flat.
+    if (section.label !== "") {
+      rows.push({ key: `${section.key}:header`, kind: "header", section: index, from: section.offset, count: 0 });
+    }
     for (let start = 0; start < section.count; start += safeColumns) {
       rows.push({
         key: `${section.key}:${start}`,
@@ -115,7 +125,7 @@ export function buildRows(
 }
 
 export function rowHeight(row: TimelineRow, tileSize: number): number {
-  return row.kind === "header" ? HEADER_HEIGHT : tileSize + ROW_GAP;
+  return row.kind === "header" ? HEADER_HEIGHT : tileSize;
 }
 
 /**
@@ -136,6 +146,46 @@ export function bucketsOfItems(items: readonly { takenAt: number }[]): MonthBuck
     else known.count += 1;
   }
   return [...months.values()].sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month));
+}
+
+/**
+ * The whole list as one run, for a sort that has no months: no header row, no year
+ * on the axis (`unknown` keeps it off), and the sticky bar names nothing.
+ */
+export function flatSection(count: number): TimelineSection {
+  return { key: "flat", year: 0, month: 0, count, label: "", offset: 0, unknown: true };
+}
+
+/**
+ * An album's photos → the same sections the timeline uses, in the order the album
+ * lists them (`takentime desc`, docs/api-probe.md §14). One section starts where the
+ * month changes; a photo without a date joins the 未知日期 section, wherever it sits.
+ * The offsets are the album's own item positions: the grid scrolls to those.
+ */
+export function sectionsOfItems(items: readonly { takenAt: number }[]): TimelineSection[] {
+  const sections: TimelineSection[] = [];
+  let offset = 0;
+  for (const item of items) {
+    let year = 0;
+    let month = 0;
+    let key = "unknown";
+    let label = UNKNOWN_LABEL;
+    if (item.takenAt > 0) {
+      const date = new Date(item.takenAt * 1000);
+      year = date.getFullYear();
+      month = date.getMonth() + 1;
+      key = `${year}-${month}`;
+      label = monthLabel(year, month);
+    }
+    const last = sections[sections.length - 1];
+    if (last !== undefined && last.key === key) {
+      last.count += 1;
+    } else {
+      sections.push({ key, year, month, count: 1, label, offset, unknown: year === 0 });
+    }
+    offset += 1;
+  }
+  return sections;
 }
 
 /** Each row's top, as a prefix sum: what the sticky header and the axis rely on. */
@@ -283,4 +333,27 @@ export function firstPhotoRowOfSection(
     if (rows[i].kind === "photos" && rows[i].section === sectionIndex) return i;
   }
   return 0;
+}
+
+/** The row of a section's own header, or its first photo row when it has none. */
+export function headerRowOfSection(rows: readonly TimelineRow[], sectionIndex: number): number {
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].kind === "header" && rows[i].section === sectionIndex) return i;
+  }
+  return firstPhotoRowOfSection(rows, sectionIndex);
+}
+
+/**
+ * The scroll offset that puts a section's header right under the sticky bar: the
+ * header's own top, less the bar's height, and never above the grid's start. This is
+ * the offset the drawn grid lands on, because `rowStarts` sums the heights the rows
+ * are drawn with (`rowHeight`, `tileSize`); no fudge constant is added.
+ */
+export function sectionTop(
+  rows: readonly TimelineRow[],
+  starts: readonly number[],
+  sectionIndex: number,
+  stickyHeight: number,
+): number {
+  return Math.max(0, (starts[headerRowOfSection(rows, sectionIndex)] ?? 0) - stickyHeight);
 }

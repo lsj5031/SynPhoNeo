@@ -12,6 +12,7 @@
 
 import { reduceMotion, type ViewStyle } from "nsh";
 import { colors } from "@/lib/ui/theme";
+import { MOTION, transitionTo } from "./motion";
 
 /** How much foreground a hovered control takes: 7% of the way to the text color. */
 export const HOVER_ALPHA = 0.07;
@@ -22,8 +23,8 @@ export const PRESS_ALPHA = 0.14;
 /** How far a pressed control sinks; it bounces back on release. */
 export const PRESS_SCALE = 0.98;
 
-/** Every state change, in milliseconds. */
-export const STATE_MS = 120;
+/** Every state change, in milliseconds: the motion table's `state` role. */
+export const STATE_MS = MOTION.state.ms;
 
 /** The keyboard ring's thickness, in points. */
 export const RING_WIDTH = 2;
@@ -46,6 +47,11 @@ export const TOUCH_SLOP = (MIN_HIT - 24) / 2;
 
 /** The properties a state change animates. */
 const STATE_PROPERTIES = "background-color, opacity, transform";
+
+/** The transition a control's states take: the same table as every other surface. */
+export function stateTransition(): ViewStyle {
+  return transitionTo(STATE_PROPERTIES, "state");
+}
 
 /**
  * `base` mixed `amount` of the way to the foreground: the hover and press tints, made
@@ -90,8 +96,6 @@ export function statefulBase(base: string = "transparent"): ViewStyle {
   return {
     backgroundColor: base,
     cursor: "pointer",
-    transitionProperty: reduceMotion() ? "none" : STATE_PROPERTIES,
-    transitionDuration: STATE_MS,
-    transitionTimingFunction: "ease-out",
+    ...stateTransition(),
   };
 }

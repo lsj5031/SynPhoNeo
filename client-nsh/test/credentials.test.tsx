@@ -15,7 +15,7 @@ test("a login keeps the password in the store under a hashed key, and no file ho
 
   await app.waitFor("id:password-input", { timeout: 20_000 });
   // The form says where the password goes.
-  expect(app.texts().some((text) => text.includes("登录凭据保存在系统密钥库"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("密码保存在系统密钥库"))).toBe(true);
 
   await app.type("id:password-input", PASSWORD);
   await app.press("id:password-submit");

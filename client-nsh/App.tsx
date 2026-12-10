@@ -1,10 +1,18 @@
 import { effect, mount, signal, Text, View } from "nsh";
-import { Window } from "nsh/desktop";
+import { currentWindow, Window, windowState } from "nsh/desktop";
 import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AuthGate } from "./src/auth";
-import { CONFIG_HINT, ConfigMissingError, loadConfig, parseConfig, saveConfig, type NasConfig } from "./src/config";
+import {
+  CONFIG_HINT,
+  ConfigMissingError,
+  loadConfig,
+  parseConfig,
+  resolveAddress,
+  saveConfig,
+  type NasConfig,
+} from "./src/config";
 import { messageOf } from "./src/shared";
 import { sweepThumbCache } from "./src/thumbs";
 import { FONT_SANS, type } from "./src/typography";
@@ -13,6 +21,30 @@ const PAD = 16;
 const GAP = 8;
 
 function App() {
+  /**
+   * The Windows host reports the window and the screen in device pixels while it draws
+   * at the display's scale (2 on a 200% screen). A saved placement of 1849 units then
+   * draws 3698 pixels, and half the window hangs off the screen — a right-hand year axis
+   * included. Fit the window to the screen in the units the drawing uses, once.
+   */
+  let fitted = false;
+  effect(() => {
+    if (fitted) return;
+    const state = windowState();
+    const display = state?.display;
+    if (!state || !display) return;
+    fitted = true;
+    const scale = state.scaleFactor > 0 ? state.scaleFactor : 1;
+    const room = display.visibleBounds;
+    const width = Math.min(state.bounds.size.width, Math.floor(room.size.width / scale));
+    const height = Math.min(state.bounds.size.height, Math.floor(room.size.height / scale));
+    if (width >= state.bounds.size.width - 1 && height >= state.bounds.size.height - 1) return;
+    console.log(`[window] fitting ${state.bounds.size.width}x${state.bounds.size.height} to ${width}x${height} at scale ${scale}`);
+    currentWindow()?.setBounds({
+      origin: { x: room.origin.x, y: room.origin.y },
+      size: { width, height },
+    });
+  });
   const config = signal<NasConfig | null>(null);
   const status = signal<"booting" | "setup" | "ready" | "error">("booting");
   const errorText = signal("");
@@ -51,7 +83,7 @@ function App() {
     let parsed: NasConfig;
     try {
       parsed = parseConfig(
-        JSON.stringify({ url: urlDraft().trim(), account: accountDraft().trim() }),
+        JSON.stringify({ url: resolveAddress(urlDraft()), account: accountDraft().trim() }),
       );
     } catch (error) {
       formError.set(messageOf(error));
@@ -107,12 +139,12 @@ function App() {
           </Text>
           <View style={{ width: 420, gap: 8 }}>
             <Text class="text-muted-foreground" style={type("body")}>
-              NAS 地址（带 http:// 或 https:// 与端口）
+              NAS 地址
             </Text>
             <Input
               testID="setup-url"
               value={urlDraft()}
-              placeholder="http://192.168.1.10:5000"
+              placeholder="192.168.1.10:5000"
               onChange={(event) => urlDraft.set(event.value)}
               onSubmit={() => void submitForm()}
               style={{ fontFamily: FONT_SANS, fontSize: 13 }}
@@ -183,7 +215,13 @@ function App() {
 }
 
 mount(() => (
-  <Window id="main" title="SynPhoNeo" defaultSize={{ width: 1280, height: 860 }} restoreBounds>
+  <Window
+    id="main"
+    title="SynPhoNeo"
+    defaultSize={{ width: 1280, height: 860 }}
+    minSize={{ width: 960, height: 640 }}
+    restoreBounds
+  >
     {App}
   </Window>
 ));

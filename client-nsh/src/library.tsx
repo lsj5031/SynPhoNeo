@@ -4,6 +4,7 @@
 
 import {
   computed,
+  createMotion,
   effect,
   Image,
   keymap,
@@ -20,7 +21,6 @@ import { Input, Tooltip } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
-import { focusLook, hoverLook, pressLook, statefulBase } from "./feedback";
 import { Pressable } from "./pressable";
 import {
   ChevronDown,
@@ -34,17 +34,30 @@ import {
   HelpIcon,
   IconButton,
   InfoIcon,
+  MoreIcon,
   Pause,
   Play,
   Search,
   SettingsIcon,
+  SortIcon,
   VolumeOff,
   VolumeOn,
   X,
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
-import { parseMonth, jumpLabel } from "./jump";
+import { jumpLabel, monthChoices, nearestMonth, type MonthChoice } from "./jump";
+import {
+  afterMotion,
+  ENTER_OFFSET,
+  enterFrames,
+  FRAME_MS,
+  SCRIM_FROM_OPACITY,
+  scrimFrames,
+  VIEWER_FROM_OPACITY,
+  viewerFrames,
+} from "./motion";
 import { Notice, showToast, ToastHost } from "./notice";
+import { perf } from "./perf";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
 import {
@@ -92,21 +105,29 @@ import {
 } from "./facets";
 import { formatCount, messageOf, startedAt } from "./shared";
 import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, albumCoverUrl, type AlbumNode, type PhotoItem, type ThumbSize } from "./synology";
-import type { ThumbService } from "./thumbs";
+import { byDate, DEFAULT_SORT, sortLabel, SORT_OPTIONS, type SortKey } from "./sort";
+import type { ThumbService, ThumbState } from "./thumbs";
 import {
   bucketsOfItems,
   buildRows,
+  type YearSpan,
   clamp01,
+  contentHeight as contentHeightOf,
   firstPhotoRowOfSection,
+  flatSection,
+  headerRowOfSection,
   monthSections,
   rowAtOffset,
   rowStarts,
   sectionAtRatio,
+  sectionTop,
+  sectionsOfItems,
   yearSpans,
   wheelLineHeight,
   type TimelineRow,
   type TimelineSection,
 } from "./timeline";
+import { YearAxis } from "./yearaxis";
 import type { MonthBucket } from "./synology";
 
 const PAD = 16;
@@ -114,8 +135,14 @@ const GAP = 8;
 /** The filter line's height: one thin row that holds the chips and never grows. */
 const FILTER_LINE = 38;
 const MAX_COLUMNS = 10;
-const STICKY_HEIGHT = 30;
+/** The year axis's width: the album grid gives it up before it lays out its tiles. */
+const AXIS_WIDTH = 56;
 const HEADER_HEIGHT = 34;
+/**
+ * The pinned month bar is exactly one header tall: it covers the first month's
+ * header whole, so that header's own label never shows as a sliver under it.
+ */
+const STICKY_HEIGHT = HEADER_HEIGHT;
 /** Rows kept loaded beyond the viewport, above and below. */
 const OVERSCAN_ROWS = 3;
 /** How far the lightbox zooms in, in multiples of the photo shown whole. */
@@ -150,6 +177,11 @@ function Tile(props: {
   index: number;
   /** The tile's image source: an object URL from the cache, or "" while loading. */
   src: string;
+  /**
+   * Where the thumbnail stands. `failed` is drawn as a fact, not as a wait: a tile
+   * that will not load looks the same as one still loading otherwise, for a minute.
+   */
+  thumb?: ThumbState;
   /** The keyboard's photo: a ring, so the arrows' target is never a guess (rule 4). */
   selected?: boolean;
   onOpen: (index: number) => void;
@@ -178,8 +210,18 @@ function Tile(props: {
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />
       </If>
-      <If when={props.src === ""}>
+      <If when={props.src === "" && props.thumb !== "failed"}>
         <View testID="tile-loading" style={{ flex: 1, height: "100%", opacity: 0.35 }} class="bg-muted" />
+      </If>
+      <If when={props.src === "" && props.thumb === "failed"}>
+        <View
+          testID="tile-broken"
+          accessibilityLabel={`${item.filename} 的缩略图取不到`}
+          style={{ flex: 1, height: "100%", alignItems: "center", justifyContent: "center" }}
+          class="bg-muted"
+        >
+          <Glyph icon={X} tone="muted" />
+        </View>
       </If>
       <If when={props.selected === true}>
         <View
@@ -268,12 +310,16 @@ export function Library(props: {
   const albumsLoading = signal(false);
   const albumsLoaded = signal(false);
   const albumError = signal("");
+  /** The album grid's sticky month, and the month under an axis drag there. */
+  const albumSticky = signal("");
+  const albumAxisPreview = signal("");
+  /** The album grid's own viewport height; the timeline keeps its own. */
+  const albumViewHeight = signal(0);
   /** The album whose photos are on screen; the album chooser has none. */
   const albumOpen = computed(() => {
     const current = place();
     return current.kind === "albums" ? (current.albumId ?? null) : null;
   });
-  const albumWebError = signal("");
   /** The open album's photos, in the order the NAS lists them (newest first). */
   const albumPhotos = signal<PhotoItem[]>([]);
   /** What the album holds: its row's `item_count`, the NAS's own number. */
@@ -315,6 +361,23 @@ export function Library(props: {
   /** The selected folder's path; kept so the chip can name it before the tree is open. */
   const folderPath = signal("");
   const density = signal<Density>("medium");
+  /**
+   * The order each grid asks for: the library has its own, and every album has its
+   * own by album id (`takentime desc` until someone changes it). A date sort is the
+   * only one with months in it.
+   */
+  const librarySort = signal<SortKey>(DEFAULT_SORT);
+  const albumSorts = signal<Record<string, SortKey>>({});
+  /** The sort menu in the toolbar: one press opens it, one press picks. */
+  const sortMenuOpen = signal(false);
+  const openAlbumSort = computed(() => {
+    const id = albumOpen();
+    return id === null ? DEFAULT_SORT : (albumSorts()[String(id)] ?? DEFAULT_SORT);
+  });
+  /** The order of the grid in front: an album's own while one is open. */
+  const currentSort = computed(() =>
+    place().kind === "albums" && albumOpen() !== null ? openAlbumSort() : librarySort(),
+  );
   const exifFields = signal<Record<string, string>>({});
   const originalError = signal("");
   // The lightbox's video: playback is a `paused` prop on the platform's Video
@@ -382,29 +445,48 @@ export function Library(props: {
   const infoOpen = signal(false);
   /** What was typed into the month jump box. */
   const monthDraft = signal("");
+  /** The row of the month list Enter takes; -1 is "nothing highlighted". */
+  const monthChoice = signal(-1);
+  /** The list of months under the box: open while there is something to match. */
+  const monthOpen = signal(false);
   /** The search box has the keyboard: `/` goes there, and the field says so. */
   const searchFocused = signal(false);
   /** The filter bar's height, so a panel opens right under it without taking layout. */
   const barHeight = signal(0);
+  /** The toolbar's own width: the row folds what does not fit, it never clips it. */
+  const toolbarWidth = signal(0);
+  /** Below this the row keeps only its primary actions (jump, sort, refresh) and 更多. */
+  const compact = computed(() => toolbarWidth() > 0 && toolbarWidth() < 1200);
+  /** The narrowest row the app allows: the path and the count give way before a control. */
+  const tight = computed(() => toolbarWidth() > 0 && toolbarWidth() < 1040);
+  /** The 更多 menu: the actions the row folded away, still one press or Ctrl+K from use. */
+  const moreOpen = signal(false);
   /** Tiles on screen when the cache was cleared, for the "再取一次" after it. */
   let cacheClearedAt = 0;
   /** The search input, for `/`. */
   let keywordInput: { focus(): void } | null = null;
+  /** The month box, for `M`. */
+  let monthInput: { focus(): void } | null = null;
   /** The path popover's search box, focused by Ctrl+L when the list is long. */
   let pathSearchRef: { focus(): void } | null = null;
-  /** True for the one frame after the lightbox opens: the media is still at the tile. */
-  const viewerEntering = signal(false);
+  /** True while the lightbox is on its way back into its tile (rule 3). */
+  const viewerClosing = signal(false);
+  /** The photo's place and the black behind it, moved natively (see `viewerFrames`). */
+  const viewerMove = createMotion({});
+  const scrimMove = createMotion({});
+  /** The month panel, arriving as a played motion. */
+  const monthMove = createMotion({});
+  /** The album grid's scroll offset, so its lightbox can open out of its own tile. */
+  const albumScrollY = signal(0);
 
   let scrollRef: ScrollRef | null = null;
   /** The album grid's scroll, so a new album starts at its first row. */
   let albumScrollRef: ScrollRef | null = null;
-  const pendingPages = new Set<number>();
-  const segmentHeights = new Map<number, number>();
+  /** Pages on the wire, so one page is asked for once and can be cancelled. */
+  const pendingPages = new Map<number, AbortController>();
   let dragSection: TimelineSection | undefined;
-  /** Where the axis drag started: a release in the same place is a click on the year. */
-  let axisStartY = 0;
-  /** The last axis release moved: the press it sends afterwards is that drag's. */
-  let axisWasDrag = false;
+  /** The album's own month under an axis drag there. */
+  let albumDragSection: TimelineSection | undefined;
 
   const base = computed(() => props.client().baseUrl);
   const sid = computed(() => props.client().sessionId);
@@ -414,6 +496,37 @@ export function Library(props: {
   );
   const tileSize = computed(() => (gridWidth() - 2 * PAD - (columns() - 1) * GAP) / columns());
   const spans = computed(() => yearSpans(sections(), rows()));
+  /** The year the grid is looking at: the one the sticky bar names. */
+  const currentYear = computed(() => sections().find((section) => section.label === sticky())?.year ?? 0);
+  /**
+   * The open album's months. Its photos arrive a page at a time in `takentime desc`
+   * order (docs/api-probe.md §14), so a section starts where the month changes and
+   * its offset is the album's own item position — what the grid scrolls to.
+   */
+  const albumSections = computed(() =>
+    byDate(openAlbumSort()) ? sectionsOfItems(albumPhotos()) : [flatSection(albumPhotos().length)],
+  );
+  /**
+   * The album grid's own width and tiles. `gridWidth` is the middle alone — the axis
+   * beside it is a sibling, so its AXIS_WIDTH is already out of this number.
+   */
+  const albumWidth = computed(() => Math.max(240, gridWidth()));
+  const albumColumns = computed(() =>
+    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((albumWidth() - 2 * PAD + GAP) / (DENSITY_TILE[density()] + GAP)))),
+  );
+  const albumTile = computed(() => (albumWidth() - 2 * PAD - (albumColumns() - 1) * GAP) / albumColumns());
+  /**
+   * The album's rows are built in one effect, like the timeline's: a new column count
+   * or a new page gives a fresh array, and every row is drawn from that same array.
+   */
+  const albumRows = signal<TimelineRow[]>([]);
+  const albumStarts = signal<number[]>([]);
+  const albumContent = computed(() => contentHeightOf(albumRows(), albumTile()));
+  /** The axis's years, set with the rows: an empty grid is a set of empty spans. */
+  const albumSpans = signal<YearSpan[]>([]);
+  const albumCurrentYear = computed(
+    () => albumSections().find((section) => section.label === albumSticky())?.year ?? 0,
+  );
   const contentHeight = computed(() => {
     const all = rows();
     const begins = starts();
@@ -740,16 +853,6 @@ export function Library(props: {
   });
 
   /** The open album's grid, as wide as the timeline's: rows of loaded photos. */
-  const albumRows = computed(() => {
-    const list = albumPhotos();
-    const per = Math.max(1, columns());
-    const out: Array<Array<{ item: PhotoItem; index: number }>> = [];
-    for (let at = 0; at < list.length; at += per) {
-      out.push(list.slice(at, at + per).map((item, offset) => ({ item, index: at + offset })));
-    }
-    return out;
-  });
-
   /** One chip per active condition; each clears only its own. */
   const chips = computed(() => {
     const current = filter();
@@ -823,26 +926,32 @@ export function Library(props: {
   });
 
   /**
-   * Where the lightbox grows from: the tile's middle, in viewport coordinates, so the
-   * photo visibly comes out of the cell that was pressed (rule 3).
+   * Where the lightbox grows from and closes back into: the pressed tile's middle, in
+   * window coordinates, so the photo visibly comes out of the cell that was pressed
+   * (rule 3). The timeline and an album are two layouts, so each is measured with its
+   * own rows, tile size and scroll — one origin, both grids.
    */
   const viewerOrigin = computed(() => {
     const index = viewer();
     if (index === null) return null;
-    const all = rows();
+    const inAlbum = viewerScope() === "album";
+    const all = inAlbum ? albumRows() : rows();
+    const begins = inAlbum ? albumStarts() : starts();
+    const tile = inAlbum ? albumTile() : tileSize();
+    const scroll = inAlbum ? albumScrollY() : scrollY();
     const rowIndex = all.findIndex((row) => row.kind === "photos" && index >= row.from && index < row.from + row.count);
     if (rowIndex < 0) return null;
     const row = all[rowIndex];
     if (row.kind !== "photos") return null;
     const column = index - row.from;
-    const x = PAD + column * (tileSize() + GAP) + tileSize() / 2;
-    const y = (starts()[rowIndex] ?? 0) - scrollY() + tileSize() / 2;
-    const width = gridWidth();
-    const height = viewHeight() > 0 ? viewHeight() : 700;
+    const x = PAD + column * (tile + GAP) + tile / 2;
+    const y = (begins[rowIndex] ?? 0) - scroll + tile / 2;
+    const width = inAlbum ? albumWidth() : gridWidth();
+    const height = inAlbum ? (albumViewHeight() > 0 ? albumViewHeight() : 700) : viewHeight() > 0 ? viewHeight() : 700;
     return {
-      x: (x - width / 2) / Math.max(1, width),
-      y: (y - height / 2) / Math.max(1, height),
-      scale: Math.max(0.04, Math.min(0.6, tileSize() / Math.max(width, height))),
+      dx: x - width / 2,
+      dy: y - height / 2,
+      scale: Math.max(0.04, Math.min(0.6, tile / Math.max(width, height))),
     };
   });
 
@@ -862,11 +971,18 @@ export function Library(props: {
     list.push({ id: "density-small", title: "缩略图：小", run: () => setDensity("small") });
     list.push({ id: "density-medium", title: "缩略图：中", run: () => setDensity("medium") });
     list.push({ id: "density-large", title: "缩略图：大", run: () => setDensity("large") });
+    for (const option of SORT_OPTIONS) {
+      list.push({ id: `sort-${option.key}`, title: `排序：${option.label}`, run: () => chooseSort(option.key) });
+    }
     list.push({ id: "filter-camera", title: "按相机筛选", run: () => panel.set("camera") });
     list.push({ id: "filter-lens", title: "按镜头筛选", run: () => panel.set("lens") });
     list.push({ id: "filter-clear", title: "清空所有筛选", run: () => clearFilter() });
     list.push({ id: "open-selected", title: "打开选中的照片", hint: "Enter", run: () => openSelected() });
     list.push({ id: "reconnect", title: "重连 NAS", run: () => void refreshNow() });
+    list.push({ id: "folder", title: "文件夹", hint: "F", run: () => toggleFolderPanel() });
+    if (props.onSwitchAccount !== undefined) {
+      list.push({ id: "switch-account", title: "切换账号", run: () => props.onSwitchAccount?.() });
+    }
     list.push({ id: "settings", title: "设置（缓存、路径）", run: () => settingsOpen.set(true) });
     list.push({ id: "help", title: "快捷键清单", run: () => helpOpen.set(true) });
     return list;
@@ -890,20 +1006,35 @@ export function Library(props: {
     const keyword = keywordMode() ? filter().keyword.trim() : "";
     const first = pageOf(Math.max(0, from));
     const last = pageOf(Math.min(Math.max(0, total() - 1), Math.max(from, to)));
+    // A page three or more pages away from what the window wants is cancelled; a page
+    // already here stays in the cache, so scrolling back is instant.
+    for (const [page, controller] of pendingPages) {
+      if (page < first - 6 || page > last + 6) {
+        controller.abort();
+        pendingPages.delete(page);
+      }
+    }
     for (let page = first; page <= last; page++) {
       if (pages()[page] !== undefined || pendingPages.has(page)) continue;
-      pendingPages.add(page);
+      const controller = new AbortController();
+      pendingPages.set(page, controller);
       void (async () => {
+        const offset = page * pageSize();
+        const askedAt = Date.now();
+        perf(`page-start page=${page} offset=${offset}`);
         try {
           const items =
             keyword === ""
-              ? await props.client().page(page * pageSize(), pageSize(), queryOf(filter()))
-              : await props.client().searchPage(page * pageSize(), pageSize(), keyword);
+              ? await props.client().page(offset, pageSize(), queryOf(filter()), librarySort(), controller.signal)
+              : await props.client().searchPage(offset, pageSize(), keyword);
           pages.update((current) => ({ ...current, [page]: items }));
+          perf(`page-done page=${page} offset=${offset} ms=${Date.now() - askedAt} items=${items.length}`);
           if (page === 0) {
-            console.log(`[perf] first-page ${Date.now() - startedAt}ms rows=${items.length} total=${total()}`);
+            perf(`first-page ${Date.now() - startedAt}ms rows=${items.length} total=${total()}`);
           }
         } catch (error) {
+          // The window left this page: the cancellation is not a failure to show.
+          if (controller.signal.aborted) return;
           if (error instanceof SessionExpiredError) {
             props.onSessionExpired();
             return;
@@ -911,7 +1042,7 @@ export function Library(props: {
           errorText.set(messageOf(error));
           console.error(`[synphoneo] 加载失败: ${messageOf(error)}`);
         } finally {
-          pendingPages.delete(page);
+          if (pendingPages.get(page) === controller) pendingPages.delete(page);
         }
       })();
     }
@@ -948,11 +1079,16 @@ export function Library(props: {
       windowStart.set(row);
       scheduleSave();
     }
-    touchRow(row);
+    touchRow(row, false);
+    // The bar names the month of the first row under it. A header that has just
+    // gone behind the bar belongs to the photos above it, not to what is on screen.
+    const underSticky = all[rowAtOffset(starts(), event.offset.y + STICKY_HEIGHT)];
+    const namedUnder = sections()[underSticky?.section ?? 0];
+    if (namedUnder !== undefined) sticky.set(namedUnder.label);
 
-    // The next screenful, too: a fast fling should not show placeholders for long.
+    // Two screenfuls ahead, too: a fast fling should not show placeholders for long.
     const perRow = tileSize() + 8;
-    const ahead = Math.ceil(event.size.height / perRow);
+    const ahead = Math.ceil(event.size.height / perRow) * 2;
     touchRow(Math.min(all.length - 1, row + ahead), false);
   }
 
@@ -1010,46 +1146,207 @@ export function Library(props: {
     return Math.max(1, Math.floor((viewHeight() > 0 ? viewHeight() : 700) / (tileSize() + GAP)));
   }
 
-  /** Takes the timeline to a month's first photo, sticky bar and all. */
+  /**
+   * Takes the grid to a month's own header, one frame, no animation. The header sits
+   * right under the sticky bar, so the bar names it and its first photo row is the
+   * first one on screen. The first section clamps to 0, the last to the grid's end.
+   */
   function jumpToSection(key: string) {
     const all = rows();
     const sectionIndex = sections().findIndex((section) => section.key === key);
     if (sectionIndex < 0 || all.length === 0) return;
     const section = sections()[sectionIndex];
-    const target = firstPhotoRowOfSection(all, sectionIndex);
+    const header = headerRowOfSection(all, sectionIndex);
+    perf(`jump key=${section.key} offset=${section.offset} row=${header}`);
     sticky.set(section.label);
-    windowStart.set(target);
-    touchRow(target);
-    scrollRef?.scrollTo({ y: starts()[target] ?? 0, animated: false });
+    windowStart.set(header);
+    touchRow(header, false);
+    // The month's own page and the next one, in parallel: the jump does not wait for a
+    // page to arrive before it asks for the photos that follow it.
+    ensureItems(section.offset, section.offset + pageSize() * 2 - 1);
+    scrollRef?.scrollTo({ y: sectionTop(all, starts(), sectionIndex, STICKY_HEIGHT), animated: false });
     selected.set(Math.max(0, section.offset));
     scheduleSave();
   }
 
-  /** `2026-11` typed anywhere: the month, or a plain sentence why not (rule 9). */
-  function jumpToMonth(text: string): boolean {
-    const jump = parseMonth(text);
-    if (jump === null) {
-      showToast("月份写成 2026-11 或 2026 就行");
-      return false;
-    }
-    const list = sections();
-    const section =
-      jump.month === 0
-        ? list.find((entry) => entry.year === jump.year)
-        : list.find((entry) => entry.year === jump.year && entry.month === jump.month);
-    if (section === undefined) {
-      showToast(`这里没有 ${jumpLabel(jump)} 的照片`);
-      return false;
-    }
-    jumpToSection(section.key);
+  /** The month the grid is on now: what "上方/下方" counts from. */
+  const monthHere = computed(() => {
+    if (albumOpen() !== null) return albumSections().find((section) => section.label === albumSticky())?.key ?? "";
+    return sections().find((section) => section.label === sticky())?.key ?? "";
+  });
+
+  /**
+   * The list under the month box. An album reads forward only when the jump is taken,
+   * so a month it has not read yet is offered as the month asked for: the golden
+   * answer is read then, never a neighbour of the pages that happen to be loaded.
+   */
+  const monthList = computed(() => {
+    const chapters = albumOpen() !== null ? albumSections() : sections();
+    const list = monthChoices(monthDraft(), chapters, monthHere());
+    if (albumOpen() === null || list.rows.length > 0) return list;
+    if (list.query.kind !== "month" && list.query.kind !== "year") return list;
+    if (albumPhotos().length >= albumTotal()) return list;
+    const year = list.query.year;
+    const month = list.query.kind === "month" ? list.query.month : 0;
+    const here = chapters.find((section) => section.key === monthHere());
+    const distance = here === undefined ? 0 : year * 12 + (month === 0 ? 1 : month) - (here.year * 12 + here.month);
+    // The grid runs newest first: a later month is above the one in view.
+    const away = distance === 0 ? "就是这里" : distance > 0 ? `上方 ${distance} 个月` : `下方 ${-distance} 个月`;
+    return {
+      query: list.query,
+      rows: [
+        {
+          key: month === 0 ? `${year}-year` : `${year}-${month}`,
+          year,
+          month,
+          label: jumpLabel({ year, month }),
+          count: -1,
+          distance,
+          detail: `读取相册后显示张数 · ${away}`,
+        },
+      ],
+    };
+  });
+
+  /** The list is drawn only while it has a month to name. */
+  const monthListShown = computed(() => monthOpen() && monthList().rows.length > 0);
+
+  // Typing a month asks for that month's page while the keys are still going: Enter
+  // lands on photos that are already here (or already on their way), not on a request
+  // that starts at the moment of the press. The next page comes with it.
+  let prefetchedMonth = "";
+  effect(() => {
+    if (!monthOpen() || albumOpen() !== null) return;
+    // A letter or two is not a month yet; asking for the top month on every keystroke
+    // would be a request nobody asked for.
+    if (monthDraft().trim().length < 4) return;
+    const row = monthList().rows[0];
+    if (row === undefined) return;
+    const section = sections().find((entry) => entry.key === row.key);
+    if (section === undefined) return;
+    const key = `${section.key}:${section.offset}:${pageSize()}`;
+    if (key === prefetchedMonth) return;
+    prefetchedMonth = key;
+    ensureItems(section.offset, section.offset + pageSize() * 2 - 1);
+  });
+
+  // The list drops out of the field it belongs to when it opens (rule 3). Rows that
+  // change as the text changes do not re-play it: a list that moved on every
+  // keystroke would read as a fault, not as motion.
+  let monthWasShown = false;
+  effect(() => {
+    const shown = monthListShown();
+    if (shown === monthWasShown) return;
+    monthWasShown = shown;
+    if (!shown) return;
+    monthMove.stop();
+    monthMove.opacity.set(0);
+    monthMove.translateY.set(-ENTER_OFFSET);
+    void monthMove.play(enterFrames(-ENTER_OFFSET));
+  });
+
+  /** The row Enter takes: the highlighted one, else the first. */
+  function pickedMonth(): MonthChoice | undefined {
+    const rows = monthList().rows;
+    if (rows.length === 0) return undefined;
+    return rows[Math.min(Math.max(monthChoice(), 0), rows.length - 1)];
+  }
+
+  /** Puts the list away and empties the box, so the next jump needs no delete. */
+  function closeMonth() {
+    monthOpen.set(false);
+    monthChoice.set(-1);
     monthDraft.set("");
-    showToast(`已跳到 ${jumpLabel(jump)}`);
-    return true;
+  }
+
+  /**
+   * Up/Down walk the list from the row Enter would take now (the first, while nothing
+   * is highlighted), wrapping at both ends. So the first press of Down visibly moves.
+   */
+  function moveMonthChoice(delta: number) {
+    const rows = monthList().rows;
+    if (rows.length === 0) return;
+    const at = monthChoice() < 0 ? 0 : monthChoice();
+    monthChoice.set(delta > 0 ? (at + 1) % rows.length : (at - 1 + rows.length) % rows.length);
+  }
+
+  /** Goes to the month a row names: the grid's section, or the album's pages. */
+  function jumpToMonth(choice: MonthChoice) {
+    if (albumOpen() !== null) {
+      const section = choice.count < 0 ? undefined : albumSections().find((entry) => entry.key === choice.key);
+      if (section !== undefined) {
+        scrollAlbumToSection(section);
+        showToast(`已跳到 ${section.label}`);
+        return;
+      }
+      void jumpAlbumToMonth({ year: choice.year, month: choice.month }, choice.label);
+      return;
+    }
+    const section = sections().find((entry) => entry.key === choice.key);
+    if (section !== undefined) {
+      jumpToSection(section.key);
+      showToast(`已跳到 ${section.label}`);
+    }
+  }
+
+  /** Enter: the highlighted row, else the first; text that is no month says how to write one. */
+  function submitMonth() {
+    const choice = pickedMonth();
+    if (choice === undefined) {
+      if (monthDraft().trim() === "") return;
+      showToast("写成 2025-11 或 2026");
+      return;
+    }
+    jumpToMonth(choice);
+    closeMonth();
+  }
+
+  /**
+   * The lightbox goes back into the tile it came from before it goes away (rule 3),
+   * so the grid is found exactly where it was left. A close already under way
+   * finishes at once; with the system's animations off it never starts.
+   */
+  function closeViewer() {
+    if (viewer() === null) return;
+    if (viewerClosing()) {
+      viewerClosing.set(false);
+      viewer.set(null);
+      return;
+    }
+    if (viewerOrigin() === null) {
+      viewer.set(null);
+      return;
+    }
+    // Played, like the open, so the frame after the press is already the move: a
+    // transition here showed two frames of black before the grid came back.
+    viewerClosing.set(true);
+    viewerMove.stop();
+    scrimMove.stop();
+    void viewerMove.play(viewerFrames(viewerOrigin(), true));
+    void scrimMove.play(scrimFrames(true));
+    // One frame after the move has landed, not on the frame it lands: the photo is
+    // already out of sight by then, and the window is gone before it can flicker.
+    afterMotion(
+      "viewer",
+      () => {
+        // A newer photo, or a close that was finished by hand, is not this one's.
+        if (!viewerClosing()) return;
+        viewerClosing.set(false);
+        viewer.set(null);
+      },
+      FRAME_MS,
+    );
+  }
+
+  /** A close that is not an arrival anywhere: a new album, a new place, a new session. */
+  function shutViewer() {
+    viewerClosing.set(false);
+    viewer.set(null);
   }
 
   function step(delta: number) {
     const index = viewer();
-    if (index === null) return;
+    if (index === null || viewerClosing()) return;
     const next = index + delta;
     if (next < 0 || next >= viewerTotal()) return;
     viewer.set(next);
@@ -1192,6 +1489,18 @@ export function Library(props: {
     if (source === undefined) return thumbUrl(base(), sid(), item, size);
     thumbTick();
     return source.url(item, size);
+  }
+
+  /**
+   * How a tile's thumbnail stands, for the tile to draw the same fact the viewer
+   * will: a photo that will not load says so at once, instead of waiting for a
+   * placeholder to turn into one in a minute.
+   */
+  function thumbState(item: PhotoItem, size: ThumbSize): ThumbState {
+    const source = props.thumbs;
+    if (source === undefined) return "ready";
+    thumbTick();
+    return source.state(item, size);
   }
 
   /** Every loaded photo in these rows, in grid order. */
@@ -1340,6 +1649,15 @@ export function Library(props: {
           { key: "search", year: 0, month: 0, count, label: "搜索结果", offset: 0, unknown: false },
         ]);
         sticky.set("搜索结果");
+      } else if (!byDate(librarySort())) {
+        // A file-name order has no months to report and no buckets to ask for: the
+        // count stands alone and the grid is one run.
+        const count = await client.count(query);
+        if (seq !== filterSeq) return;
+        total.set(count);
+        applyFlat(count);
+        firstLoadPending = false;
+        console.log(`[filter] done count=${count} order=${librarySort()} ms=${Date.now() - beganAt}`);
       } else {
         // The months are what a cold NAS is slow at (7.5 s on 2026-12-08): the first
         // page is already on its way (above), and the grid draws it while this waits.
@@ -1440,12 +1758,20 @@ export function Library(props: {
     // so this is not a reason to write nothing.
     const anchor = all.length === 0 ? { year: 0, month: 0, itemIndex: 0 } : itemAtRow(all, sections(), windowStart());
     const where = place();
+    const openAlbumId = albumOpen();
     void store.save({
       version: 2,
       view: where.kind === "albums" ? "albums" : "timeline",
       place: where,
       facetSort: facetSort(),
       density: density(),
+      sort: librarySort(),
+      albumSorts: albumSorts(),
+      // Which album's grid was open, and where: a start (or a re-login) comes back
+      // to that album at that place, not to the chooser at the top.
+      ...(where.kind === "albums" && openAlbumId !== null
+        ? { albumId: openAlbumId, albumScroll: albumScrollY() }
+        : {}),
       filter: {
         ...filter(),
         // Kept in the old spelling too, so a file written here still reads in a build
@@ -1467,6 +1793,39 @@ export function Library(props: {
       saveTimer = undefined;
       saveViewNow();
     }, 400);
+  }
+
+  /**
+   * A new order for the grid in front. An album keeps its own (saved with the view),
+   * the library keeps another, and each starts again from its first page.
+   */
+  function chooseSort(next: SortKey) {
+    sortMenuOpen.set(false);
+    const album = albumOpen();
+    if (place().kind === "albums" && album !== null) {
+      if (openAlbumSort() === next) return;
+      albumSorts.update((current) => ({ ...current, [String(album)]: next }));
+      scheduleSave();
+      void restartAlbum();
+      return;
+    }
+    if (librarySort() === next) return;
+    librarySort.set(next);
+    scheduleSave();
+    void reload(filter());
+  }
+
+  /** An album whose order changed starts again from its first page. */
+  async function restartAlbum() {
+    if (albumOpen() === null) return;
+    albumPhotos.set([]);
+    albumPhotosError.set("");
+    albumSticky.set("");
+    albumAxisPreview.set("");
+    pendingAlbumJump.set(null);
+    albumRequest += 1;
+    albumScrollRef?.scrollTo({ y: 0, animated: false });
+    await loadAlbumPhotos(0);
   }
 
   /** Density keeps the first visible photo at the top, within a row. */
@@ -1520,9 +1879,21 @@ export function Library(props: {
     viewerImageError.set("");
     infoOpen.set(false);
     const nowOpen = index !== null;
+    // A photo that opens cancels a close under way: the newest action wins.
+    if (nowOpen) viewerClosing.set(false);
     if (nowOpen && !wasOpen) {
-      viewerEntering.set(true);
-      setTimeout(() => viewerEntering.set(false), 24);
+      // Played, not transitioned: the frame the layer mounts is already the move
+      // (the values are put at the tile first, so that frame is the tile's).
+      const origin = viewerOrigin();
+      viewerMove.stop();
+      scrimMove.stop();
+      viewerMove.opacity.set(VIEWER_FROM_OPACITY);
+      viewerMove.translateX.set(origin?.dx ?? 0);
+      viewerMove.translateY.set(origin?.dy ?? 0);
+      viewerMove.scale.set(origin?.scale ?? 1);
+      scrimMove.opacity.set(SCRIM_FROM_OPACITY);
+      void viewerMove.play(viewerFrames(origin, false));
+      void scrimMove.play(scrimFrames(false));
     }
     wasOpen = nowOpen;
   });
@@ -1837,6 +2208,15 @@ export function Library(props: {
     if (first !== undefined) sticky.set(first.label);
   }
 
+  /**
+   * A sort that is not by date has no months: one run of photos, no header row, no
+   * sticky bar and no axis (`flatSection` names no year).
+   */
+  function applyFlat(count: number) {
+    sections.set([flatSection(count)]);
+    sticky.set("");
+  }
+
   effect(() => {
     props.epoch();
     sections.set([]);
@@ -1845,7 +2225,7 @@ export function Library(props: {
     pages.set({});
     total.set(0);
     sticky.set("");
-    viewer.set(null);
+    shutViewer();
     firstThumbAt.set(0);
     windowStart.set(0);
     filter.set(NO_FILTER);
@@ -1865,11 +2245,13 @@ export function Library(props: {
     albums.set([]);
     albumsLoaded.set(false);
     albumError.set("");
-    albumWebError.set("");
     albumPhotos.set([]);
     albumTotal.set(0);
     albumPhotosError.set("");
+    albumSticky.set("");
+    albumAxisPreview.set("");
     albumRequest += 1;
+    albumRestoreTo.set(0);
     viewerScope.set("timeline");
     facetCachedAt.set(0);
     facetSort.set("count");
@@ -1884,8 +2266,10 @@ export function Library(props: {
     facetCounts.set({});
     facetError.set("");
     countingFacets.clear();
-    void loadFacets();
-    void loadPickerOptions();
+    // After this effect, not inside it: this reads the state the lines above write,
+    // and a read of one's own write would run this whole reset again. The facets go
+    // with the view (`bootstrap`), because the remembered camera narrows them.
+    setTimeout(() => void loadPickerOptions(), 0);
     void bootstrap();
   });
 
@@ -1896,6 +2280,8 @@ export function Library(props: {
     const first = pages()[0];
     if (!firstLoadPending || provisionalPainted || first === undefined || first.length === 0) return;
     if (keywordMode() || sections().length > 0) return;
+    // Only a date order has months to group: a file-name page is not a month range.
+    if (!byDate(librarySort())) return;
     const buckets = bucketsOfItems(first);
     if (buckets.length === 0) return;
     provisionalPainted = true;
@@ -1904,11 +2290,20 @@ export function Library(props: {
     console.log(`[perf] provisional ${Date.now() - startedAt}ms items=${first.length} months=${buckets.length}`);
   });
 
-  /** First load: come back to the last view when there is one, else to the top. */
+  /**
+   * First load: come back to the last view when there is one, else to the top. One
+   * run per start: the reset above can repeat itself, and a second bootstrap would
+   * ask for the album and the first page again, cancelling what is already on its way.
+   */
+  let bootedAt = -1;
   async function bootstrap() {
+    const at = props.epoch();
+    if (bootedAt === at) return;
+    bootedAt = at;
     const remembered = await props.remember?.load();
     if (remembered === null || remembered === undefined) {
       await reload(NO_FILTER);
+      void loadFacets();
       return;
     }
     density.set(remembered.density);
@@ -1921,18 +2316,34 @@ export function Library(props: {
           : remembered.view === "albums"
             ? { kind: "albums" }
             : { kind: "timeline" };
+    // The album's own grid is not a place to land on before its rows exist, so the
+    // chooser is what shows; `openAlbumAt` below moves to the album.
     const landing: Place = saved.kind === "albums" ? { kind: "albums" } : saved;
     place.set(landing);
     facetSort.set(remembered.facetSort);
+    librarySort.set(remembered.sort ?? DEFAULT_SORT);
+    albumSorts.set(remembered.albumSorts ?? {});
     folderPath.set(landing.kind === "folder" ? landing.path : "");
     // A restart inside a folder opens the tree down to it, so the panel is ready.
     if (landing.kind === "folder" && landing.path !== "") void seedTree();
     keywordDraft.set(remembered.filter.keyword);
     pendingRestore = remembered;
-    // A remembered camera narrows the lens options again.
-    if (remembered.filter.cameraId !== undefined) void loadFacets(remembered.filter.cameraId);
+    // The names come first (a chip names its camera and its type), then a remembered
+    // camera narrows the lenses — one after the other, so neither overwrites the other.
+    void (async () => {
+      await loadFacets();
+      if (remembered.filter.cameraId !== undefined) await loadFacets(remembered.filter.cameraId);
+    })();
     await reload(remembered.filter);
-    if (landing.kind === "albums") void loadAlbums();
+    if (saved.kind === "albums") {
+      // The chooser first, then the album that was open, at the scroll it had.
+      const albumId = saved.albumId;
+      const albumScroll = remembered.albumScroll ?? 0;
+      void (async () => {
+        await loadAlbums();
+        if (albumId !== undefined) await openAlbumAt(albumId, albumScroll);
+      })();
+    }
   }
 
   /** Folder and tag names for the bar; both are cheap and only needed once. */
@@ -2077,20 +2488,67 @@ export function Library(props: {
    * counted it), the photos from `Browse.Item list` with a scalar `album_id` — the
    * request docs/api-probe.md §14 records, and the only spelling this DSM honours.
    */
-  async function openAlbumAt(id: number) {
+  async function openAlbumAt(id: number, restoreScroll = 0) {
     const album = albums().find((entry) => entry.id === id);
     // The album place says whose list this is; the filter stays on screen untouched.
     place.set({ kind: "albums", albumId: id, name: album?.name ?? "" });
     albumPhotos.set([]);
     albumPhotosError.set("");
+    albumSticky.set("");
+    albumAxisPreview.set("");
+    pendingAlbumJump.set(null);
     albumTotal.set(album?.itemCount ?? 0);
     // A page still on the wire belongs to the album that was open before.
     albumRequest += 1;
     viewerScope.set("timeline");
-    viewer.set(null);
+    shutViewer();
+    albumScrollY.set(0);
     albumScrollRef?.scrollTo({ y: 0, animated: false });
+    // A remembered place waits for its rows (the effect below); a pressed album starts
+    // at the top.
+    albumRestoreTo.set(restoreScroll);
     await loadAlbumPhotos(0);
   }
+
+  /**
+   * A remembered album scroll: it waits until the rows reach it, asks for the next page
+   * while they do not, then goes there without animation — the grid is arriving, not
+   * moving. Nothing happens for an album opened by a press (its scroll starts at 0).
+   */
+  effect(() => {
+    // The tick re-runs this while the grid's scroll view is one frame behind.
+    albumRestoreTick();
+    const want = albumRestoreTo();
+    if (want <= 0) return;
+    if (albumOpen() === null) {
+      albumRestoreTo.set(0);
+      albumRestoreTries = 0;
+      return;
+    }
+    if (albumRows().length === 0) return;
+    const viewport = albumViewHeight() > 0 ? albumViewHeight() : 600;
+    if (albumContent() < want + viewport && albumPhotos().length < albumTotal()) {
+      void loadAlbumPhotos(albumPhotos().length);
+      return;
+    }
+    const node = albumScrollRef;
+    if (node === null) {
+      // The place is kept, not dropped: the grid is drawn a frame later, and this
+      // effect runs once more when it is.
+      if (albumRestoreTries >= 10) {
+        albumRestoreTo.set(0);
+        albumRestoreTries = 0;
+        return;
+      }
+      albumRestoreTries += 1;
+      setTimeout(() => albumRestoreTick.update((n) => n + 1), FRAME_MS);
+      return;
+    }
+    albumRestoreTo.set(0);
+    albumRestoreTries = 0;
+    albumScrollY.set(want);
+    node.scrollTo({ y: want, animated: false });
+  });
 
   /**
    * Opens the lightbox on the album photo with this `unit_id`, wherever it sits in
@@ -2118,18 +2576,18 @@ export function Library(props: {
     const request = ++albumRequest;
     let more = false;
     try {
-      const page = await props.client().albumPage(album, offset, pageSize());
+      const page = await props.client().albumPage(album, offset, pageSize(), openAlbumSort());
       if (request !== albumRequest) return;
       albumPhotos.update((list) => [...list, ...page]);
       if (page.length > 0) props.thumbs?.want(page, "m", 0);
       // A short page is the album's end, whatever the row's count said.
       if (page.length < pageSize()) albumTotal.set(albumPhotos().length);
       // A window taller than one page would otherwise sit on empty space.
-      const rowsNow = Math.ceil(albumPhotos().length / Math.max(1, columns()));
+      const rowsNow = Math.ceil(albumPhotos().length / Math.max(1, albumColumns()));
       more =
         page.length > 0 &&
         albumPhotos().length < albumTotal() &&
-        rowsNow * (tileSize() + GAP) < (viewHeight() > 0 ? viewHeight() : 600);
+        rowsNow * (albumTile() + GAP) + HEADER_HEIGHT < (albumViewHeight() > 0 ? albumViewHeight() : 600);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
@@ -2146,24 +2604,160 @@ export function Library(props: {
     }
   }
 
-  /** The album grid asks for the next page before its last row is reached. */
+  // An album's rows: rebuilt when its months or its column count change, and the top
+  // month named when the shape moves under it.
+  let albumBuiltColumns = -1;
+  effect(() => {
+    const list = albumSections();
+    const cols = albumColumns();
+    const nextRows = buildRows(list, cols);
+    albumRows.set(nextRows);
+    albumStarts.set(rowStarts(nextRows, albumTile()));
+    albumSpans.set(yearSpans(list, nextRows));
+    if (list.length === 0) return;
+    const reshaped = albumBuiltColumns !== -1 && albumBuiltColumns !== cols;
+    albumBuiltColumns = cols;
+    if (reshaped) {
+      albumScrollRef?.scrollTo({ y: 0, animated: false });
+      albumSticky.set(list[0].label);
+      return;
+    }
+    if (albumSticky() === "") albumSticky.set(list[0].label);
+  });
+
+  /**
+   * The album grid's scroll: the month on top, and the next page before its last
+   * row is reached. Its rows carry header rows too, so the model's own starts decide
+   * both — the same maths the timeline uses.
+   */
   function onAlbumScroll(event: { offset: { y: number }; size: { height: number } }) {
-    if (albumPhotos().length >= albumTotal()) return;
-    const rowsCount = Math.ceil(albumPhotos().length / Math.max(1, columns()));
-    const content = rowsCount * (tileSize() + GAP) + 2 * PAD;
-    if (event.offset.y + event.size.height < content - tileSize() * 2) return;
-    void loadAlbumPhotos(albumPhotos().length);
+    if (event.size.height > 0 && event.size.height !== albumViewHeight()) albumViewHeight.set(event.size.height);
+    albumScrollY.set(event.offset.y);
+    const all = albumRows();
+    if (all.length === 0) return;
+    // The same rule as the timeline: the name is the month of the first row under
+    // the bar, so a header never names photos that belong to another month.
+    const under = rowAtOffset(albumStarts(), event.offset.y + STICKY_HEIGHT);
+    const section = albumSections()[all[under]?.section ?? 0];
+    if (section !== undefined && section.label !== albumSticky()) albumSticky.set(section.label);
+    // A couple of rows before the end: the next page is already on its way when the
+    // last row comes into view.
+    const viewport = albumViewHeight() > 0 ? albumViewHeight() : 600;
+    const nearEnd = event.offset.y + viewport >= albumContent() - (albumTile() + GAP) * 2;
+    if (albumPhotos().length < albumTotal() && nearEnd) {
+      void loadAlbumPhotos(albumPhotos().length);
+    }
   }
 
-  /** The way into an album this build cannot list: the NAS's own web UI. */
-  async function openAlbumWeb() {
-    albumWebError.set("");
-    try {
-      const result = await openUrl(`${base()}/photo/`);
-      if (!result.opened) albumWebError.set("打不开 NAS 网页版：系统里没有能打开它的应用");
-    } catch (error) {
-      albumWebError.set(`打不开 NAS 网页版：${messageOf(error)}`);
+  /**
+   * The open album's grid, as soon as it has something to show: its first page, its
+   * failure, or nothing at all because the album is empty. Until then the list stays.
+   * The grid used to fade in while its page was still on the wire, so the arrival
+   * landed on an empty surface and the photos came after it: `progress` in the take
+   * read 0.027 then 0.011 — an entrance going backwards (docs/motion/README.md).
+   */
+  const albumDetailReady = computed(() => {
+    if (albumOpen() === null) return false;
+    if (albumPhotos().length > 0 || albumPhotosError() !== "") return true;
+    return !albumPhotosBusy();
+  });
+
+  // Coming back to the list is a placement, not an arrival: the list has been mounted
+  // all along (so its scroll and its cards are where they were) and a page, list or
+  // grid that is drawn over a page of the same colour cannot fade in — the take showed
+  // a dim, half-drawn grid for 50 ms and then a fade with no surface in it. Both ways
+  // across are now the same: whatever is shown is placed whole, with its content.
+  /**
+   * A month to land on. A page that just arrived is drawn on the next pass, and a
+   * scroll sent before that pass is clamped to the old, shorter grid — so the jump
+   * waits for the rows it names, the same way a remembered view does.
+   */
+  const pendingAlbumJump = signal<string | null>(null);
+  /** Where a remembered album grid has to go, once its rows are there (0: nowhere). */
+  const albumRestoreTo = signal(0);
+  /** How many frames the restore has waited for the grid's scroll view. */
+  let albumRestoreTries = 0;
+  /** Bumped while a restored album scroll waits for the grid to be drawn. */
+  const albumRestoreTick = signal(0);
+
+  /** The album's header for a month, right under the sticky bar. */
+  function scrollAlbumToSection(section: TimelineSection) {
+    albumSticky.set(section.label);
+    pendingAlbumJump.set(section.key);
+  }
+
+  // A month jump lands once its rows are drawn, and in one frame: the offset is the
+  // header's own top less the bar, the same sum the drawn rows are laid out with.
+  effect(() => {
+    const key = pendingAlbumJump();
+    if (key === null) return;
+    const index = albumSections().findIndex((entry) => entry.key === key);
+    if (index < 0) return;
+    pendingAlbumJump.set(null);
+    const y = sectionTop(albumRows(), albumStarts(), index, STICKY_HEIGHT);
+    albumScrollRef?.scrollTo({ y, animated: false });
+    albumSticky.set(albumSections()[index].label);
+  });
+
+  /** The month under an axis drag in an album, from the pointer's place down it. */
+  function previewAlbumRatio(ratio: number) {
+    const section = sectionAtRatio(albumSections(), albumSpans(), ratio);
+    if (section === undefined) return;
+    albumDragSection = section;
+    albumAxisPreview.set(section.label);
+  }
+
+  function commitAlbumAxis() {
+    const section = albumDragSection;
+    if (section === undefined) return;
+    scrollAlbumToSection(section);
+  }
+
+  /** A year on an album's axis: go to its first photo. An album cannot narrow itself. */
+  function jumpAlbumToYear(year: number) {
+    const section = albumSections().find((entry) => entry.year === year);
+    if (section !== undefined) scrollAlbumToSection(section);
+  }
+
+  /**
+   * Reads the album forward until `done` says yes, a page at a time.
+   *
+   * An album is `takentime desc` and takes no filter the NAS honours (api-probe.md
+   * §15), so a month has no offset to ask for: the pages in front of it are read and
+   * the grid keeps drawing while they come in. Nothing waits on this, and a page
+   * that does not arrive ends the walk instead of holding the window.
+   */
+  async function readAlbumUntil(done: () => boolean): Promise<boolean> {
+    const limit = Math.ceil(Math.max(albumTotal(), 1) / Math.max(1, pageSize())) + 2;
+    for (let step = 0; step < limit; step++) {
+      if (done()) return true;
+      if (albumPhotos().length >= albumTotal()) return done();
+      const before = albumPhotos().length;
+      await loadAlbumPhotos(before);
+      if (albumPhotos().length === before && !albumPhotosBusy()) return done();
     }
+    return done();
+  }
+
+  /** A typed month inside an album: read forward to it, then go there. */
+  async function jumpAlbumToMonth(jump: { year: number; month: number }, asked = jumpLabel(jump)): Promise<void> {
+    const wanted = (section: TimelineSection) =>
+      jump.month === 0
+        ? section.year === jump.year
+        : section.year === jump.year && section.month === jump.month;
+    const found = await readAlbumUntil(() => albumSections().some(wanted));
+    const section = found ? albumSections().find(wanted) : undefined;
+    if (section !== undefined) {
+      scrollAlbumToSection(section);
+      showToast(`已跳到 ${section.label}`);
+      return;
+    }
+    // The album has no photo that month: the same rule as the list (rule 9), the
+    // nearest month that does, and nothing is said about the one that does not.
+    const nearest = nearestMonth(albumSections(), jump.year, jump.month);
+    if (nearest === undefined) return;
+    scrollAlbumToSection(nearest);
+    showToast(`已跳到 ${nearest.label}`);
   }
 
   /**
@@ -2310,6 +2904,10 @@ export function Library(props: {
         pageup: () => moveSelection(0, -rowsPerScreen()),
         pagedown: () => moveSelection(0, rowsPerScreen()),
         "/": () => keywordInput?.focus(),
+        // The month box and the refresh sit on a key of their own: every step of the
+        // way in — jump, open, retry — is one key from the grid (rule 4).
+        m: () => monthInput?.focus(),
+        r: () => void refreshNow(),
         f: () => toggleFolderPanel(),
       },
       { when: "notEditing" },
@@ -2322,14 +2920,19 @@ export function Library(props: {
     keymap.bind(
       {
         escape: () => {
+          // The toolbar's menu hangs over the grid: Esc takes it first of all.
+          if (moreOpen()) return moreOpen.set(false);
+          // An open month list is the nearest thing: Esc puts it away, box emptied.
+          if (monthOpen()) return closeMonth();
           // The path's list hangs over the grid: Esc takes it first of all.
+          if (sortMenuOpen()) return sortMenuOpen.set(false);
           if (pathOpen()) return closePath();
           // The folder overlay sits over the grid, so Esc takes it away first.
           if (panel() === "folder") return panel.set("none");
           if (paletteOpen()) return paletteOpen.set(false);
           if (settingsOpen()) return settingsOpen.set(false);
           if (helpOpen()) return helpOpen.set(false);
-          if (open()) return viewer.set(null);
+          if (open()) return closeViewer();
           if (albumOpen() !== null) return place.set({ kind: "albums" });
           if (panel() !== "none") return panel.set("none");
         },
@@ -2340,6 +2943,22 @@ export function Library(props: {
       { when: "always" },
     ),
   );
+
+  // The month list takes the arrows and Enter while it is open, and Enter goes to the
+  // row it highlights or to the first one. The box itself keeps the focus, so a
+  // second jump is typed straight away; Esc puts the list (and the text) away.
+  effect(() => {
+    if (!monthOpen()) return;
+    return keymap.bind(
+      {
+        down: () => moveMonthChoice(1),
+        up: () => moveMonthChoice(-1),
+        enter: () => submitMonth(),
+        escape: () => closeMonth(),
+      },
+      { when: "always", overFocused: true },
+    );
+  });
 
   // The path's list takes the arrows and Enter while it is open; Esc is above.
   effect(() => {
@@ -2365,10 +2984,14 @@ export function Library(props: {
       <View
         testID="main-toolbar"
         class="flex-row items-center"
+        onLayout={(event) => {
+          const width = event.bounds.size.width;
+          if (width > 0 && width !== toolbarWidth()) toolbarWidth.set(width);
+        }}
         style={{ paddingHorizontal: PAD, paddingVertical: 10, gap: 10, position: "relative", zIndex: 42 }}
       >
         {/* The place, as one line of text in the toolbar: it costs no row of its own. */}
-        <View style={{ position: "relative", flexShrink: 1, maxWidth: 420 }}>
+        <View style={{ position: "relative", flexShrink: 1, maxWidth: tight() ? 180 : compact() ? 260 : 320 }}>
           <View testID="place-path" style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
             <If when={canGoUp()}>
               <IconButton testID="path-up" label="上一级" icon={ChevronLeft} tone="muted" onPress={() => goUp()} />
@@ -2473,14 +3096,19 @@ export function Library(props: {
             </View>
           </If>
         </View>
-        <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
-          {countLabel()}
-        </Text>
+        <If when={!tight()}>
+          <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
+            {countLabel()}
+          </Text>
+        </If>
         {/* The search takes the free width; an album has no search, so it is not drawn. */}
         <View
           testID={searchFocused() ? "search-focused" : "search-field"}
           style={{
             flex: 1,
+            // The path gives up its width first: a search box too narrow to read is no
+            // search box at all.
+            minWidth: tight() ? 100 : 132,
             display: place().kind === "albums" ? "none" : "flex",
             flexDirection: "row",
             alignItems: "center",
@@ -2509,28 +3137,121 @@ export function Library(props: {
               style={{ flex: 1, width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
             />
           </View>
-        <If when={errorText() !== ""}>
-          <View testID="offline-banner" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text class="text-destructive" style={type("muted", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
-              离线：{errorText()}
-            </Text>
-            <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
-              重连
-            </Button>
-          </View>
-        </If>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        {/* A month jump reads pages forward in date order: under any other order it
+            cannot work, so it is not offered (rule 2). */}
+        <If when={byDate(currentSort())}>
+        {/* Its key is on the control, as the path's and the close button's are. */}
+        <View
+          style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+          tooltip={
+            <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+              <Text style={{ color: colors.background, fontSize: 12 }}>跳到月份 (M)</Text>
+            </Tooltip>
+          }
+        >
           <Glyph icon={Search} tone="muted" />
-          <Input
-            testID="month-jump"
-            value={monthDraft()}
-            placeholder="跳到 2026-11"
-            submitBehavior="submit"
-            onChange={(event) => monthDraft.set(event.value)}
-            onSubmit={() => jumpToMonth(monthDraft())}
-            style={{ width: 116, fontFamily: FONT_SANS, fontSize: 13 }}
-          />
+          {/* The box takes the month in any shape a person writes it, and the list
+              under it says which months that is and where Enter will land, before
+              it lands: 2024-3, 2024/3, 2024年3月, 2403, 3/2024, 3, or a year. */}
+          <View style={{ position: "relative" }}>
+            <Input
+              testID="month-jump"
+              ref={(node) => {
+                monthInput = node;
+              }}
+              accessibilityLabel="跳到月份 (M)"
+              value={monthDraft()}
+              placeholder="跳到 2026-11"
+              submitBehavior="submit"
+              autoCapitalize="none"
+              autoCorrect={false}
+              onChange={(event) => {
+                monthDraft.set(event.value);
+                monthChoice.set(-1);
+                monthOpen.set(event.value.trim() !== "");
+              }}
+              onSubmit={() => submitMonth()}
+              // The hint is secondary text, so it takes the same colour as every other
+              // secondary label (`faint` was 3.5:1 on the dark bar: too dim to read).
+              style={{
+                width: 116,
+                fontFamily: FONT_SANS,
+                fontSize: 13,
+                color: colors.mutedForeground,
+                placeholderColor: colors.mutedForeground,
+              }}
+            />
+            <If when={monthListShown()}>
+              <View
+                testID="month-list"
+                class="bg-background border-border"
+                style={{
+                  position: "absolute",
+                  top: "100%",
+                  left: 0,
+                  marginTop: 6,
+                  width: 300,
+                  zIndex: 46,
+                  borderWidth: 1,
+                  borderRadius: 8,
+                  padding: 4,
+                  gap: 1,
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                  ...monthMove.style,
+                }}
+              >
+                {monthList().rows.map((row, index) => {
+                  // The first row is what Enter takes until an arrow moves the choice.
+                  const active = index === (monthChoice() < 0 ? 0 : monthChoice());
+                  return (
+                    <Pressable
+                      testID={`month-choice-${index}`}
+                      onPress={() => {
+                        jumpToMonth(row);
+                        closeMonth();
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "baseline",
+                        gap: 6,
+                        paddingHorizontal: 8,
+                        paddingVertical: 5,
+                        borderRadius: 6,
+                        backgroundColor: active ? colors.muted : "transparent",
+                      }}
+                    >
+                      <Text
+                        class="text-foreground"
+                        style={type("body", { fontWeight: 600, numberOfLines: 1 })}
+                      >
+                        {row.label}
+                      </Text>
+                      <Text
+                        class="text-muted-foreground"
+                        style={type("muted", { numberOfLines: 1 })}
+                      >
+                        {row.count < 0 ? row.detail : `· ${row.detail}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </If>
+          </View>
         </View>
+        </If>
+        {/* One press opens the four orders the NAS honours; one press picks. */}
+        <IconButton
+          testID="sort-open"
+          label={`排序：${sortLabel(currentSort())}`}
+          icon={SortIcon}
+          pressed={sortMenuOpen()}
+          active={sortMenuOpen()}
+          tone="muted"
+          onPress={() => sortMenuOpen.update((open) => !open)}
+        />
+        <If when={!compact()}>
         <View style={{ flexDirection: "row", gap: 2 }}>
           <IconButton
             testID="density-small"
@@ -2558,14 +3279,24 @@ export function Library(props: {
           />
         </View>
         <IconButton testID="folder-toggle" label="文件夹 (F)" icon={FolderIcon} tone="muted" onPress={() => toggleFolderPanel()} />
-        <If when={props.onSwitchAccount !== undefined}>
+        </If>
+        <If when={props.onSwitchAccount !== undefined && !tight()}>
           <Button testID="switch-account" size="sm" variant="outline" onPress={() => props.onSwitchAccount?.()}>
-            切换账号
+            {compact() ? "账号" : "切换账号"}
           </Button>
         </If>
-        <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
-          {refreshing() ? "刷新中…" : "刷新"}
-        </Button>
+        <View
+          tooltip={
+            <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+              <Text style={{ color: colors.background, fontSize: 12 }}>刷新 (R)</Text>
+            </Tooltip>
+          }
+        >
+          <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
+            {refreshing() ? "刷新中…" : "刷新"}
+          </Button>
+        </View>
+        <If when={!compact()}>
         <IconButton
           testID="command-open"
           label="命令面板 (Ctrl+K)"
@@ -2588,7 +3319,93 @@ export function Library(props: {
           tone="muted"
           onPress={() => settingsOpen.set(true)}
         />
+        </If>
+        {/* The row never clips a control: what does not fit folds into this menu, and
+            every row in it is also a command (Ctrl+K), so the keyboard reaches it too. */}
+        <If when={compact()}>
+          <IconButton
+            testID="toolbar-more"
+            label="更多工具"
+            icon={MoreIcon}
+            pressed={moreOpen()}
+            active={moreOpen()}
+            tone="muted"
+            onPress={() => moreOpen.update((open) => !open)}
+          />
+          <If when={moreOpen()}>
+            <View
+              testID="toolbar-more-menu"
+              class="bg-background border border-border"
+              style={{
+                position: "absolute",
+                top: "100%",
+                right: PAD,
+                marginTop: 4,
+                width: 230,
+                zIndex: 47,
+                borderWidth: 1,
+                borderRadius: 8,
+                padding: 4,
+                gap: 1,
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+              }}
+            >
+              {[
+                { id: "more-density-small", label: "缩略图：小", run: () => setDensity("small") },
+                { id: "more-density-medium", label: "缩略图：中", run: () => setDensity("medium") },
+                { id: "more-density-large", label: "缩略图：大", run: () => setDensity("large") },
+                { id: "more-folder", label: "文件夹 (F)", run: () => toggleFolderPanel() },
+                ...(props.onSwitchAccount !== undefined && tight()
+                  ? [{ id: "more-switch", label: "切换账号", run: () => props.onSwitchAccount?.() }]
+                  : []),
+                { id: "more-palette", label: "命令面板 (Ctrl+K)", run: () => paletteOpen.set(true) },
+                { id: "more-help", label: "快捷键 (?)", run: () => helpOpen.set(true) },
+                { id: "more-settings", label: "设置", run: () => settingsOpen.set(true) },
+              ].map((row) => (
+                <Pressable
+                  testID={row.id}
+                  label={row.label}
+                  onPress={() => {
+                    moreOpen.set(false);
+                    row.run();
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}
+                >
+                  <Text class="text-foreground" style={type("body")}>
+                    {row.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </If>
+        </If>
       </View>
+
+      {/* Offline is one line of its own under the bar, centred. In the toolbar row it
+          was the last thing standing, so a narrow window pushed its first characters
+          off the right edge (the start-up text Leo saw at the right, not the middle). */}
+      <If when={errorText() !== ""}>
+        <View
+          testID="offline-banner"
+          class="border-b border-border"
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            paddingVertical: 6,
+            paddingHorizontal: PAD,
+          }}
+        >
+          <Text class="text-destructive" style={type("body", { textAlign: "center" })}>
+            离线：{errorText()}
+          </Text>
+          <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
+            重连
+          </Button>
+        </View>
+      </If>
 
       {/* The bar and the panels sit in one relative box: a panel opens over the grid
           instead of pushing it down, so nothing under the pointer moves (rule 3). */}
@@ -2973,7 +3790,16 @@ export function Library(props: {
               />
             </If>
 
-            <If when={albumOpen() === null}>
+            {/* The album list stays mounted while a grid is open: coming back to it
+                finds the same scroll, not the top (rule 3), and it fades in as it
+                arrives instead of appearing in one frame. */}
+            <View
+              testID="album-list"
+              style={{
+                flex: 1,
+                display: albumOpen() === null || !albumDetailReady() ? "flex" : "none",
+              }}
+            >
               <Scroll testID="album-grid" style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, padding: PAD }}>
                   {albums().map((album) => (
@@ -3004,8 +3830,12 @@ export function Library(props: {
                           {album.name}
                         </Text>
                       </View>
-                      <Text class="text-muted-foreground" style={type("muted")}>
-                        {formatCount(album.itemCount)} 张
+                      {/* The press answers here while the page is on the wire: the card
+                          says it is being read instead of nothing happening at all. */}
+                      <Text testID={`album-count-${album.id}`} class="text-muted-foreground" style={type("muted")}>
+                        {albumOpen() === album.id && !albumDetailReady()
+                          ? "正在读…"
+                          : `${formatCount(album.itemCount)} 张`}
                       </Text>
                     </Pressable>
                   ))}
@@ -3034,11 +3864,16 @@ export function Library(props: {
                   style={{ padding: PAD }}
                 />
               </If>
-            </If>
+            </View>
 
-            <If when={albumOpen() !== null}>
-              <View testID="album-detail" style={{ flex: 1 }}>
-                {/* One notice, one place, one next step (rule 7). */}
+            <If when={albumDetailReady()}>
+              {/* Placed, not arrived: it is drawn on the frame its page lands, with the
+                  photos in it. There is no fade, because there is nothing to show until
+                  they are there (see albumDetailReady). */}
+              <View testID="album-detail" style={{ flex: 1, position: "relative" }}>
+                {/* One notice, one place, one next step (rule 7). It hangs over the
+                    grid instead of pushing it down: a failed page must not move the
+                    photos the user is reading. */}
                 <If when={albumPhotosError() !== ""}>
                   <Notice
                     testID="album-photos-error"
@@ -3054,7 +3889,15 @@ export function Library(props: {
                         void loadAlbumPhotos(0);
                       },
                     }}
-                    style={{ padding: PAD }}
+                    style={{
+                      position: "absolute",
+                      top: STICKY_HEIGHT,
+                      left: 0,
+                      right: 0,
+                      zIndex: 20,
+                      padding: PAD,
+                      backgroundColor: colors.background,
+                    }}
                   />
                 </If>
                 <If when={albumPhotosBusy() && albumPhotos().length === 0 && albumPhotosError() === ""}>
@@ -3074,47 +3917,97 @@ export function Library(props: {
                   />
                 </If>
 
-                {/* The album's own grid: its photos, the same tiles and the same
-                    lightbox as the timeline, a page at a time as it scrolls. */}
-                <Scroll
-                  testID="album-photos"
-                  style={{ flex: 1 }}
-                  ref={(node) => {
-                    albumScrollRef = node;
-                  }}
-                  wheelLineHeight={wheelLineHeight(tileSize(), viewHeight())}
-                  onScroll={onAlbumScroll}
-                >
-                  <View style={{ padding: PAD, paddingTop: 0, gap: GAP }}>
-                    {albumRows().map((row) => {
-                      const cells = row.map((cell) => (
-                        <Tile
-                          item={cell.item}
-                          index={cell.index}
-                          src={thumbSrc(cell.item, "m")}
-                          onOpen={() => openAlbumViewer(cell.item.unitId)}
-                          onFirstImage={() => undefined}
-                        />
-                      ));
-                      for (let fill = row.length; fill < columns(); fill++) {
-                        cells.push(<View style={{ flex: 1 }} />);
-                      }
-                      return (
-                        <View style={{ flexDirection: "row", gap: GAP, height: tileSize() }}>{cells}</View>
-                      );
-                    })}
-                  </View>
-                </Scroll>
+                {/* The album's own grid: the same month sections, tiles, sticky header
+                    and lightbox as the timeline. Its year axis sits beside the panel,
+                    where the timeline's axis sits (below), so one structure serves both. */}
+                <View style={{ flex: 1 }}>
+                  <Scroll
+                    testID="album-photos"
+                    style={{ flex: 1 }}
+                    ref={(node) => {
+                      albumScrollRef = node;
+                    }}
+                    wheelLineHeight={wheelLineHeight(albumTile(), albumViewHeight())}
+                    onScroll={onAlbumScroll}
+                  >
+                    <View style={{ height: albumContent() }}>
+                      {albumRows().map((row) => {
+                        if (row.kind === "header") {
+                          // Each month's name sits at its own boundary, so a new month
+                          // never starts as a gap with no header above its photos. The
+                          // pinned bar covers the first one and names the month the
+                          // viewport is in (it is exactly one header tall).
+                          const month = albumSections()[row.section];
+                          return (
+                            <View
+                              testID={`album-header-${row.section}`}
+                              style={{ height: HEADER_HEIGHT, justifyContent: "center", paddingHorizontal: PAD }}
+                            >
+                              <Text
+                                testID={`album-header-label-${row.section}`}
+                                class="text-muted-foreground"
+                                style={type("muted")}
+                              >
+                                {month?.label ?? ""}
+                              </Text>
+                            </View>
+                          );
+                        }
+                        const cells = [];
+                        for (let at = row.from; at < row.from + row.count; at++) {
+                          const item = albumPhotos()[at];
+                          if (item === undefined) continue;
+                          cells.push(
+                            <Tile
+                              item={item}
+                              index={at}
+                              src={thumbSrc(item, "m")}
+                              thumb={thumbState(item, "m")}
+                              onOpen={() => openAlbumViewer(item.unitId)}
+                              onFirstImage={() => undefined}
+                            />,
+                          );
+                        }
+                        for (let fill = row.count; fill < albumColumns(); fill++) {
+                          cells.push(<View style={{ flex: 1 }} />);
+                        }
+                        return (
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              gap: GAP,
+                              paddingHorizontal: PAD,
+                              height: albumTile(),
+                            }}
+                          >
+                            {cells}
+                          </View>
+                        );
+                      })}
+                      <View style={{ height: PAD }} />
+                    </View>
+                  </Scroll>
 
-                {/* The way out of a broken grid, kept small: the NAS's own page. */}
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}>
-                  <Button testID="album-web" size="sm" variant="secondary" onPress={() => void openAlbumWeb()}>
-                    网页版
-                  </Button>
-                  <If when={albumWebError() !== ""}>
-                    <Text testID="album-web-error" class="text-destructive" style={type("muted")}>
-                      {albumWebError()}
-                    </Text>
+                  <If when={albumSticky() !== ""}>
+                    <View
+                      testID="album-sticky-month"
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: STICKY_HEIGHT,
+                        justifyContent: "center",
+                        paddingHorizontal: PAD,
+                        backgroundColor: colors.background,
+                        borderBottomWidth: 1,
+                        borderColor: colors.border,
+                      }}
+                    >
+                      <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
+                        {albumSticky()}
+                      </Text>
+                    </View>
                   </If>
                 </View>
               </View>
@@ -3136,8 +4029,19 @@ export function Library(props: {
               <View style={{ height: windowTop() }} />
               {windowRows().map(({ row, index }) => {
                 if (row.kind === "header") {
-                  // The month's name is drawn by the sticky bar; the row is its space.
-                  return <View style={{ height: HEADER_HEIGHT }} />;
+                  // A month's name sits at its boundary; the pinned bar covers the first
+                  // one and names the month the viewport is in.
+                  const month = sections()[row.section];
+                  return (
+                    <View
+                      testID={`month-header-${row.section}`}
+                      style={{ height: HEADER_HEIGHT, justifyContent: "center", paddingHorizontal: PAD }}
+                    >
+                      <Text class="text-muted-foreground" style={type("muted")}>
+                        {month?.label ?? ""}
+                      </Text>
+                    </View>
+                  );
                 }
                 const loaded = pages();
                 const size = pageSize();
@@ -3150,6 +4054,7 @@ export function Library(props: {
                       item={item}
                       index={at}
                       src={item === undefined ? "" : thumbSrc(item, "m")}
+                      thumb={item === undefined ? undefined : thumbState(item, "m")}
                       selected={selected() === at}
                       onOpen={(openAt) => {
                         selected.set(openAt);
@@ -3220,78 +4125,59 @@ export function Library(props: {
           </View>
         </View>
 
-        <If when={!keywordMode() && place().kind !== "albums"}>
-        <View
-          testID="timeline-axis"
-          style={{ width: 56, borderLeftWidth: 1, paddingVertical: 4 }}
-          class="border-border"
-        >
-          {spans().map((span, index) => (
-            <View
-              testID={`axis-${span.year}`}
-              role="button"
-              accessibilityLabel={`${span.year} 年`}
-              onLayout={(event) => segmentHeights.set(index, event.bounds.size.height)}
-              onStartShouldSetResponder={() => true}
-              onResponderGrant={(event) => {
-                axisStartY = event.locationY;
-                previewRatio(span.start);
-                event.stopPropagation();
-              }}
-              onResponderMove={(event) => {
-                const height = segmentHeights.get(index) ?? 0;
-                const within = height <= 0 ? 0 : clamp01(event.locationY / height);
-                previewRatio(span.start + within * (span.end - span.start));
-              }}
-              onResponderRelease={(event) => {
-                // A drag jumps down the axis; the press that follows a drag is the
-                // drag's own, so a year is narrowed only by a press that did not move.
-                const moved = Math.abs(event.locationY - axisStartY) > 4;
-                axisWasDrag = moved;
-                axisPreview.set("");
-                if (moved) commitAxis();
-              }}
-              onPress={() => {
-                if (axisWasDrag) {
-                  axisWasDrag = false;
-                  return;
-                }
-                setYearRange(span.year);
-              }}
-              style={{
-                flexGrow: Math.max(span.count, 1),
-                flexBasis: 0,
-                justifyContent: "center",
-                alignItems: "center",
-                ...statefulBase(),
-              }}
-              hoverStyle={hoverLook()}
-              activeStyle={pressLook()}
-              focusVisibleStyle={focusLook()}
-            >
-              <Text class="text-muted-foreground" style={type("muted")}>
-                {span.year}
-              </Text>
-            </View>
-          ))}
-        </View>
+        {/* One axis, two places: the years of an album's own list, or the library's. */}
+        <If when={place().kind === "albums" && albumOpen() !== null && byDate(openAlbumSort())}>
+          <YearAxis
+            testID="album-axis"
+            yearTestID={(year) => `album-axis-${year}`}
+            spans={albumSpans()}
+            current={albumCurrentYear()}
+            preview={albumAxisPreview()}
+            onPreview={(ratio) => previewAlbumRatio(ratio)}
+            onRelease={(moved) => {
+              albumAxisPreview.set("");
+              if (moved) commitAlbumAxis();
+            }}
+            onPick={(year) => jumpAlbumToYear(year)}
+          />
+        </If>
+
+        <If when={!keywordMode() && place().kind !== "albums" && byDate(librarySort())}>
+          <YearAxis
+            testID="timeline-axis"
+            yearTestID={(year) => `axis-${year}`}
+            spans={spans()}
+            current={currentYear()}
+            preview={axisPreview()}
+            onPreview={(ratio) => previewRatio(ratio)}
+            onRelease={(moved) => {
+              // A drag jumps down the axis; a press that did not move is the year's own.
+              axisPreview.set("");
+              if (moved) commitAxis();
+            }}
+            onPick={(year) => setYearRange(year)}
+          />
         </If>
       </View>
 
-      <If when={axisPreview() !== ""}>
-        <View
-          testID="axis-preview"
-          class="bg-muted"
-          style={{ position: "absolute", right: 64, top: 60, padding: 6, borderRadius: 6 }}
-        >
-          <Text class="text-foreground" style={type("body")}>
-            {axisPreview()}
-          </Text>
-        </View>
-      </If>
-
       <If when={open()}>
-        <View class="bg-media" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 50 }}>
+        <View
+          class="bg-media"
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            zIndex: 50,
+            // Opening: the grid dims as the photo grows out of its tile, instead of
+            // the window going black on the press and then waiting. Closing: the
+            // black goes with the photo, not before it; and a close never holds the
+            // grid hostage — the tiles under it take presses now.
+            pointerEvents: viewerClosing() ? "none" : "auto",
+            ...scrimMove.style,
+          }}
+        >
           <View style={{ flexDirection: "row", alignItems: "center", padding: 12, gap: 12 }}>
             {/* A long name is cut in the middle and shown whole on hover (rule 7). */}
             <View
@@ -3311,7 +4197,7 @@ export function Library(props: {
               </Text>
             </View>
             <View style={{ flex: 1 }} />
-            <IconButton label="关闭 (Esc)" icon={X} tone="onMedia" onPress={() => viewer.set(null)} />
+            <IconButton label="关闭 (Esc)" icon={X} tone="onMedia" onPress={() => closeViewer()} />
           </View>
 
           {/* It grows out of the tile that was pressed: the one frame at the tile's
@@ -3322,17 +4208,7 @@ export function Library(props: {
               alignItems: "center",
               justifyContent: "center",
               padding: 8,
-              opacity: viewerEntering() ? 0.15 : 1,
-              transform:
-                viewerEntering() && viewerOrigin() !== null
-                  ? [
-                      { translateX: viewerOrigin()!.x * (gridWidth() > 0 ? gridWidth() : 1200) },
-                      { translateY: viewerOrigin()!.y * (viewHeight() > 0 ? viewHeight() : 700) },
-                      { scale: viewerOrigin()!.scale },
-                    ]
-                  : undefined,
-              transitionProperty: "transform, opacity",
-              transitionDuration: 180,
+              ...viewerMove.style,
             }}
           >
             <If when={!viewerIsVideo()}>
@@ -3590,6 +4466,66 @@ export function Library(props: {
           onSwitchAccount={props.onSwitchAccount}
         />
       </If>
+      {/* The month list's backdrop: a press anywhere else puts it away with the box
+          emptied. It sits under the toolbar (zIndex 42), so the list stays on top. */}
+      <If when={monthListShown()}>
+        <Pressable
+          testID="month-backdrop"
+          label="关闭"
+          onPress={() => closeMonth()}
+          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 41 }}
+        />
+      </If>
+      {/* The sort menu: under the toolbar's right end, over the grid. A press
+          anywhere else puts it away, and so does Esc. */}
+      <If when={sortMenuOpen()}>
+        <Pressable
+          testID="sort-backdrop"
+          label="关闭"
+          onPress={() => sortMenuOpen.set(false)}
+          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 79 }}
+        />
+        <View
+          testID="sort-menu"
+          class="bg-background border-border"
+          style={{
+            position: "absolute",
+            top: 54,
+            right: 16,
+            width: 216,
+            zIndex: 80,
+            borderWidth: 1,
+            borderRadius: 8,
+            padding: 4,
+            gap: 2,
+          }}
+        >
+          {SORT_OPTIONS.map((option) => (
+            <Pressable
+              testID={`sort-option-${option.key.replace(":", "-")}`}
+              label={option.label}
+              base={colors.background}
+              onPress={() => chooseSort(option.key)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingHorizontal: 8,
+                paddingVertical: 7,
+                borderRadius: 6,
+              }}
+            >
+              <Text class={currentSort() === option.key ? "text-foreground" : "text-muted-foreground"} style={type("muted", { width: 12 })}>
+                {currentSort() === option.key ? "✓" : ""}
+              </Text>
+              <Text class="text-foreground" style={type("body")}>
+                {option.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </If>
+
       <ToastHost />
     </View>
   );

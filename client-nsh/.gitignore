@@ -8,3 +8,7 @@ cache/
 
 # the packaged app (scripts/package-windows.sh): a build product, not source
 dist/
+
+# the motion grab is built, not committed
+scripts/motion-grab/bin/
+scripts/motion-grab/obj/

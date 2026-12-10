@@ -4,6 +4,7 @@
 // Only the transport (fetch instead of the pooled DSM client) and the session store differ.
 
 import type { NasConfig } from "./config";
+import { DEFAULT_SORT, sortParams, type SortKey } from "./sort";
 import {
   filterParams,
   NO_FILTER,
@@ -84,6 +85,29 @@ export class SynologyError extends Error {
     this.name = "SynologyError";
     this.code = code;
   }
+}
+
+/**
+ * The address answered nothing DSM would answer: a wrong host or port, another
+ * service on that port, or a certificate the system does not trust. It is the
+ * address the form has to change, so it is its own kind of failure.
+ */
+export class UnreachableError extends SynologyError {
+  constructor(message: string) {
+    super(undefined, message);
+    this.name = "UnreachableError";
+  }
+}
+
+/**
+ * A request that got no answer, in the form's words: the first clause names what to
+ * change, and the system's own detail stays at the end for whoever reads a log.
+ */
+function unreachableCopy(detail: string): string {
+  if (/certificate|cert\b|ssl|tls|handshake|self.signed|unknown issuer|hostname/i.test(detail)) {
+    return `这台 NAS 的证书不受信任：检查地址与端口，或改用 http://（${detail}）`;
+  }
+  return `连不上这台 NAS：检查地址与端口，或确认 NAS 已经开机（${detail}）`;
 }
 
 /** A NAS Auth error (400–407 class), carrying the gateway's status and copy. */
@@ -434,17 +458,29 @@ export class SynologyPhotos {
     return asNumber((data ?? {}).count) ?? 0;
   }
 
-  async page(offset: number, limit: number, filter: PhotoFilter = NO_FILTER): Promise<PhotoItem[]> {
+  async page(
+    offset: number,
+    limit: number,
+    filter: PhotoFilter = NO_FILTER,
+    sort: SortKey = DEFAULT_SORT,
+    signal?: AbortSignal,
+  ): Promise<PhotoItem[]> {
     const extra = filterParams(filter);
     const method = Object.keys(extra).length > 0 ? "list_with_filter" : "list";
-    const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, method, {
-      offset: String(offset),
-      limit: String(limit),
-      sort_by: "takentime",
-      sort_direction: "desc",
-      additional: JSON.stringify(PAGE_ADDITIONAL),
-      ...extra,
-    })) as { list?: unknown } | null;
+    const data = (await this.request(
+      "SYNO.Foto.Browse.Item",
+      ITEM_VERSION,
+      method,
+      {
+        offset: String(offset),
+        limit: String(limit),
+        ...sortParams(sort),
+        additional: JSON.stringify(PAGE_ADDITIONAL),
+        ...extra,
+      },
+      true,
+      signal,
+    )) as { list?: unknown } | null;
 
     const list = (data ?? {}).list;
     if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的列表格式不对");
@@ -575,13 +611,17 @@ export class SynologyPhotos {
    * whole library, which is exactly what made an earlier round call this impossible;
    * `count` with the scalar answers the album's own `item_count` (199 of 87,733).
    */
-  async albumPage(albumId: number, offset: number, limit: number): Promise<PhotoItem[]> {
+  async albumPage(
+    albumId: number,
+    offset: number,
+    limit: number,
+    sort: SortKey = DEFAULT_SORT,
+  ): Promise<PhotoItem[]> {
     const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, "list", {
       album_id: String(albumId),
       offset: String(offset),
       limit: String(limit),
-      sort_by: "takentime",
-      sort_direction: "desc",
+      ...sortParams(sort),
       additional: JSON.stringify(PAGE_ADDITIONAL),
     })) as { list?: unknown } | null;
 
@@ -641,6 +681,7 @@ export class SynologyPhotos {
     method: string,
     params: Record<string, string>,
     signedIn = true,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const body = new URLSearchParams({ api, version: String(version), method, ...params });
     const query = signedIn && this.sid !== "" ? `?_sid=${encodeURIComponent(this.sid)}` : "";
@@ -654,17 +695,22 @@ export class SynologyPhotos {
           "User-Agent": USER_AGENT,
         },
         body: body.toString(),
+        signal,
       });
     } catch (error) {
+      // A page the window has scrolled away from: the caller cancelled it, and it is
+      // not a failure to show.
+      if (signal?.aborted) throw error;
       const detail = error instanceof Error ? error.message : String(error);
-      throw new SynologyError(undefined, `连不上 NAS（${detail}）`);
+      throw new UnreachableError(unreachableCopy(detail));
     }
 
     let envelope: { success?: unknown; data?: unknown; error?: { code?: unknown } };
     try {
       envelope = await response.json();
     } catch {
-      throw new SynologyError(undefined, `NAS 返回的不是 JSON（HTTP ${response.status}）`);
+      // A port another service owns, or a proxy page: not DSM's JSON envelope.
+      throw new UnreachableError(`这个地址回答的不是 DSM（HTTP ${response.status}）：检查端口`);
     }
 
     if (envelope.success === true) return envelope.data ?? null;
