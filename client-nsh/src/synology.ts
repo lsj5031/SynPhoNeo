@@ -463,16 +463,24 @@ export class SynologyPhotos {
     limit: number,
     filter: PhotoFilter = NO_FILTER,
     sort: SortKey = DEFAULT_SORT,
+    signal?: AbortSignal,
   ): Promise<PhotoItem[]> {
     const extra = filterParams(filter);
     const method = Object.keys(extra).length > 0 ? "list_with_filter" : "list";
-    const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, method, {
-      offset: String(offset),
-      limit: String(limit),
-      ...sortParams(sort),
-      additional: JSON.stringify(PAGE_ADDITIONAL),
-      ...extra,
-    })) as { list?: unknown } | null;
+    const data = (await this.request(
+      "SYNO.Foto.Browse.Item",
+      ITEM_VERSION,
+      method,
+      {
+        offset: String(offset),
+        limit: String(limit),
+        ...sortParams(sort),
+        additional: JSON.stringify(PAGE_ADDITIONAL),
+        ...extra,
+      },
+      true,
+      signal,
+    )) as { list?: unknown } | null;
 
     const list = (data ?? {}).list;
     if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的列表格式不对");
@@ -673,6 +681,7 @@ export class SynologyPhotos {
     method: string,
     params: Record<string, string>,
     signedIn = true,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const body = new URLSearchParams({ api, version: String(version), method, ...params });
     const query = signedIn && this.sid !== "" ? `?_sid=${encodeURIComponent(this.sid)}` : "";
@@ -686,8 +695,12 @@ export class SynologyPhotos {
           "User-Agent": USER_AGENT,
         },
         body: body.toString(),
+        signal,
       });
     } catch (error) {
+      // A page the window has scrolled away from: the caller cancelled it, and it is
+      // not a failure to show.
+      if (signal?.aborted) throw error;
       const detail = error instanceof Error ? error.message : String(error);
       throw new UnreachableError(unreachableCopy(detail));
     }

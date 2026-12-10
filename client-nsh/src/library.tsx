@@ -57,6 +57,7 @@ import {
   viewerFrames,
 } from "./motion";
 import { Notice, showToast, ToastHost } from "./notice";
+import { perf } from "./perf";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
 import {
@@ -481,7 +482,8 @@ export function Library(props: {
   let scrollRef: ScrollRef | null = null;
   /** The album grid's scroll, so a new album starts at its first row. */
   let albumScrollRef: ScrollRef | null = null;
-  const pendingPages = new Set<number>();
+  /** Pages on the wire, so one page is asked for once and can be cancelled. */
+  const pendingPages = new Map<number, AbortController>();
   let dragSection: TimelineSection | undefined;
   /** The album's own month under an axis drag there. */
   let albumDragSection: TimelineSection | undefined;
@@ -1004,20 +1006,35 @@ export function Library(props: {
     const keyword = keywordMode() ? filter().keyword.trim() : "";
     const first = pageOf(Math.max(0, from));
     const last = pageOf(Math.min(Math.max(0, total() - 1), Math.max(from, to)));
+    // A page three or more pages away from what the window wants is cancelled; a page
+    // already here stays in the cache, so scrolling back is instant.
+    for (const [page, controller] of pendingPages) {
+      if (page < first - 6 || page > last + 6) {
+        controller.abort();
+        pendingPages.delete(page);
+      }
+    }
     for (let page = first; page <= last; page++) {
       if (pages()[page] !== undefined || pendingPages.has(page)) continue;
-      pendingPages.add(page);
+      const controller = new AbortController();
+      pendingPages.set(page, controller);
       void (async () => {
+        const offset = page * pageSize();
+        const askedAt = Date.now();
+        perf(`page-start page=${page} offset=${offset}`);
         try {
           const items =
             keyword === ""
-              ? await props.client().page(page * pageSize(), pageSize(), queryOf(filter()), librarySort())
-              : await props.client().searchPage(page * pageSize(), pageSize(), keyword);
+              ? await props.client().page(offset, pageSize(), queryOf(filter()), librarySort(), controller.signal)
+              : await props.client().searchPage(offset, pageSize(), keyword);
           pages.update((current) => ({ ...current, [page]: items }));
+          perf(`page-done page=${page} offset=${offset} ms=${Date.now() - askedAt} items=${items.length}`);
           if (page === 0) {
-            console.log(`[perf] first-page ${Date.now() - startedAt}ms rows=${items.length} total=${total()}`);
+            perf(`first-page ${Date.now() - startedAt}ms rows=${items.length} total=${total()}`);
           }
         } catch (error) {
+          // The window left this page: the cancellation is not a failure to show.
+          if (controller.signal.aborted) return;
           if (error instanceof SessionExpiredError) {
             props.onSessionExpired();
             return;
@@ -1025,7 +1042,7 @@ export function Library(props: {
           errorText.set(messageOf(error));
           console.error(`[synphoneo] 加载失败: ${messageOf(error)}`);
         } finally {
-          pendingPages.delete(page);
+          if (pendingPages.get(page) === controller) pendingPages.delete(page);
         }
       })();
     }
@@ -1069,9 +1086,9 @@ export function Library(props: {
     const namedUnder = sections()[underSticky?.section ?? 0];
     if (namedUnder !== undefined) sticky.set(namedUnder.label);
 
-    // The next screenful, too: a fast fling should not show placeholders for long.
+    // Two screenfuls ahead, too: a fast fling should not show placeholders for long.
     const perRow = tileSize() + 8;
-    const ahead = Math.ceil(event.size.height / perRow);
+    const ahead = Math.ceil(event.size.height / perRow) * 2;
     touchRow(Math.min(all.length - 1, row + ahead), false);
   }
 
@@ -1140,9 +1157,13 @@ export function Library(props: {
     if (sectionIndex < 0 || all.length === 0) return;
     const section = sections()[sectionIndex];
     const header = headerRowOfSection(all, sectionIndex);
+    perf(`jump key=${section.key} offset=${section.offset} row=${header}`);
     sticky.set(section.label);
     windowStart.set(header);
     touchRow(header, false);
+    // The month's own page and the next one, in parallel: the jump does not wait for a
+    // page to arrive before it asks for the photos that follow it.
+    ensureItems(section.offset, section.offset + pageSize() * 2 - 1);
     scrollRef?.scrollTo({ y: sectionTop(all, starts(), sectionIndex, STICKY_HEIGHT), animated: false });
     selected.set(Math.max(0, section.offset));
     scheduleSave();
@@ -1189,6 +1210,25 @@ export function Library(props: {
 
   /** The list is drawn only while it has a month to name. */
   const monthListShown = computed(() => monthOpen() && monthList().rows.length > 0);
+
+  // Typing a month asks for that month's page while the keys are still going: Enter
+  // lands on photos that are already here (or already on their way), not on a request
+  // that starts at the moment of the press. The next page comes with it.
+  let prefetchedMonth = "";
+  effect(() => {
+    if (!monthOpen() || albumOpen() !== null) return;
+    // A letter or two is not a month yet; asking for the top month on every keystroke
+    // would be a request nobody asked for.
+    if (monthDraft().trim().length < 4) return;
+    const row = monthList().rows[0];
+    if (row === undefined) return;
+    const section = sections().find((entry) => entry.key === row.key);
+    if (section === undefined) return;
+    const key = `${section.key}:${section.offset}:${pageSize()}`;
+    if (key === prefetchedMonth) return;
+    prefetchedMonth = key;
+    ensureItems(section.offset, section.offset + pageSize() * 2 - 1);
+  });
 
   // The list drops out of the field it belongs to when it opens (rule 3). Rows that
   // change as the text changes do not re-play it: a list that moved on every
@@ -3097,16 +3137,6 @@ export function Library(props: {
               style={{ flex: 1, width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
             />
           </View>
-        <If when={errorText() !== ""}>
-          <View testID="offline-banner" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text class="text-destructive" style={type("muted", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}>
-              离线：{errorText()}
-            </Text>
-            <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
-              重连
-            </Button>
-          </View>
-        </If>
         {/* A month jump reads pages forward in date order: under any other order it
             cannot work, so it is not offered (rule 2). */}
         <If when={byDate(currentSort())}>
@@ -3351,6 +3381,31 @@ export function Library(props: {
           </If>
         </If>
       </View>
+
+      {/* Offline is one line of its own under the bar, centred. In the toolbar row it
+          was the last thing standing, so a narrow window pushed its first characters
+          off the right edge (the start-up text Leo saw at the right, not the middle). */}
+      <If when={errorText() !== ""}>
+        <View
+          testID="offline-banner"
+          class="border-b border-border"
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            paddingVertical: 6,
+            paddingHorizontal: PAD,
+          }}
+        >
+          <Text class="text-destructive" style={type("body", { textAlign: "center" })}>
+            离线：{errorText()}
+          </Text>
+          <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
+            重连
+          </Button>
+        </View>
+      </If>
 
       {/* The bar and the panels sit in one relative box: a panel opens over the grid
           instead of pushing it down, so nothing under the pointer moves (rule 3). */}
