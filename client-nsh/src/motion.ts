@@ -39,6 +39,14 @@ export const ENTER_OFFSET = 4;
 export const VIEWER_FROM_OPACITY = 0.15;
 
 /**
+ * The black behind the lightbox, as it mounts: a dimming of the grid, not a cut to
+ * black. It then deepens over `MOTION.viewer` while the photo grows out of its tile,
+ * so the two are one move — recorded at 60 frames a second, the layer used to be
+ * black on its first frame and then hold for 50 ms (`docs/motion/`).
+ */
+export const SCRIM_FROM_OPACITY = 0.12;
+
+/**
  * One frame, in milliseconds. Motion that starts from "away" needs one frame at
  * "away" before it can travel in; this is when the renderer has drawn that frame.
  */

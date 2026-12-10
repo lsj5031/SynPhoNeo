@@ -44,7 +44,7 @@ import {
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
 import { jumpLabel, monthChoices, nearestMonth, type MonthChoice } from "./jump";
-import { afterMotion, ENTER_OFFSET, enterStyle, FRAME_MS, transitionTo, VIEWER_FROM_OPACITY } from "./motion";
+import { afterMotion, ENTER_OFFSET, enterStyle, FRAME_MS, SCRIM_FROM_OPACITY, transitionTo, VIEWER_FROM_OPACITY } from "./motion";
 import { Notice, showToast, ToastHost } from "./notice";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
@@ -3979,9 +3979,11 @@ export function Library(props: {
             bottom: 0,
             left: 0,
             zIndex: 50,
-            // Closing: the black goes with the photo, not before it; and a close
-            // never holds the grid hostage — the tiles under it take presses now.
-            opacity: viewerClosing() ? 0 : 1,
+            // Opening: the grid dims as the photo grows out of its tile, instead of
+            // the window going black on the press and then waiting. Closing: the
+            // black goes with the photo, not before it; and a close never holds the
+            // grid hostage — the tiles under it take presses now.
+            opacity: viewerClosing() ? 0 : viewerEntering() ? SCRIM_FROM_OPACITY : 1,
             pointerEvents: viewerClosing() ? "none" : "auto",
             ...transitionTo("opacity", "viewer"),
           }}
