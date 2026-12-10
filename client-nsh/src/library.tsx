@@ -95,6 +95,7 @@ import type { ThumbService } from "./thumbs";
 import {
   bucketsOfItems,
   buildRows,
+  type YearSpan,
   clamp01,
   contentHeight as contentHeightOf,
   firstPhotoRowOfSection,
@@ -116,6 +117,8 @@ const GAP = 8;
 /** The filter line's height: one thin row that holds the chips and never grows. */
 const FILTER_LINE = 38;
 const MAX_COLUMNS = 10;
+/** The year axis's width: the album grid gives it up before it lays out its tiles. */
+const AXIS_WIDTH = 56;
 const STICKY_HEIGHT = 30;
 const HEADER_HEIGHT = 34;
 /** Rows kept loaded beyond the viewport, above and below. */
@@ -426,10 +429,24 @@ export function Library(props: {
    * its offset is the album's own item position — what the grid scrolls to.
    */
   const albumSections = computed(() => sectionsOfItems(albumPhotos()));
-  const albumRows = computed(() => buildRows(albumSections(), columns()));
-  const albumStarts = computed(() => rowStarts(albumRows(), tileSize()));
-  const albumContent = computed(() => contentHeightOf(albumRows(), tileSize()));
-  const albumSpans = computed(() => yearSpans(albumSections(), albumRows()));
+  /**
+   * The album grid's own width and tiles: the axis beside it takes AXIS_WIDTH first,
+   * so a row cannot be one column wider than the room it has.
+   */
+  const albumWidth = computed(() => Math.max(240, gridWidth() - AXIS_WIDTH));
+  const albumColumns = computed(() =>
+    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((albumWidth() - 2 * PAD + GAP) / (DENSITY_TILE[density()] + GAP)))),
+  );
+  const albumTile = computed(() => (albumWidth() - 2 * PAD - (albumColumns() - 1) * GAP) / albumColumns());
+  /**
+   * The album's rows are built in one effect, like the timeline's: a new column count
+   * or a new page gives a fresh array, and every row is drawn from that same array.
+   */
+  const albumRows = signal<TimelineRow[]>([]);
+  const albumStarts = signal<number[]>([]);
+  const albumContent = computed(() => contentHeightOf(albumRows(), albumTile()));
+  /** The axis's years, set with the rows: an empty grid is a set of empty spans. */
+  const albumSpans = signal<YearSpan[]>([]);
   const albumCurrentYear = computed(
     () => albumSections().find((section) => section.label === albumSticky())?.year ?? 0,
   );
@@ -2145,11 +2162,11 @@ export function Library(props: {
       // A short page is the album's end, whatever the row's count said.
       if (page.length < pageSize()) albumTotal.set(albumPhotos().length);
       // A window taller than one page would otherwise sit on empty space.
-      const rowsNow = Math.ceil(albumPhotos().length / Math.max(1, columns()));
+      const rowsNow = Math.ceil(albumPhotos().length / Math.max(1, albumColumns()));
       more =
         page.length > 0 &&
         albumPhotos().length < albumTotal() &&
-        rowsNow * (tileSize() + GAP) + HEADER_HEIGHT < (albumViewHeight() > 0 ? albumViewHeight() : 600);
+        rowsNow * (albumTile() + GAP) + HEADER_HEIGHT < (albumViewHeight() > 0 ? albumViewHeight() : 600);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
@@ -2166,10 +2183,24 @@ export function Library(props: {
     }
   }
 
-  // An album's sticky month follows its pages: the first month loaded names the top.
+  // An album's rows: rebuilt when its months or its column count change, and the top
+  // month named when the shape moves under it.
+  let albumBuiltColumns = -1;
   effect(() => {
     const list = albumSections();
+    const cols = albumColumns();
+    const nextRows = buildRows(list, cols);
+    albumRows.set(nextRows);
+    albumStarts.set(rowStarts(nextRows, albumTile()));
+    albumSpans.set(yearSpans(list, nextRows));
     if (list.length === 0) return;
+    const reshaped = albumBuiltColumns !== -1 && albumBuiltColumns !== cols;
+    albumBuiltColumns = cols;
+    if (reshaped) {
+      albumScrollRef?.scrollTo({ y: 0, animated: false });
+      albumSticky.set(list[0].label);
+      return;
+    }
     if (albumSticky() === "") albumSticky.set(list[0].label);
   });
 
@@ -2188,7 +2219,7 @@ export function Library(props: {
     // A couple of rows before the end: the next page is already on its way when the
     // last row comes into view.
     const viewport = albumViewHeight() > 0 ? albumViewHeight() : 600;
-    const nearEnd = event.offset.y + viewport >= albumContent() - (tileSize() + GAP) * 2;
+    const nearEnd = event.offset.y + viewport >= albumContent() - (albumTile() + GAP) * 2;
     if (albumPhotos().length < albumTotal() && nearEnd) {
       void loadAlbumPhotos(albumPhotos().length);
     }
@@ -3196,16 +3227,16 @@ export function Library(props: {
                 </If>
 
                 {/* The album's own grid: the same month sections, tiles, sticky header
-                    and lightbox as the timeline, with its own year axis beside it. */}
-                <View style={{ flex: 1, flexDirection: "row" }}>
-                  <View style={{ flex: 1 }}>
+                    and lightbox as the timeline. Its year axis sits beside the panel,
+                    where the timeline's axis sits (below), so one structure serves both. */}
+                <View style={{ flex: 1 }}>
                   <Scroll
                     testID="album-photos"
                     style={{ flex: 1 }}
                     ref={(node) => {
                       albumScrollRef = node;
                     }}
-                    wheelLineHeight={wheelLineHeight(tileSize(), albumViewHeight())}
+                    wheelLineHeight={wheelLineHeight(albumTile(), albumViewHeight())}
                     onScroll={onAlbumScroll}
                   >
                     <View style={{ height: albumContent() }}>
@@ -3228,7 +3259,7 @@ export function Library(props: {
                             />,
                           );
                         }
-                        for (let fill = row.count; fill < columns(); fill++) {
+                        for (let fill = row.count; fill < albumColumns(); fill++) {
                           cells.push(<View style={{ flex: 1 }} />);
                         }
                         return (
@@ -3237,7 +3268,7 @@ export function Library(props: {
                               flexDirection: "row",
                               gap: GAP,
                               paddingHorizontal: PAD,
-                              height: tileSize(),
+                              height: albumTile(),
                             }}
                           >
                             {cells}
@@ -3268,23 +3299,6 @@ export function Library(props: {
                         {albumSticky()}
                       </Text>
                     </View>
-                  </If>
-                  </View>
-
-                  <If when={albumSpans().length > 0}>
-                    <YearAxis
-                      testID="album-axis"
-                      yearTestID={(year) => `album-axis-${year}`}
-                      spans={albumSpans()}
-                      current={albumCurrentYear()}
-                      preview={albumAxisPreview()}
-                      onPreview={(ratio) => previewAlbumRatio(ratio)}
-                      onRelease={(moved) => {
-                        albumAxisPreview.set("");
-                        if (moved) commitAlbumAxis();
-                      }}
-                      onPick={(year) => jumpAlbumToYear(year)}
-                    />
                   </If>
                 </View>
 
@@ -3401,6 +3415,23 @@ export function Library(props: {
           </If>
           </View>
         </View>
+
+        {/* One axis, two places: the years of an album's own list, or the library's. */}
+        <If when={place().kind === "albums" && albumOpen() !== null}>
+          <YearAxis
+            testID="album-axis"
+            yearTestID={(year) => `album-axis-${year}`}
+            spans={albumSpans()}
+            current={albumCurrentYear()}
+            preview={albumAxisPreview()}
+            onPreview={(ratio) => previewAlbumRatio(ratio)}
+            onRelease={(moved) => {
+              albumAxisPreview.set("");
+              if (moved) commitAlbumAxis();
+            }}
+            onPick={(year) => jumpAlbumToYear(year)}
+          />
+        </If>
 
         <If when={!keywordMode() && place().kind !== "albums"}>
           <YearAxis

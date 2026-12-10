@@ -30,7 +30,15 @@ export function YearAxis(props: {
   let wasDrag = false;
 
   return (
-    <View testID={props.testID} style={{ width: 56, borderLeftWidth: 1, paddingVertical: 4 }} class="border-border">
+    <View
+      testID={props.testID}
+      // A wide grid beside it must never take the axis's width: the column keeps its
+      // 56 points, and the grid gives up the room instead.
+      // It takes the row's whole height: a segment is a share of the bar, so a bar of
+      // no height draws nothing.
+      style={{ width: 56, minWidth: 56, flexShrink: 0, alignSelf: "stretch", height: "100%", flexDirection: "column", borderLeftWidth: 1, paddingVertical: 4 }}
+      class="border-border"
+    >
       {props.spans.map((span, index) => {
         const current = span.year === props.current;
         return (
