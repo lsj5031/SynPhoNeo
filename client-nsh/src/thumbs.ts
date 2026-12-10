@@ -211,9 +211,11 @@ export class ThumbService implements ThumbSource {
       if (this.active > this.peakActive) this.peakActive = this.active;
       const load = this.ensure(entry.item, entry.size, key)
         .catch((error: unknown) => {
-          // A tile that will not load stays a placeholder; it is retried later.
+          // A tile that will not load says so (the grid draws `tile-broken`) instead of
+          // looking like a wait that never ends; it is retried later.
           this.failed.set(key, this.options.now?.() ?? Date.now());
           this.failures.set(key, error instanceof Error ? error.message : String(error));
+          this.notify?.();
         })
         .finally(() => {
           this.active -= 1;

@@ -82,6 +82,27 @@ test("/ goes to the search box, and Ctrl+K runs a command from the keyboard", as
   await app.waitUntil(() => !app.shows("id:help-sheet"), { timeout: 10_000 });
 });
 
+test("M goes to the month box and R refetches, from the grid, with no click first", async () => {
+  const app = await grid();
+
+  // M puts the keyboard in the month box: the next key pressed is typed there, and
+  // the list under it says where Enter will go.
+  await app.keyboard.press("m");
+  await app.keyboard.press("2");
+  await app.waitFor("id:month-list", { timeout: 10_000 });
+  expect(app.shows("id:month-choice-0")).toBe(true);
+  await app.keyboard.press("escape");
+});
+
+test("R asks the NAS again, as the refresh button does", async () => {
+  const app = await grid();
+  const counts = () => app.requests().filter((request) => (request.body ?? "").includes("count")).length;
+  const before = counts();
+  await app.keyboard.press("r");
+  await app.waitUntil(() => counts() > before, { timeout: 10_000 });
+  expect(app.shows("id:photo-grid")).toBe(true);
+});
+
 test("+ / − / 0 zoom the lightbox and 0 resets it", async () => {
   const app = await grid();
   await app.press("label:IMG_00001.jpg");

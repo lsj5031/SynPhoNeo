@@ -24,8 +24,22 @@ const ITEMS = MONTHS.flatMap((m, mi) =>
   })),
 );
 
-function row(index: number) {
-  const item = ITEMS[index];
+/** 130 photos in two months five apart, so the album needs two pages. */
+const LONG_MONTHS = [
+  { year: 2025, month: 5, count: 70 },
+  { year: 2025, month: 1, count: 60 },
+];
+const LONG_ITEMS = LONG_MONTHS.flatMap((m, mi) =>
+  Array.from({ length: m.count }, (_, i) => ({
+    name: `L${String(m.month).padStart(2, "0")}_${String(m.count - i).padStart(2, "0")}.JPG`,
+    at: Math.floor(new Date(m.year, m.month - 1, 1, 12).getTime() / 1000) + (m.count - i) * 60,
+    unit: 800_000 + mi * 1000 + i,
+  })),
+);
+const LONG_ALBUM = { id: 98, name: "长", itemCount: LONG_ITEMS.length };
+
+function rowOf(items: typeof ITEMS, index: number) {
+  const item = items[index];
   return {
     id: 900_000 + index,
     filename: item.name,
@@ -46,7 +60,11 @@ function row(index: number) {
   };
 }
 
-function routes() {
+function row(index: number) {
+  return rowOf(ITEMS, index);
+}
+
+function routesFor(items: typeof ITEMS, album: { id: number; name: string; itemCount: number }) {
   const base = dsmRoutes({ auth: "no-otp" });
   const handler = base[ENDPOINT];
   return {
@@ -60,9 +78,9 @@ function routes() {
             data: {
               list: [
                 {
-                  id: ALBUM.id,
-                  name: ALBUM.name,
-                  item_count: ALBUM.itemCount,
+                  id: album.id,
+                  name: album.name,
+                  item_count: album.itemCount,
                   type: "normal",
                   shared: false,
                   additional: {
@@ -74,15 +92,15 @@ function routes() {
           },
         };
       }
-      if (params.get("album_id") === String(ALBUM.id)) {
+      if (params.get("album_id") === String(album.id)) {
         const method = params.get("method");
         if (method === "count" || method === "count_with_filter") {
-          return { body: { success: true, data: { count: ALBUM.itemCount } } };
+          return { body: { success: true, data: { count: album.itemCount } } };
         }
         if (method === "list" || method === "list_with_filter") {
           const offset = Number(params.get("offset") ?? 0);
           const limit = Number(params.get("limit") ?? 120);
-          return { body: { success: true, data: { list: ITEMS.slice(offset, offset + limit).map((_, i) => row(offset + i)) } } };
+          return { body: { success: true, data: { list: items.slice(offset, offset + limit).map((_, i) => rowOf(items, offset + i)) } } };
         }
       }
       return handler(request);
@@ -90,11 +108,15 @@ function routes() {
   };
 }
 
-async function openAlbum(): Promise<App> {
-  const app = await open("../FixtureCache.tsx", { network: routes(), width: 1280, height: 860 });
+function routes() {
+  return routesFor(ITEMS, ALBUM);
+}
+
+async function openAlbum(items = ITEMS, album = ALBUM): Promise<App> {
+  const app = await open("../FixtureCache.tsx", { network: routesFor(items, album), width: 1280, height: 860 });
   await goAlbums(app);
-  await app.waitFor(`id:album-${ALBUM.id}`, { timeout: 20_000 });
-  await app.press(`id:album-${ALBUM.id}`);
+  await app.waitFor(`id:album-${album.id}`, { timeout: 20_000 });
+  await app.press(`id:album-${album.id}`);
   await app.waitFor("id:album-photos", { timeout: 20_000 });
   await app.waitUntil(() => app.count("id:tile") > 0, { timeout: 20_000 });
   await app.wait(300);
@@ -177,6 +199,17 @@ test("a month with no photos is the nearest month, with no message", async () =>
   expect(app.texts()).toContain("2025 年 5 月");
   saysNothingIsMissing(app);
   await app.keyboard.press("escape");
+});
+
+test("an album read only to its first page still lands on a month, never on a message", async () => {
+  const app = await openAlbum(LONG_ITEMS, LONG_ALBUM);
+
+  // June 2024 is in neither month, and the album's second page is not read yet. The
+  // jump reads on, finds no June, and goes to the month that is nearer: January.
+  await typeMonth(app, "2024-6");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => barMonth(app) === "2025 年 1 月", { timeout: 20_000 });
+  saysNothingIsMissing(app);
 });
 
 test("Enter takes the nearest month and lands on its header", async () => {

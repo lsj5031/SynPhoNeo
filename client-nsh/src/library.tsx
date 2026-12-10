@@ -43,7 +43,8 @@ import {
   X,
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
-import { jumpLabel, monthChoices, type MonthChoice } from "./jump";
+import { jumpLabel, monthChoices, nearestMonth, type MonthChoice } from "./jump";
+import { afterMotion, ENTER_OFFSET, enterStyle, FRAME_MS, transitionTo, VIEWER_FROM_OPACITY } from "./motion";
 import { Notice, showToast, ToastHost } from "./notice";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
@@ -93,7 +94,7 @@ import {
 import { formatCount, messageOf, startedAt } from "./shared";
 import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, albumCoverUrl, type AlbumNode, type PhotoItem, type ThumbSize } from "./synology";
 import { byDate, DEFAULT_SORT, sortLabel, SORT_OPTIONS, type SortKey } from "./sort";
-import type { ThumbService } from "./thumbs";
+import type { ThumbService, ThumbState } from "./thumbs";
 import {
   bucketsOfItems,
   buildRows,
@@ -164,6 +165,11 @@ function Tile(props: {
   index: number;
   /** The tile's image source: an object URL from the cache, or "" while loading. */
   src: string;
+  /**
+   * Where the thumbnail stands. `failed` is drawn as a fact, not as a wait: a tile
+   * that will not load looks the same as one still loading otherwise, for a minute.
+   */
+  thumb?: ThumbState;
   /** The keyboard's photo: a ring, so the arrows' target is never a guess (rule 4). */
   selected?: boolean;
   onOpen: (index: number) => void;
@@ -192,8 +198,18 @@ function Tile(props: {
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />
       </If>
-      <If when={props.src === ""}>
+      <If when={props.src === "" && props.thumb !== "failed"}>
         <View testID="tile-loading" style={{ flex: 1, height: "100%", opacity: 0.35 }} class="bg-muted" />
+      </If>
+      <If when={props.src === "" && props.thumb === "failed"}>
+        <View
+          testID="tile-broken"
+          accessibilityLabel={`${item.filename} 的缩略图取不到`}
+          style={{ flex: 1, height: "100%", alignItems: "center", justifyContent: "center" }}
+          class="bg-muted"
+        >
+          <Glyph icon={X} tone="muted" />
+        </View>
       </If>
       <If when={props.selected === true}>
         <View
@@ -429,10 +445,19 @@ export function Library(props: {
   let cacheClearedAt = 0;
   /** The search input, for `/`. */
   let keywordInput: { focus(): void } | null = null;
+  /** The month box, for `M`. */
+  let monthInput: { focus(): void } | null = null;
   /** The path popover's search box, focused by Ctrl+L when the list is long. */
   let pathSearchRef: { focus(): void } | null = null;
   /** True for the one frame after the lightbox opens: the media is still at the tile. */
   const viewerEntering = signal(false);
+  /** True while the lightbox is on its way back into its tile (rule 3). */
+  const viewerClosing = signal(false);
+  /** True for the first frame of a surface that just arrived: its fade-in. */
+  const albumArriving = signal(false);
+  const monthArriving = signal(false);
+  /** The album grid's scroll offset, so its lightbox can open out of its own tile. */
+  const albumScrollY = signal(0);
 
   let scrollRef: ScrollRef | null = null;
   /** The album grid's scroll, so a new album starts at its first row. */
@@ -880,28 +905,36 @@ export function Library(props: {
   });
 
   /**
-   * Where the lightbox grows from: the tile's middle, in viewport coordinates, so the
-   * photo visibly comes out of the cell that was pressed (rule 3).
+   * Where the lightbox grows from and closes back into: the pressed tile's middle, in
+   * window coordinates, so the photo visibly comes out of the cell that was pressed
+   * (rule 3). The timeline and an album are two layouts, so each is measured with its
+   * own rows, tile size and scroll — one origin, both grids.
    */
   const viewerOrigin = computed(() => {
     const index = viewer();
     if (index === null) return null;
-    const all = rows();
+    const inAlbum = viewerScope() === "album";
+    const all = inAlbum ? albumRows() : rows();
+    const begins = inAlbum ? albumStarts() : starts();
+    const tile = inAlbum ? albumTile() : tileSize();
+    const scroll = inAlbum ? albumScrollY() : scrollY();
     const rowIndex = all.findIndex((row) => row.kind === "photos" && index >= row.from && index < row.from + row.count);
     if (rowIndex < 0) return null;
     const row = all[rowIndex];
     if (row.kind !== "photos") return null;
     const column = index - row.from;
-    const x = PAD + column * (tileSize() + GAP) + tileSize() / 2;
-    const y = (starts()[rowIndex] ?? 0) - scrollY() + tileSize() / 2;
-    const width = gridWidth();
-    const height = viewHeight() > 0 ? viewHeight() : 700;
+    const x = PAD + column * (tile + GAP) + tile / 2;
+    const y = (begins[rowIndex] ?? 0) - scroll + tile / 2;
+    const width = inAlbum ? albumWidth() : gridWidth();
+    const height = inAlbum ? (albumViewHeight() > 0 ? albumViewHeight() : 700) : viewHeight() > 0 ? viewHeight() : 700;
     return {
-      x: (x - width / 2) / Math.max(1, width),
-      y: (y - height / 2) / Math.max(1, height),
-      scale: Math.max(0.04, Math.min(0.6, tileSize() / Math.max(width, height))),
+      dx: x - width / 2,
+      dy: y - height / 2,
+      scale: Math.max(0.04, Math.min(0.6, tile / Math.max(width, height))),
     };
   });
+  /** The media is at its tile this frame: opening out of it, or going back into it. */
+  const viewerAtTile = computed(() => (viewerEntering() || viewerClosing()) && viewerOrigin() !== null);
 
   /** Everything Ctrl+K can run, built from the same state the buttons read. */
   const commands = computed<Command[]>(() => {
@@ -1136,6 +1169,16 @@ export function Library(props: {
   /** The list is drawn only while it has a month to name. */
   const monthListShown = computed(() => monthOpen() && monthList().rows.length > 0);
 
+  // The list drops out of the field it belongs to when it opens (rule 3). Rows that
+  // change as the text changes do not re-play it: a list that moved on every
+  // keystroke would read as a fault, not as motion.
+  effect(() => {
+    if (!monthListShown()) return;
+    monthArriving.set(true);
+    const timer = setTimeout(() => monthArriving.set(false), FRAME_MS);
+    return () => clearTimeout(timer);
+  });
+
   /** The row Enter takes: the highlighted one, else the first. */
   function pickedMonth(): MonthChoice | undefined {
     const rows = monthList().rows;
@@ -1192,9 +1235,40 @@ export function Library(props: {
     closeMonth();
   }
 
+  /**
+   * The lightbox goes back into the tile it came from before it goes away (rule 3),
+   * so the grid is found exactly where it was left. A close already under way
+   * finishes at once; with the system's animations off it never starts.
+   */
+  function closeViewer() {
+    if (viewer() === null) return;
+    if (viewerClosing()) {
+      viewerClosing.set(false);
+      viewer.set(null);
+      return;
+    }
+    if (viewerOrigin() === null) {
+      viewer.set(null);
+      return;
+    }
+    viewerClosing.set(true);
+    afterMotion("viewer", () => {
+      // A newer photo, or a close that was finished by hand, is not this one's.
+      if (!viewerClosing()) return;
+      viewerClosing.set(false);
+      viewer.set(null);
+    });
+  }
+
+  /** A close that is not an arrival anywhere: a new album, a new place, a new session. */
+  function shutViewer() {
+    viewerClosing.set(false);
+    viewer.set(null);
+  }
+
   function step(delta: number) {
     const index = viewer();
-    if (index === null) return;
+    if (index === null || viewerClosing()) return;
     const next = index + delta;
     if (next < 0 || next >= viewerTotal()) return;
     viewer.set(next);
@@ -1337,6 +1411,18 @@ export function Library(props: {
     if (source === undefined) return thumbUrl(base(), sid(), item, size);
     thumbTick();
     return source.url(item, size);
+  }
+
+  /**
+   * How a tile's thumbnail stands, for the tile to draw the same fact the viewer
+   * will: a photo that will not load says so at once, instead of waiting for a
+   * placeholder to turn into one in a minute.
+   */
+  function thumbState(item: PhotoItem, size: ThumbSize): ThumbState {
+    const source = props.thumbs;
+    if (source === undefined) return "ready";
+    thumbTick();
+    return source.state(item, size);
   }
 
   /** Every loaded photo in these rows, in grid order. */
@@ -1709,9 +1795,11 @@ export function Library(props: {
     viewerImageError.set("");
     infoOpen.set(false);
     const nowOpen = index !== null;
+    // A photo that opens cancels a close under way: the newest action wins.
+    if (nowOpen) viewerClosing.set(false);
     if (nowOpen && !wasOpen) {
       viewerEntering.set(true);
-      setTimeout(() => viewerEntering.set(false), 24);
+      setTimeout(() => viewerEntering.set(false), FRAME_MS);
     }
     wasOpen = nowOpen;
   });
@@ -2043,7 +2131,7 @@ export function Library(props: {
     pages.set({});
     total.set(0);
     sticky.set("");
-    viewer.set(null);
+    shutViewer();
     firstThumbAt.set(0);
     windowStart.set(0);
     filter.set(NO_FILTER);
@@ -2293,7 +2381,8 @@ export function Library(props: {
     // A page still on the wire belongs to the album that was open before.
     albumRequest += 1;
     viewerScope.set("timeline");
-    viewer.set(null);
+    shutViewer();
+    albumScrollY.set(0);
     albumScrollRef?.scrollTo({ y: 0, animated: false });
     await loadAlbumPhotos(0);
   }
@@ -2380,6 +2469,7 @@ export function Library(props: {
    */
   function onAlbumScroll(event: { offset: { y: number }; size: { height: number } }) {
     if (event.size.height > 0 && event.size.height !== albumViewHeight()) albumViewHeight.set(event.size.height);
+    albumScrollY.set(event.offset.y);
     const all = albumRows();
     if (all.length === 0) return;
     // The same rule as the timeline: the name is the month of the first row under
@@ -2395,6 +2485,18 @@ export function Library(props: {
       void loadAlbumPhotos(albumPhotos().length);
     }
   }
+
+  // Opening an album, and coming back to the list, is one surface arriving where the
+  // other was: it fades in over a frame instead of appearing between two frames.
+  let lastAlbumOpen: number | null = null;
+  effect(() => {
+    const id = albumOpen();
+    if (id === lastAlbumOpen) return;
+    lastAlbumOpen = id;
+    albumArriving.set(true);
+    const timer = setTimeout(() => albumArriving.set(false), FRAME_MS);
+    return () => clearTimeout(timer);
+  });
 
   /**
    * A month to land on. A page that just arrived is drawn on the next pass, and a
@@ -2470,12 +2572,17 @@ export function Library(props: {
         : section.year === jump.year && section.month === jump.month;
     const found = await readAlbumUntil(() => albumSections().some(wanted));
     const section = found ? albumSections().find(wanted) : undefined;
-    if (section === undefined) {
-      showToast(`这里没有 ${asked} 的照片`);
+    if (section !== undefined) {
+      scrollAlbumToSection(section);
+      showToast(`已跳到 ${section.label}`);
       return;
     }
-    scrollAlbumToSection(section);
-    showToast(`已跳到 ${section.label}`);
+    // The album has no photo that month: the same rule as the list (rule 9), the
+    // nearest month that does, and nothing is said about the one that does not.
+    const nearest = nearestMonth(albumSections(), jump.year, jump.month);
+    if (nearest === undefined) return;
+    scrollAlbumToSection(nearest);
+    showToast(`已跳到 ${nearest.label}`);
   }
 
   /**
@@ -2622,6 +2729,10 @@ export function Library(props: {
         pageup: () => moveSelection(0, -rowsPerScreen()),
         pagedown: () => moveSelection(0, rowsPerScreen()),
         "/": () => keywordInput?.focus(),
+        // The month box and the refresh sit on a key of their own: every step of the
+        // way in — jump, open, retry — is one key from the grid (rule 4).
+        m: () => monthInput?.focus(),
+        r: () => void refreshNow(),
         f: () => toggleFolderPanel(),
       },
       { when: "notEditing" },
@@ -2644,7 +2755,7 @@ export function Library(props: {
           if (paletteOpen()) return paletteOpen.set(false);
           if (settingsOpen()) return settingsOpen.set(false);
           if (helpOpen()) return helpOpen.set(false);
-          if (open()) return viewer.set(null);
+          if (open()) return closeViewer();
           if (albumOpen() !== null) return place.set({ kind: "albums" });
           if (panel() !== "none") return panel.set("none");
         },
@@ -2856,7 +2967,15 @@ export function Library(props: {
         {/* A month jump reads pages forward in date order: under any other order it
             cannot work, so it is not offered (rule 2). */}
         <If when={byDate(currentSort())}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        {/* Its key is on the control, as the path's and the close button's are. */}
+        <View
+          style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+          tooltip={
+            <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+              <Text style={{ color: colors.background, fontSize: 12 }}>跳到月份 (M)</Text>
+            </Tooltip>
+          }
+        >
           <Glyph icon={Search} tone="muted" />
           {/* The box takes the month in any shape a person writes it, and the list
               under it says which months that is and where Enter will land, before
@@ -2864,6 +2983,10 @@ export function Library(props: {
           <View style={{ position: "relative" }}>
             <Input
               testID="month-jump"
+              ref={(node) => {
+                monthInput = node;
+              }}
+              accessibilityLabel="跳到月份 (M)"
               value={monthDraft()}
               placeholder="跳到 2026-11"
               submitBehavior="submit"
@@ -2902,6 +3025,7 @@ export function Library(props: {
                   gap: 1,
                   backgroundColor: colors.background,
                   borderColor: colors.border,
+                  ...enterStyle(monthArriving, -ENTER_OFFSET),
                 }}
               >
                 {monthList().rows.map((row, index) => {
@@ -2986,9 +3110,17 @@ export function Library(props: {
             切换账号
           </Button>
         </If>
-        <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
-          {refreshing() ? "刷新中…" : "刷新"}
-        </Button>
+        <View
+          tooltip={
+            <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+              <Text style={{ color: colors.background, fontSize: 12 }}>刷新 (R)</Text>
+            </Tooltip>
+          }
+        >
+          <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
+            {refreshing() ? "刷新中…" : "刷新"}
+          </Button>
+        </View>
         <IconButton
           testID="command-open"
           label="命令面板 (Ctrl+K)"
@@ -3396,7 +3528,13 @@ export function Library(props: {
               />
             </If>
 
-            <If when={albumOpen() === null}>
+            {/* The album list stays mounted while a grid is open: coming back to it
+                finds the same scroll, not the top (rule 3), and it fades in as it
+                arrives instead of appearing in one frame. */}
+            <View
+              testID="album-list"
+              style={{ flex: 1, display: albumOpen() === null ? "flex" : "none", ...enterStyle(albumArriving) }}
+            >
               <Scroll testID="album-grid" style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, padding: PAD }}>
                   {albums().map((album) => (
@@ -3457,11 +3595,13 @@ export function Library(props: {
                   style={{ padding: PAD }}
                 />
               </If>
-            </If>
+            </View>
 
             <If when={albumOpen() !== null}>
-              <View testID="album-detail" style={{ flex: 1 }}>
-                {/* One notice, one place, one next step (rule 7). */}
+              <View testID="album-detail" style={{ flex: 1, position: "relative", ...enterStyle(albumArriving) }}>
+                {/* One notice, one place, one next step (rule 7). It hangs over the
+                    grid instead of pushing it down: a failed page must not move the
+                    photos the user is reading. */}
                 <If when={albumPhotosError() !== ""}>
                   <Notice
                     testID="album-photos-error"
@@ -3477,7 +3617,15 @@ export function Library(props: {
                         void loadAlbumPhotos(0);
                       },
                     }}
-                    style={{ padding: PAD }}
+                    style={{
+                      position: "absolute",
+                      top: STICKY_HEIGHT,
+                      left: 0,
+                      right: 0,
+                      zIndex: 20,
+                      padding: PAD,
+                      backgroundColor: colors.background,
+                    }}
                   />
                 </If>
                 <If when={albumPhotosBusy() && albumPhotos().length === 0 && albumPhotosError() === ""}>
@@ -3542,6 +3690,7 @@ export function Library(props: {
                               item={item}
                               index={at}
                               src={thumbSrc(item, "m")}
+                              thumb={thumbState(item, "m")}
                               onOpen={() => openAlbumViewer(item.unitId)}
                               onFirstImage={() => undefined}
                             />,
@@ -3633,6 +3782,7 @@ export function Library(props: {
                       item={item}
                       index={at}
                       src={item === undefined ? "" : thumbSrc(item, "m")}
+                      thumb={item === undefined ? undefined : thumbState(item, "m")}
                       selected={selected() === at}
                       onOpen={(openAt) => {
                         selected.set(openAt);
@@ -3739,7 +3889,22 @@ export function Library(props: {
       </View>
 
       <If when={open()}>
-        <View class="bg-media" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 50 }}>
+        <View
+          class="bg-media"
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            zIndex: 50,
+            // Closing: the black goes with the photo, not before it; and a close
+            // never holds the grid hostage — the tiles under it take presses now.
+            opacity: viewerClosing() ? 0 : 1,
+            pointerEvents: viewerClosing() ? "none" : "auto",
+            ...transitionTo("opacity", "viewer"),
+          }}
+        >
           <View style={{ flexDirection: "row", alignItems: "center", padding: 12, gap: 12 }}>
             {/* A long name is cut in the middle and shown whole on hover (rule 7). */}
             <View
@@ -3759,7 +3924,7 @@ export function Library(props: {
               </Text>
             </View>
             <View style={{ flex: 1 }} />
-            <IconButton label="关闭 (Esc)" icon={X} tone="onMedia" onPress={() => viewer.set(null)} />
+            <IconButton label="关闭 (Esc)" icon={X} tone="onMedia" onPress={() => closeViewer()} />
           </View>
 
           {/* It grows out of the tile that was pressed: the one frame at the tile's
@@ -3770,17 +3935,15 @@ export function Library(props: {
               alignItems: "center",
               justifyContent: "center",
               padding: 8,
-              opacity: viewerEntering() ? 0.15 : 1,
-              transform:
-                viewerEntering() && viewerOrigin() !== null
-                  ? [
-                      { translateX: viewerOrigin()!.x * (gridWidth() > 0 ? gridWidth() : 1200) },
-                      { translateY: viewerOrigin()!.y * (viewHeight() > 0 ? viewHeight() : 700) },
-                      { scale: viewerOrigin()!.scale },
-                    ]
-                  : undefined,
-              transitionProperty: "transform, opacity",
-              transitionDuration: 180,
+              opacity: viewerAtTile() ? VIEWER_FROM_OPACITY : 1,
+              transform: viewerAtTile()
+                ? [
+                    { translateX: viewerOrigin()!.dx },
+                    { translateY: viewerOrigin()!.dy },
+                    { scale: viewerOrigin()!.scale },
+                  ]
+                : undefined,
+              ...transitionTo("transform, opacity", "viewer"),
             }}
           >
             <If when={!viewerIsVideo()}>

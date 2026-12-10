@@ -27,6 +27,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { keys: "Ctrl+K", what: "命令面板" },
   { keys: "?", what: "快捷键" },
   { keys: "/", what: "搜索" },
+  { keys: "M", what: "跳到月份" },
+  { keys: "R", what: "刷新" },
   { keys: "← → ↑ ↓", what: "移动选中" },
   { keys: "Enter", what: "打开选中" },
   { keys: "Home / End", what: "第一张 / 最后一格" },

@@ -142,6 +142,33 @@ function distanceText(distance: number): string {
 }
 
 /**
+ * The month with photos nearest `year`/`month`; a tie goes to the earlier month, so
+ * February between January and May lands on January. `undefined` for a list with no
+ * months at all. The month box and an album's forward read both use this one rule.
+ */
+export function nearestMonth(
+  sections: readonly TimelineSection[],
+  year: number,
+  month: number,
+): TimelineSection | undefined {
+  // A whole year is looked for at its middle: June is as far from January as from
+  // December, so the year's own months win wherever they are.
+  return nearestToIndex(sections, monthIndex(year, month === 0 ? 6 : Math.min(12, Math.max(1, month))));
+}
+
+/** The one tidying rule, by `monthIndex`: nearest wins, and an even gap goes earlier. */
+function nearestToIndex(sections: readonly TimelineSection[], target: number): TimelineSection | undefined {
+  return sections.reduce<TimelineSection | undefined>((best, section) => {
+    if (best === undefined) return section;
+    const gap = Math.abs(monthIndex(section.year, section.month) - target);
+    const bestGap = Math.abs(monthIndex(best.year, best.month) - target);
+    if (gap !== bestGap) return gap < bestGap ? section : best;
+    // February between January and March is as near to each: January is taken.
+    return monthIndex(section.year, section.month) < monthIndex(best.year, best.month) ? section : best;
+  }, undefined);
+}
+
+/**
  * The list under the month box: the months the text names, or — when that month has
  * no photos — the nearest month that does. A gap is not an error: January and May in
  * an album means February lands on January, and the row says so before Enter is
@@ -169,14 +196,7 @@ export function monthChoices(text: string, sections: readonly TimelineSection[],
   };
 
   /** The month with photos nearest `target`; a tie goes to the earlier month. */
-  const nearestTo = (target: number): TimelineSection =>
-    sections.reduce((best, section) => {
-      const gap = Math.abs(monthIndex(section.year, section.month) - target);
-      const bestGap = Math.abs(monthIndex(best.year, best.month) - target);
-      if (gap !== bestGap) return gap < bestGap ? section : best;
-      // February between January and March is as near to each: January is taken.
-      return monthIndex(section.year, section.month) < monthIndex(best.year, best.month) ? section : best;
-    });
+  const nearestTo = (target: number): TimelineSection => nearestToIndex(sections, target) ?? sections[0];
 
   const listOf = (sections_: TimelineSection[]): MonthChoice[] =>
     sections_
