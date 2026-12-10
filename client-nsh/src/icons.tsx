@@ -87,6 +87,15 @@ export const DensityMedium: IconNode = [
 
 export const DensityLarge: IconNode = [["rect", { x: "3", y: "3", width: "18", height: "18", rx: "2" }]];
 
+/** The sort control: lines longest first, and the arrow that says which way. */
+export const SortIcon: IconNode = [
+  ["path", { d: "M4 6h10" }],
+  ["path", { d: "M4 12h7" }],
+  ["path", { d: "M4 18h4" }],
+  ["path", { d: "M18 5v14" }],
+  ["path", { d: "M15 16l3 3 3-3" }],
+];
+
 /** Where an icon takes its color: the media bars are drawn on a dark cover. */
 export type IconTone = "foreground" | "muted" | "onMedia";
 

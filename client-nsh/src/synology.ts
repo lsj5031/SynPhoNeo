@@ -4,6 +4,7 @@
 // Only the transport (fetch instead of the pooled DSM client) and the session store differ.
 
 import type { NasConfig } from "./config";
+import { DEFAULT_SORT, sortParams, type SortKey } from "./sort";
 import {
   filterParams,
   NO_FILTER,
@@ -434,14 +435,18 @@ export class SynologyPhotos {
     return asNumber((data ?? {}).count) ?? 0;
   }
 
-  async page(offset: number, limit: number, filter: PhotoFilter = NO_FILTER): Promise<PhotoItem[]> {
+  async page(
+    offset: number,
+    limit: number,
+    filter: PhotoFilter = NO_FILTER,
+    sort: SortKey = DEFAULT_SORT,
+  ): Promise<PhotoItem[]> {
     const extra = filterParams(filter);
     const method = Object.keys(extra).length > 0 ? "list_with_filter" : "list";
     const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, method, {
       offset: String(offset),
       limit: String(limit),
-      sort_by: "takentime",
-      sort_direction: "desc",
+      ...sortParams(sort),
       additional: JSON.stringify(PAGE_ADDITIONAL),
       ...extra,
     })) as { list?: unknown } | null;
@@ -575,13 +580,17 @@ export class SynologyPhotos {
    * whole library, which is exactly what made an earlier round call this impossible;
    * `count` with the scalar answers the album's own `item_count` (199 of 87,733).
    */
-  async albumPage(albumId: number, offset: number, limit: number): Promise<PhotoItem[]> {
+  async albumPage(
+    albumId: number,
+    offset: number,
+    limit: number,
+    sort: SortKey = DEFAULT_SORT,
+  ): Promise<PhotoItem[]> {
     const data = (await this.request("SYNO.Foto.Browse.Item", ITEM_VERSION, "list", {
       album_id: String(albumId),
       offset: String(offset),
       limit: String(limit),
-      sort_by: "takentime",
-      sort_direction: "desc",
+      ...sortParams(sort),
       additional: JSON.stringify(PAGE_ADDITIONAL),
     })) as { list?: unknown } | null;
 

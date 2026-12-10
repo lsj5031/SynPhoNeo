@@ -37,6 +37,7 @@ import {
   Play,
   Search,
   SettingsIcon,
+  SortIcon,
   VolumeOff,
   VolumeOn,
   X,
@@ -91,6 +92,7 @@ import {
 } from "./facets";
 import { formatCount, messageOf, startedAt } from "./shared";
 import { originalUrl, SessionExpiredError, SynologyPhotos, thumbUrl, albumCoverUrl, type AlbumNode, type PhotoItem, type ThumbSize } from "./synology";
+import { byDate, DEFAULT_SORT, sortLabel, SORT_OPTIONS, type SortKey } from "./sort";
 import type { ThumbService } from "./thumbs";
 import {
   bucketsOfItems,
@@ -99,6 +101,7 @@ import {
   clamp01,
   contentHeight as contentHeightOf,
   firstPhotoRowOfSection,
+  flatSection,
   monthSections,
   rowAtOffset,
   rowStarts,
@@ -325,6 +328,23 @@ export function Library(props: {
   /** The selected folder's path; kept so the chip can name it before the tree is open. */
   const folderPath = signal("");
   const density = signal<Density>("medium");
+  /**
+   * The order each grid asks for: the library has its own, and every album has its
+   * own by album id (`takentime desc` until someone changes it). A date sort is the
+   * only one with months in it.
+   */
+  const librarySort = signal<SortKey>(DEFAULT_SORT);
+  const albumSorts = signal<Record<string, SortKey>>({});
+  /** The sort menu in the toolbar: one press opens it, one press picks. */
+  const sortMenuOpen = signal(false);
+  const openAlbumSort = computed(() => {
+    const id = albumOpen();
+    return id === null ? DEFAULT_SORT : (albumSorts()[String(id)] ?? DEFAULT_SORT);
+  });
+  /** The order of the grid in front: an album's own while one is open. */
+  const currentSort = computed(() =>
+    place().kind === "albums" && albumOpen() !== null ? openAlbumSort() : librarySort(),
+  );
   const exifFields = signal<Record<string, string>>({});
   const originalError = signal("");
   // The lightbox's video: playback is a `paused` prop on the platform's Video
@@ -428,7 +448,9 @@ export function Library(props: {
    * order (docs/api-probe.md §14), so a section starts where the month changes and
    * its offset is the album's own item position — what the grid scrolls to.
    */
-  const albumSections = computed(() => sectionsOfItems(albumPhotos()));
+  const albumSections = computed(() =>
+    byDate(openAlbumSort()) ? sectionsOfItems(albumPhotos()) : [flatSection(albumPhotos().length)],
+  );
   /**
    * The album grid's own width and tiles. `gridWidth` is the middle alone — the axis
    * beside it is a sibling, so its AXIS_WIDTH is already out of this number.
@@ -888,6 +910,9 @@ export function Library(props: {
     list.push({ id: "density-small", title: "缩略图：小", run: () => setDensity("small") });
     list.push({ id: "density-medium", title: "缩略图：中", run: () => setDensity("medium") });
     list.push({ id: "density-large", title: "缩略图：大", run: () => setDensity("large") });
+    for (const option of SORT_OPTIONS) {
+      list.push({ id: `sort-${option.key}`, title: `排序：${option.label}`, run: () => chooseSort(option.key) });
+    }
     list.push({ id: "filter-camera", title: "按相机筛选", run: () => panel.set("camera") });
     list.push({ id: "filter-lens", title: "按镜头筛选", run: () => panel.set("lens") });
     list.push({ id: "filter-clear", title: "清空所有筛选", run: () => clearFilter() });
@@ -923,7 +948,7 @@ export function Library(props: {
         try {
           const items =
             keyword === ""
-              ? await props.client().page(page * pageSize(), pageSize(), queryOf(filter()))
+              ? await props.client().page(page * pageSize(), pageSize(), queryOf(filter()), librarySort())
               : await props.client().searchPage(page * pageSize(), pageSize(), keyword);
           pages.update((current) => ({ ...current, [page]: items }));
           if (page === 0) {
@@ -1372,6 +1397,15 @@ export function Library(props: {
           { key: "search", year: 0, month: 0, count, label: "搜索结果", offset: 0, unknown: false },
         ]);
         sticky.set("搜索结果");
+      } else if (!byDate(librarySort())) {
+        // A file-name order has no months to report and no buckets to ask for: the
+        // count stands alone and the grid is one run.
+        const count = await client.count(query);
+        if (seq !== filterSeq) return;
+        total.set(count);
+        applyFlat(count);
+        firstLoadPending = false;
+        console.log(`[filter] done count=${count} order=${librarySort()} ms=${Date.now() - beganAt}`);
       } else {
         // The months are what a cold NAS is slow at (7.5 s on 2026-12-08): the first
         // page is already on its way (above), and the grid draws it while this waits.
@@ -1478,6 +1512,8 @@ export function Library(props: {
       place: where,
       facetSort: facetSort(),
       density: density(),
+      sort: librarySort(),
+      albumSorts: albumSorts(),
       filter: {
         ...filter(),
         // Kept in the old spelling too, so a file written here still reads in a build
@@ -1499,6 +1535,39 @@ export function Library(props: {
       saveTimer = undefined;
       saveViewNow();
     }, 400);
+  }
+
+  /**
+   * A new order for the grid in front. An album keeps its own (saved with the view),
+   * the library keeps another, and each starts again from its first page.
+   */
+  function chooseSort(next: SortKey) {
+    sortMenuOpen.set(false);
+    const album = albumOpen();
+    if (place().kind === "albums" && album !== null) {
+      if (openAlbumSort() === next) return;
+      albumSorts.update((current) => ({ ...current, [String(album)]: next }));
+      scheduleSave();
+      void restartAlbum();
+      return;
+    }
+    if (librarySort() === next) return;
+    librarySort.set(next);
+    scheduleSave();
+    void reload(filter());
+  }
+
+  /** An album whose order changed starts again from its first page. */
+  async function restartAlbum() {
+    if (albumOpen() === null) return;
+    albumPhotos.set([]);
+    albumPhotosError.set("");
+    albumSticky.set("");
+    albumAxisPreview.set("");
+    pendingAlbumJump = null;
+    albumRequest += 1;
+    albumScrollRef?.scrollTo({ y: 0, animated: false });
+    await loadAlbumPhotos(0);
   }
 
   /** Density keeps the first visible photo at the top, within a row. */
@@ -1869,6 +1938,15 @@ export function Library(props: {
     if (first !== undefined) sticky.set(first.label);
   }
 
+  /**
+   * A sort that is not by date has no months: one run of photos, no header row, no
+   * sticky bar and no axis (`flatSection` names no year).
+   */
+  function applyFlat(count: number) {
+    sections.set([flatSection(count)]);
+    sticky.set("");
+  }
+
   effect(() => {
     props.epoch();
     sections.set([]);
@@ -1930,6 +2008,8 @@ export function Library(props: {
     const first = pages()[0];
     if (!firstLoadPending || provisionalPainted || first === undefined || first.length === 0) return;
     if (keywordMode() || sections().length > 0) return;
+    // Only a date order has months to group: a file-name page is not a month range.
+    if (!byDate(librarySort())) return;
     const buckets = bucketsOfItems(first);
     if (buckets.length === 0) return;
     provisionalPainted = true;
@@ -1958,6 +2038,8 @@ export function Library(props: {
     const landing: Place = saved.kind === "albums" ? { kind: "albums" } : saved;
     place.set(landing);
     facetSort.set(remembered.facetSort);
+    librarySort.set(remembered.sort ?? DEFAULT_SORT);
+    albumSorts.set(remembered.albumSorts ?? {});
     folderPath.set(landing.kind === "folder" ? landing.path : "");
     // A restart inside a folder opens the tree down to it, so the panel is ready.
     if (landing.kind === "folder" && landing.path !== "") void seedTree();
@@ -2155,7 +2237,7 @@ export function Library(props: {
     const request = ++albumRequest;
     let more = false;
     try {
-      const page = await props.client().albumPage(album, offset, pageSize());
+      const page = await props.client().albumPage(album, offset, pageSize(), openAlbumSort());
       if (request !== albumRequest) return;
       albumPhotos.update((list) => [...list, ...page]);
       if (page.length > 0) props.thumbs?.want(page, "m", 0);
@@ -2475,6 +2557,7 @@ export function Library(props: {
       {
         escape: () => {
           // The path's list hangs over the grid: Esc takes it first of all.
+          if (sortMenuOpen()) return sortMenuOpen.set(false);
           if (pathOpen()) return closePath();
           // The folder overlay sits over the grid, so Esc takes it away first.
           if (panel() === "folder") return panel.set("none");
@@ -2633,6 +2716,9 @@ export function Library(props: {
           testID={searchFocused() ? "search-focused" : "search-field"}
           style={{
             flex: 1,
+            // The path gives up its width first: a search box too narrow to read is no
+            // search box at all.
+            minWidth: 132,
             display: place().kind === "albums" ? "none" : "flex",
             flexDirection: "row",
             alignItems: "center",
@@ -2671,6 +2757,9 @@ export function Library(props: {
             </Button>
           </View>
         </If>
+        {/* A month jump reads pages forward in date order: under any other order it
+            cannot work, so it is not offered (rule 2). */}
+        <If when={byDate(currentSort())}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Glyph icon={Search} tone="muted" />
           <Input
@@ -2683,6 +2772,17 @@ export function Library(props: {
             style={{ width: 116, fontFamily: FONT_SANS, fontSize: 13 }}
           />
         </View>
+        </If>
+        {/* One press opens the four orders the NAS honours; one press picks. */}
+        <IconButton
+          testID="sort-open"
+          label={`排序：${sortLabel(currentSort())}`}
+          icon={SortIcon}
+          pressed={sortMenuOpen()}
+          active={sortMenuOpen()}
+          tone="muted"
+          onPress={() => sortMenuOpen.update((open) => !open)}
+        />
         <View style={{ flexDirection: "row", gap: 2 }}>
           <IconButton
             testID="density-small"
@@ -3417,7 +3517,7 @@ export function Library(props: {
         </View>
 
         {/* One axis, two places: the years of an album's own list, or the library's. */}
-        <If when={place().kind === "albums" && albumOpen() !== null}>
+        <If when={place().kind === "albums" && albumOpen() !== null && byDate(openAlbumSort())}>
           <YearAxis
             testID="album-axis"
             yearTestID={(year) => `album-axis-${year}`}
@@ -3433,7 +3533,7 @@ export function Library(props: {
           />
         </If>
 
-        <If when={!keywordMode() && place().kind !== "albums"}>
+        <If when={!keywordMode() && place().kind !== "albums" && byDate(librarySort())}>
           <YearAxis
             testID="timeline-axis"
             yearTestID={(year) => `axis-${year}`}
@@ -3751,6 +3851,56 @@ export function Library(props: {
           onSwitchAccount={props.onSwitchAccount}
         />
       </If>
+      {/* The sort menu: under the toolbar's right end, over the grid. A press
+          anywhere else puts it away, and so does Esc. */}
+      <If when={sortMenuOpen()}>
+        <Pressable
+          testID="sort-backdrop"
+          label="关闭"
+          onPress={() => sortMenuOpen.set(false)}
+          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 79 }}
+        />
+        <View
+          testID="sort-menu"
+          class="bg-background border-border"
+          style={{
+            position: "absolute",
+            top: 54,
+            right: 16,
+            width: 216,
+            zIndex: 80,
+            borderWidth: 1,
+            borderRadius: 8,
+            padding: 4,
+            gap: 2,
+          }}
+        >
+          {SORT_OPTIONS.map((option) => (
+            <Pressable
+              testID={`sort-option-${option.key.replace(":", "-")}`}
+              label={option.label}
+              base={colors.background}
+              onPress={() => chooseSort(option.key)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingHorizontal: 8,
+                paddingVertical: 7,
+                borderRadius: 6,
+              }}
+            >
+              <Text class={currentSort() === option.key ? "text-foreground" : "text-muted-foreground"} style={type("muted", { width: 12 })}>
+                {currentSort() === option.key ? "✓" : ""}
+              </Text>
+              <Text class="text-foreground" style={type("body")}>
+                {option.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </If>
+
       <ToastHost />
     </View>
   );

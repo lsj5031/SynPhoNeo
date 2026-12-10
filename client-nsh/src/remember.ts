@@ -9,6 +9,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import process from "process";
 import type { Place } from "./filter";
+import { DEFAULT_SORT, isSortKey, type SortKey } from "./sort";
 import { firstPhotoRowOfSection, type TimelineRow, type TimelineSection } from "./timeline";
 
 export type Density = "small" | "medium" | "large";
@@ -56,6 +57,12 @@ export interface RememberedView {
     itemType?: number;
     keyword: string;
   };
+  /**
+   * The library's own order (schema 2 files without it read as `takentime desc`),
+   * and each album's, by album id — an album keeps the order it was given.
+   */
+  sort?: SortKey;
+  albumSorts?: Record<string, SortKey>;
   /** The month at the top of the grid. */
   year: number;
   month: number;
@@ -110,6 +117,16 @@ function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/** Each album's order, with anything this build cannot ask for left out. */
+function albumSortsOf(value: unknown): Record<string, SortKey> {
+  if (value === null || typeof value !== "object") return {};
+  const out: Record<string, SortKey> = {};
+  for (const [id, sort] of Object.entries(value as Record<string, unknown>)) {
+    if (/^\d+$/.test(id) && isSortKey(sort)) out[id] = sort;
+  }
+  return out;
+}
+
 function looksValid(value: unknown): boolean {
   if (value === null || typeof value !== "object") return false;
   const view = value as Record<string, unknown>;
@@ -154,6 +171,10 @@ export class RememberStore {
         version: 2,
         view: view.view === "albums" ? "albums" : "timeline",
         facetSort: view.facetSort === "name" ? "name" : "count",
+        // A sort this build does not know (an older file, a newer one) falls back to
+        // the default rather than to no order at all.
+        sort: isSortKey(view.sort) ? view.sort : DEFAULT_SORT,
+        albumSorts: albumSortsOf(view.albumSorts),
       };
     } catch {
       return null;

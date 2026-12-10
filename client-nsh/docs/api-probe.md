@@ -594,3 +594,16 @@ additional=["thumbnail","resolution","orientation","video_meta"]
 - 相册界面**不显示筛选行**（`place.kind === "albums"` 时隐藏），标题旁一句「相册里不能筛选」。
 - 相册的列表**只来自** `Browse.Item list` + 标量 `album_id`，永远不回落到时间线的 `pages`。
 - 筛选在切地点时保留：从相册回到时间线/文件夹，原来的相机、日期、标签、关键词都还在。
+
+## 16. 排序：`sort_by` 认哪几个（2026-12-10 真机）
+
+`Browse.Item list`，`album_id=8`（199 张），`offset=0&limit=4`，只换 `sort_by` / `sort_direction`：
+
+| `sort_by` | `asc` / `desc` | 结果 |
+| --- | --- | --- |
+| `takentime` | 都认 | `asc` 首行 `L1220136.JPG`@1732029148；`desc` 首行 `IMG_20260713_133834_1.MOV`@1783949914 |
+| `filename` | 都认 | `asc` 首行 `IMG_20241119_151812.JPG`；`desc` 首行 `L1220233.JPG` |
+| `size` / `mtime` / `create_time` / `default` | — | **120**，`errors: {name: "sort_by", reason: "condition"}` |
+
+所以客户端只给四种（拍摄时间 新↔旧、文件名 A↔Z），`src/sort.ts` 是唯一一张表；
+库与相册用同一对参数（`Browse.Item list` 与 `list_with_filter` 都吃）。

@@ -100,7 +100,10 @@ export function buildRows(
   const safeColumns = Math.max(1, Math.floor(columns));
   const rows: TimelineRow[] = [];
   sections.forEach((section, index) => {
-    rows.push({ key: `${section.key}:header`, kind: "header", section: index, from: section.offset, count: 0 });
+    // A section with no label is not a month: it is the whole list, flat.
+    if (section.label !== "") {
+      rows.push({ key: `${section.key}:header`, kind: "header", section: index, from: section.offset, count: 0 });
+    }
     for (let start = 0; start < section.count; start += safeColumns) {
       rows.push({
         key: `${section.key}:${start}`,
@@ -136,6 +139,14 @@ export function bucketsOfItems(items: readonly { takenAt: number }[]): MonthBuck
     else known.count += 1;
   }
   return [...months.values()].sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month));
+}
+
+/**
+ * The whole list as one run, for a sort that has no months: no header row, no year
+ * on the axis (`unknown` keeps it off), and the sticky bar names nothing.
+ */
+export function flatSection(count: number): TimelineSection {
+  return { key: "flat", year: 0, month: 0, count, label: "", offset: 0, unknown: true };
 }
 
 /**
