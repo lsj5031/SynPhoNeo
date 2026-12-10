@@ -43,7 +43,7 @@ import {
   X,
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
-import { parseMonth, jumpLabel, type MonthJump } from "./jump";
+import { jumpLabel, monthChoices, type MonthChoice } from "./jump";
 import { Notice, showToast, ToastHost } from "./notice";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
@@ -102,10 +102,12 @@ import {
   contentHeight as contentHeightOf,
   firstPhotoRowOfSection,
   flatSection,
+  headerRowOfSection,
   monthSections,
   rowAtOffset,
   rowStarts,
   sectionAtRatio,
+  sectionTop,
   sectionsOfItems,
   yearSpans,
   wheelLineHeight,
@@ -416,6 +418,10 @@ export function Library(props: {
   const infoOpen = signal(false);
   /** What was typed into the month jump box. */
   const monthDraft = signal("");
+  /** The row of the month list Enter takes; -1 is "nothing highlighted". */
+  const monthChoice = signal(-1);
+  /** The list of months under the box: open while there is something to match. */
+  const monthOpen = signal(false);
   /** The search box has the keyboard: `/` goes there, and the field says so. */
   const searchFocused = signal(false);
   /** The filter bar's height, so a panel opens right under it without taking layout. */
@@ -1070,47 +1076,125 @@ export function Library(props: {
     return Math.max(1, Math.floor((viewHeight() > 0 ? viewHeight() : 700) / (tileSize() + GAP)));
   }
 
-  /** Takes the timeline to a month's first photo, sticky bar and all. */
+  /**
+   * Takes the grid to a month's own header, one frame, no animation. The header sits
+   * right under the sticky bar, so the bar names it and its first photo row is the
+   * first one on screen. The first section clamps to 0, the last to the grid's end.
+   */
   function jumpToSection(key: string) {
     const all = rows();
     const sectionIndex = sections().findIndex((section) => section.key === key);
     if (sectionIndex < 0 || all.length === 0) return;
     const section = sections()[sectionIndex];
-    const target = firstPhotoRowOfSection(all, sectionIndex);
+    const header = headerRowOfSection(all, sectionIndex);
     sticky.set(section.label);
-    windowStart.set(target);
-    touchRow(target);
-    scrollRef?.scrollTo({ y: starts()[target] ?? 0, animated: false });
+    windowStart.set(header);
+    touchRow(header, false);
+    scrollRef?.scrollTo({ y: sectionTop(all, starts(), sectionIndex, STICKY_HEIGHT), animated: false });
     selected.set(Math.max(0, section.offset));
     scheduleSave();
   }
 
-  /** `2026-11` typed anywhere: the month, or a plain sentence why not (rule 9). */
-  function jumpToMonth(text: string): boolean {
-    const jump = parseMonth(text);
-    if (jump === null) {
-      showToast("月份写成 2026-11 或 2026 就行");
-      return false;
-    }
-    // An album is a list of its own: its months come forward a page at a time, not
-    // from the filter the library's jump narrows (docs/api-probe.md §15).
-    if (albumOpen() !== null) {
-      void jumpAlbumToMonth(jump);
-      return true;
-    }
-    const list = sections();
-    const section =
-      jump.month === 0
-        ? list.find((entry) => entry.year === jump.year)
-        : list.find((entry) => entry.year === jump.year && entry.month === jump.month);
-    if (section === undefined) {
-      showToast(`这里没有 ${jumpLabel(jump)} 的照片`);
-      return false;
-    }
-    jumpToSection(section.key);
+  /** The month the grid is on now: what "上方/下方" counts from. */
+  const monthHere = computed(() => {
+    if (albumOpen() !== null) return albumSections().find((section) => section.label === albumSticky())?.key ?? "";
+    return sections().find((section) => section.label === sticky())?.key ?? "";
+  });
+
+  /**
+   * The list under the month box. An album reads forward only when the jump is taken,
+   * so a month it has not read yet is offered as the month asked for: the golden
+   * answer is read then, never a neighbour of the pages that happen to be loaded.
+   */
+  const monthList = computed(() => {
+    const chapters = albumOpen() !== null ? albumSections() : sections();
+    const list = monthChoices(monthDraft(), chapters, monthHere());
+    if (albumOpen() === null || list.rows.length > 0) return list;
+    if (list.query.kind !== "month" && list.query.kind !== "year") return list;
+    if (albumPhotos().length >= albumTotal()) return list;
+    const year = list.query.year;
+    const month = list.query.kind === "month" ? list.query.month : 0;
+    const here = chapters.find((section) => section.key === monthHere());
+    const distance = here === undefined ? 0 : year * 12 + (month === 0 ? 1 : month) - (here.year * 12 + here.month);
+    // The grid runs newest first: a later month is above the one in view.
+    const away = distance === 0 ? "就是这里" : distance > 0 ? `上方 ${distance} 个月` : `下方 ${-distance} 个月`;
+    return {
+      query: list.query,
+      note: "",
+      rows: [
+        {
+          key: month === 0 ? `${year}-year` : `${year}-${month}`,
+          year,
+          month,
+          label: jumpLabel({ year, month }),
+          count: -1,
+          distance,
+          detail: `读取相册后显示张数 · ${away}`,
+          nearest: false,
+        },
+      ],
+    };
+  });
+
+  /** The list is drawn only while it has a month to name or a reason to give. */
+  const monthListShown = computed(
+    () => monthOpen() && (monthList().rows.length > 0 || monthList().note !== ""),
+  );
+
+  /** The row Enter takes: the highlighted one, else the first. */
+  function pickedMonth(): MonthChoice | undefined {
+    const rows = monthList().rows;
+    if (rows.length === 0) return undefined;
+    return rows[Math.min(Math.max(monthChoice(), 0), rows.length - 1)];
+  }
+
+  /** Puts the list away and empties the box, so the next jump needs no delete. */
+  function closeMonth() {
+    monthOpen.set(false);
+    monthChoice.set(-1);
     monthDraft.set("");
-    showToast(`已跳到 ${jumpLabel(jump)}`);
-    return true;
+  }
+
+  /**
+   * Up/Down walk the list from the row Enter would take now (the first, while nothing
+   * is highlighted), wrapping at both ends. So the first press of Down visibly moves.
+   */
+  function moveMonthChoice(delta: number) {
+    const rows = monthList().rows;
+    if (rows.length === 0) return;
+    const at = monthChoice() < 0 ? 0 : monthChoice();
+    monthChoice.set(delta > 0 ? (at + 1) % rows.length : (at - 1 + rows.length) % rows.length);
+  }
+
+  /** Goes to the month a row names: the grid's section, or the album's pages. */
+  function jumpToMonth(choice: MonthChoice) {
+    if (albumOpen() !== null) {
+      const section = choice.count < 0 ? undefined : albumSections().find((entry) => entry.key === choice.key);
+      if (section !== undefined) {
+        scrollAlbumToSection(section);
+        showToast(`已跳到 ${section.label}`);
+        return;
+      }
+      void jumpAlbumToMonth({ year: choice.year, month: choice.month }, choice.label);
+      return;
+    }
+    const section = sections().find((entry) => entry.key === choice.key);
+    if (section !== undefined) {
+      jumpToSection(section.key);
+      showToast(`已跳到 ${section.label}`);
+    }
+  }
+
+  /** Enter: the highlighted row, else the first; empty text says how to write one. */
+  function submitMonth() {
+    const choice = pickedMonth();
+    if (choice === undefined) {
+      if (monthDraft().trim() === "") return;
+      showToast("月份写成 2026-11 或 2026 就行");
+      return;
+    }
+    jumpToMonth(choice);
+    closeMonth();
   }
 
   function step(delta: number) {
@@ -1573,7 +1657,7 @@ export function Library(props: {
     albumPhotosError.set("");
     albumSticky.set("");
     albumAxisPreview.set("");
-    pendingAlbumJump = null;
+    pendingAlbumJump.set(null);
     albumRequest += 1;
     albumScrollRef?.scrollTo({ y: 0, animated: false });
     await loadAlbumPhotos(0);
@@ -2210,7 +2294,7 @@ export function Library(props: {
     albumPhotosError.set("");
     albumSticky.set("");
     albumAxisPreview.set("");
-    pendingAlbumJump = null;
+    pendingAlbumJump.set(null);
     albumTotal.set(album?.itemCount ?? 0);
     // A page still on the wire belongs to the album that was open before.
     albumRequest += 1;
@@ -2323,23 +2407,24 @@ export function Library(props: {
    * scroll sent before that pass is clamped to the old, shorter grid — so the jump
    * waits for the rows it names, the same way a remembered view does.
    */
-  let pendingAlbumJump: string | null = null;
+  const pendingAlbumJump = signal<string | null>(null);
 
-  /** The album's first row for a month: the row under the sticky bar. */
+  /** The album's header for a month, right under the sticky bar. */
   function scrollAlbumToSection(section: TimelineSection) {
     albumSticky.set(section.label);
-    pendingAlbumJump = section.key;
+    pendingAlbumJump.set(section.key);
   }
 
-  // A month jump lands once its rows are drawn.
+  // A month jump lands once its rows are drawn, and in one frame: the offset is the
+  // header's own top less the bar, the same sum the drawn rows are laid out with.
   effect(() => {
-    const key = pendingAlbumJump;
+    const key = pendingAlbumJump();
     if (key === null) return;
     const index = albumSections().findIndex((entry) => entry.key === key);
     if (index < 0) return;
-    const target = firstPhotoRowOfSection(albumRows(), index);
-    pendingAlbumJump = null;
-    albumScrollRef?.scrollTo({ y: albumStarts()[target] ?? 0, animated: false });
+    pendingAlbumJump.set(null);
+    const y = sectionTop(albumRows(), albumStarts(), index, STICKY_HEIGHT);
+    albumScrollRef?.scrollTo({ y, animated: false });
     albumSticky.set(albumSections()[index].label);
   });
 
@@ -2384,7 +2469,7 @@ export function Library(props: {
   }
 
   /** A typed month inside an album: read forward to it, then go there. */
-  async function jumpAlbumToMonth(jump: MonthJump): Promise<void> {
+  async function jumpAlbumToMonth(jump: { year: number; month: number }, asked = jumpLabel(jump)): Promise<void> {
     const wanted = (section: TimelineSection) =>
       jump.month === 0
         ? section.year === jump.year
@@ -2392,12 +2477,11 @@ export function Library(props: {
     const found = await readAlbumUntil(() => albumSections().some(wanted));
     const section = found ? albumSections().find(wanted) : undefined;
     if (section === undefined) {
-      showToast(`这里没有 ${jumpLabel(jump)} 的照片`);
+      showToast(`这里没有 ${asked} 的照片`);
       return;
     }
     scrollAlbumToSection(section);
-    monthDraft.set("");
-    showToast(`已跳到 ${jumpLabel(jump)}`);
+    showToast(`已跳到 ${section.label}`);
   }
 
   /** The way into an album this build cannot list: the NAS's own web UI. */
@@ -2567,6 +2651,8 @@ export function Library(props: {
     keymap.bind(
       {
         escape: () => {
+          // An open month list is the nearest thing: Esc puts it away, box emptied.
+          if (monthOpen()) return closeMonth();
           // The path's list hangs over the grid: Esc takes it first of all.
           if (sortMenuOpen()) return sortMenuOpen.set(false);
           if (pathOpen()) return closePath();
@@ -2586,6 +2672,22 @@ export function Library(props: {
       { when: "always" },
     ),
   );
+
+  // The month list takes the arrows and Enter while it is open, and Enter goes to the
+  // row it highlights or to the first one. The box itself keeps the focus, so a
+  // second jump is typed straight away; Esc puts the list (and the text) away.
+  effect(() => {
+    if (!monthOpen()) return;
+    return keymap.bind(
+      {
+        down: () => moveMonthChoice(1),
+        up: () => moveMonthChoice(-1),
+        enter: () => submitMonth(),
+        escape: () => closeMonth(),
+      },
+      { when: "always", overFocused: true },
+    );
+  });
 
   // The path's list takes the arrows and Enter while it is open; Esc is above.
   effect(() => {
@@ -2773,23 +2875,99 @@ export function Library(props: {
         <If when={byDate(currentSort())}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Glyph icon={Search} tone="muted" />
-          <Input
-            testID="month-jump"
-            value={monthDraft()}
-            placeholder="跳到 2026-11"
-            submitBehavior="submit"
-            onChange={(event) => monthDraft.set(event.value)}
-            onSubmit={() => jumpToMonth(monthDraft())}
-            // The hint is secondary text, so it takes the same colour as every other
-            // secondary label (`faint` was 3.5:1 on the dark bar: too dim to read).
-            style={{
-              width: 116,
-              fontFamily: FONT_SANS,
-              fontSize: 13,
-              color: colors.mutedForeground,
-              placeholderColor: colors.mutedForeground,
-            }}
-          />
+          {/* The box takes the month in any shape a person writes it, and the list
+              under it says which months that is and where Enter will land, before
+              it lands: 2024-3, 2024/3, 2024年3月, 2403, 3/2024, 3, or a year. */}
+          <View style={{ position: "relative" }}>
+            <Input
+              testID="month-jump"
+              value={monthDraft()}
+              placeholder="跳到 2026-11"
+              submitBehavior="submit"
+              autoCapitalize="none"
+              autoCorrect={false}
+              onChange={(event) => {
+                monthDraft.set(event.value);
+                monthChoice.set(-1);
+                monthOpen.set(event.value.trim() !== "");
+              }}
+              onSubmit={() => submitMonth()}
+              // The hint is secondary text, so it takes the same colour as every other
+              // secondary label (`faint` was 3.5:1 on the dark bar: too dim to read).
+              style={{
+                width: 116,
+                fontFamily: FONT_SANS,
+                fontSize: 13,
+                color: colors.mutedForeground,
+                placeholderColor: colors.mutedForeground,
+              }}
+            />
+            <If when={monthListShown()}>
+              <View
+                testID="month-list"
+                class="bg-background border-border"
+                style={{
+                  position: "absolute",
+                  top: "100%",
+                  left: 0,
+                  marginTop: 6,
+                  width: 300,
+                  zIndex: 46,
+                  borderWidth: 1,
+                  borderRadius: 8,
+                  padding: 4,
+                  gap: 1,
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                }}
+              >
+                <If when={monthList().note !== ""}>
+                  <Text
+                    testID="month-note"
+                    class="text-muted-foreground"
+                    style={type("muted", { paddingHorizontal: 8, paddingVertical: 4 })}
+                  >
+                    {monthList().note}
+                  </Text>
+                </If>
+                {monthList().rows.map((row, index) => {
+                  // The first row is what Enter takes until an arrow moves the choice.
+                  const active = index === (monthChoice() < 0 ? 0 : monthChoice());
+                  return (
+                    <Pressable
+                      testID={`month-choice-${index}`}
+                      onPress={() => {
+                        jumpToMonth(row);
+                        closeMonth();
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "baseline",
+                        gap: 6,
+                        paddingHorizontal: 8,
+                        paddingVertical: 5,
+                        borderRadius: 6,
+                        backgroundColor: active ? colors.muted : "transparent",
+                      }}
+                    >
+                      <Text
+                        class="text-foreground"
+                        style={type("body", { fontWeight: 600, numberOfLines: 1 })}
+                      >
+                        {row.nearest ? `跳到 ${row.label}？` : row.label}
+                      </Text>
+                      <Text
+                        class="text-muted-foreground"
+                        style={type("muted", { numberOfLines: 1 })}
+                      >
+                        {row.count < 0 ? row.detail : `· ${row.detail}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </If>
+          </View>
         </View>
         </If>
         {/* One press opens the four orders the NAS honours; one press picks. */}
@@ -3896,6 +4074,16 @@ export function Library(props: {
           dataDir={REMEMBER_PATH === "" ? "" : REMEMBER_PATH.replace(/[\\/][^\\/]*$/, "")}
           logPath={HEARTBEAT_LOG_PATH}
           onSwitchAccount={props.onSwitchAccount}
+        />
+      </If>
+      {/* The month list's backdrop: a press anywhere else puts it away with the box
+          emptied. It sits under the toolbar (zIndex 42), so the list stays on top. */}
+      <If when={monthListShown()}>
+        <Pressable
+          testID="month-backdrop"
+          label="关闭"
+          onPress={() => closeMonth()}
+          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 41 }}
         />
       </If>
       {/* The sort menu: under the toolbar's right end, over the grid. A press

@@ -48,6 +48,8 @@ export function YearAxis(props: {
             testID={props.yearTestID(span.year)}
             role="button"
             accessibilityLabel={`${span.year} 年`}
+            // The year on screen is marked, for the eye and for assistive technologies.
+            accessibilityState={{ selected: current }}
             onLayout={(event) => heights.set(index, event.bounds.size.height)}
             onStartShouldSetResponder={() => true}
             onResponderGrant={(event) => {

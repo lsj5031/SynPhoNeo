@@ -4,6 +4,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes } from "./fixtures/dsm";
+import { monthChoices, parseMonthText } from "../src/jump";
 
 const VIEWPORT = { width: 1280, height: 860 };
 
@@ -15,6 +16,55 @@ async function facetsApp() {
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
   return app;
 }
+
+test("every way a person writes a month is the same month", () => {
+  for (const text of ["2024-3", "2024-03", "2024/3", "2024.3", "2024年3月", "2024 3", "2403", "3/2024"]) {
+    expect(parseMonthText(text)).toEqual({ kind: "month", year: 2024, month: 3 });
+  }
+  expect(parseMonthText("2024")).toEqual({ kind: "year", year: 2024 });
+  expect(parseMonthText("2024年")).toEqual({ kind: "year", year: 2024 });
+  expect(parseMonthText("3")).toEqual({ kind: "monthNumber", month: 3 });
+  // 19xx and 20xx are years; any other four digits are a two-digit year and a month.
+  expect(parseMonthText("1999")).toEqual({ kind: "year", year: 1999 });
+  expect(parseMonthText("202403")).toEqual({ kind: "month", year: 2024, month: 3 });
+  expect(parseMonthText("2024-13")).toEqual({ kind: "impossible", year: 2024, month: 13 });
+  expect(parseMonthText("十一月")).toEqual({ kind: "invalid" });
+  expect(parseMonthText(" ")).toEqual({ kind: "invalid" });
+});
+
+const SECTIONS = [
+  { key: "2025-2", year: 2025, month: 2, count: 30, label: "2025 年 2 月", offset: 0, unknown: false },
+  { key: "2024-12", year: 2024, month: 12, count: 12, label: "2024 年 12 月", offset: 30, unknown: false },
+  { key: "2024-3", year: 2024, month: 3, count: 40, label: "2024 年 3 月", offset: 42, unknown: false },
+  { key: "2023-11", year: 2023, month: 11, count: 8, label: "2023 年 11 月", offset: 82, unknown: false },
+];
+
+test("the list is the months the text names, or the nearest with a reason", () => {
+  // A bare 3 is the nearest March, with how far above it is and how many it holds.
+  const march = monthChoices("3", SECTIONS, "2025-2");
+  expect(march.rows.map((row) => row.label)).toEqual(["2024 年 3 月"]);
+  expect(march.rows[0]?.detail).toBe("40 张 · 下方 11 个月");
+  expect(march.note).toBe("");
+
+  // A year is its own months, nearest first.
+  const year = monthChoices("2024", SECTIONS, "2025-2");
+  expect(year.rows.map((row) => row.label)).toEqual(["2024 年 12 月", "2024 年 3 月"]);
+
+  // A month that cannot exist: the reason, and the nearest month as the one row.
+  const impossible = monthChoices("2024-13", SECTIONS, "2025-2");
+  expect(impossible.note).toBe("没有 2024 年 13 月");
+  expect(impossible.rows.map((row) => row.label)).toEqual(["2024 年 12 月"]);
+  expect(impossible.rows[0]?.nearest).toBe(true);
+
+  // A month far past the library lands on the nearest month that exists.
+  const far = monthChoices("2099-13", SECTIONS, "2025-2");
+  expect(far.note).toBe("没有 2099 年 13 月");
+  expect(far.rows.map((row) => row.label)).toEqual(["2025 年 2 月"]);
+
+  // The same month on screen is "就是这里", and text that is no month is no guess.
+  expect(monthChoices("2025-2", SECTIONS, "2025-2").rows[0]?.detail).toBe("30 张 · 就是这里");
+  expect(monthChoices("十一月", SECTIONS, "2025-2").rows).toEqual([]);
+});
 
 test("a typed month is a jump, and a month that is not there says so", async () => {
   const app = await facetsApp();
@@ -31,15 +81,46 @@ test("a typed month is a jump, and a month that is not there says so", async () 
     timeout: 10_000,
   });
 
+  // A month that is not here says why, and offers the nearest month as one row;
+  // Enter takes that row. The oldest month of this fixture is 2023 年 3 月.
   await app.type("id:month-jump", "1999-01");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("没有 1999 年 1 月")), {
+    timeout: 10_000,
+  });
   await app.submit("id:month-jump");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("这里没有 1999 年 1 月 的照片")), {
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已跳到 2023 年 3 月")), {
     timeout: 10_000,
   });
 
   await app.type("id:month-jump", "十一月");
   await app.submit("id:month-jump");
   await app.waitUntil(() => app.texts().some((text) => text.includes("月份写成 2026-11")), { timeout: 10_000 });
+});
+
+test("a jump puts the month's header under the sticky bar, in one frame", async () => {
+  const app = await facetsApp();
+
+  // 2023 年 3 月 is the oldest of the fixture's three months.
+  await app.type("id:month-jump", "2023-3");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => {
+    const header = app.layout("id:month-header-2");
+    const bar = app.layout("id:sticky-month");
+    return header !== null && bar !== null && Math.abs(header.y - (bar.y + bar.height)) <= 0.5;
+  }, { timeout: 10_000 });
+
+  const header = app.layout("id:month-header-2");
+  const bar = app.layout("id:sticky-month");
+  expect(header).not.toBe(null);
+  expect(bar).not.toBe(null);
+  // The drawn grid puts the header exactly at the bar's bottom edge: no row short.
+  expect((header?.y ?? 0) - ((bar?.y ?? 0) + (bar?.height ?? 0))).toBe(0);
+  expect(app.accessibility("id:sticky-month")?.name).toBe("2023 年 3 月");
+  // Its first photo row is the first row under it, and the rail marks the year.
+  const firstTile = app.layout("label:IMG_00121.jpg");
+  expect(firstTile).not.toBe(null);
+  expect(Math.abs((firstTile?.y ?? 0) - ((header?.y ?? 0) + (header?.height ?? 0)))).toBeLessThanOrEqual(0.5);
+  expect(app.accessibility("id:axis-2023")?.selected).toBe(true);
 });
 
 test("one line says which subset is on screen: the chip, not a second title", async () => {

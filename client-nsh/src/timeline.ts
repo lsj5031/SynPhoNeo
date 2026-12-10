@@ -334,3 +334,26 @@ export function firstPhotoRowOfSection(
   }
   return 0;
 }
+
+/** The row of a section's own header, or its first photo row when it has none. */
+export function headerRowOfSection(rows: readonly TimelineRow[], sectionIndex: number): number {
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].kind === "header" && rows[i].section === sectionIndex) return i;
+  }
+  return firstPhotoRowOfSection(rows, sectionIndex);
+}
+
+/**
+ * The scroll offset that puts a section's header right under the sticky bar: the
+ * header's own top, less the bar's height, and never above the grid's start. This is
+ * the offset the drawn grid lands on, because `rowStarts` sums the heights the rows
+ * are drawn with (`rowHeight`, `tileSize`); no fudge constant is added.
+ */
+export function sectionTop(
+  rows: readonly TimelineRow[],
+  starts: readonly number[],
+  sectionIndex: number,
+  stickyHeight: number,
+): number {
+  return Math.max(0, (starts[headerRowOfSection(rows, sectionIndex)] ?? 0) - stickyHeight);
+}
