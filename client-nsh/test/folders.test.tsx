@@ -96,12 +96,15 @@ test("a folder and a date range stack, and the count is their intersection", asy
   await openTree(app);
   await app.waitFor("id:folder-node-101", { timeout: 10_000 });
 
-  // 2023 is the compact fixture's older year: 120 photos, every third in 101.
-  // A click on the axis's year takes that year as the range.
-  await app.press("id:axis-2023");
-  await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
-
+  // The folder first: choosing it puts the tree away by itself. While the tree is open
+  // its backdrop covers the axis, so a press there belongs to the tree, not the year.
   await app.press("id:folder-node-101");
+  await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
+  expect(app.shows("id:folder-panel")).toBe(false);
+
+  // 2023 is the compact fixture's older year: 120 photos, every third in 101.
+  // A click on the axis's year stacks that year's range onto the folder.
+  await app.press("id:axis-2023");
   await app.waitUntil(() => app.texts().includes("40 / 40 张"), { timeout: 10_000 });
 
   const counts = app.requests().filter((request) => (request.body ?? "").includes("count_with_filter"));
@@ -114,9 +117,11 @@ test("a folder and a date range stack, and the count is their intersection", asy
   await app.waitFor("id:path-all", { timeout: 10_000 });
   await app.press("id:path-all");
   await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
-  // …and 清空 drops everything.
+  // …and 清空 drops everything. The header counts what is loaded of the whole
+  // library, and the grid may already have prefetched the second page, so compare the
+  // total, not the loaded part.
   await app.press("id:filter-clear");
-  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
+  await app.waitUntil(() => app.texts().some((text) => /^\d+ \/ 240 张$/.test(text)), { timeout: 10_000 });
 });
 
 test("an empty folder says so instead of showing a blank grid", async () => {
