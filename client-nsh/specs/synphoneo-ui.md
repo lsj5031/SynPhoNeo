@@ -298,7 +298,14 @@ Ctrl+L；月份头设范围与 `×` 清范围、`filter-bar` 里没有日期控�
 
 - 相册的照片按 `takentime desc` 回来，月份一变就开新的一段（`src/timeline.ts` 的 `sectionsOfItems`），
   再走库那同一套 `buildRows` / `rowStarts` / `yearSpans`：段头行 34 高（`album-header-<段>`），
-  sticky 月份头（`album-sticky-month`）压在网格顶部，外观与库的 sticky 一样。
+  **每个段头行画自己的月份名**（`album-header-label-<段>`），sticky 月份头（`album-sticky-month`）
+  也 34 高、压在网格顶上，正好盖住第一个段头，外观与库的 sticky 一样。
+  sticky 的名字是“压在它下面的第一行”所属的月份（`rowAtOffset(starts, offset + STICKY_HEIGHT)`），
+  段头落到它下面时名字立刻换成新月份 —— 没有一段会只有一条空带而没有头，也没有一行照片
+  顶着别的月份的月份名。
+- `timeline.ts` 的 `rowHeight()` 与画出来的行同高：照片行就是 `tileSize`（行内间隔只在横向，
+  纵向不留），段头行是 `HEADER_HEIGHT`。以前给每个照片行多加了一个 8 的行距，`rowStarts`
+  因此每一行都比画出来的低一点，越往下差得越多，sticky 的月份就落后于眼前的照片。
   相册里点月份头不设范围：相册不做筛选（§15），那个控件就不提供。
 - 年份轴抽成一个组件 `src/yearaxis.tsx`，库（`timeline-axis` / `axis-<年>`）与相册
   （`album-axis` / `album-axis-<年>`）共用一份：拖动预览月份、松手跳过去、单击某一年由调用方决定
@@ -310,7 +317,9 @@ Ctrl+L；月份头设范围与 `×` 清范围、`filter-bar` 里没有日期控�
 - 相册内原有的东西都留着：按 `offset` 翻页、缩略图优先级、开关灯箱后滚动位置不变、密度、工具栏路径。
 
 **怎么验**：`test/album-months.test.tsx` 五条（分段边界与偏移、无日期的照片留在原处、相册里的
-sticky 月份头随滚动换名、跳到第二页的月份、轴的年份随页面增加且单击跳年、翻页到底）。
+sticky 月份头随滚动换名、跳到第二页的月份、轴的年份随页面增加且单击跳年、翻页到底）；
+`test/album-headers.test.tsx` 两条（三个月的相册每段都有自己的月份名；一路滚动下去，sticky 的
+名字每一步都等于压在它下面的那一行的月份）。
 
 ### 9.4 排序：相册自己的，库自己的（2026-12-10）
 

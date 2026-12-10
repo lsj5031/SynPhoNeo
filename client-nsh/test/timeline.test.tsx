@@ -11,6 +11,11 @@ function monthLabels(app: { texts: () => string[] }) {
   return app.texts().filter((text) => /^\d{4} 年 \d+ 月$/.test(text) || text === "未知日期");
 }
 
+/** The month the pinned bar names, read from the bar itself, not from the texts. */
+function barMonth(app: { accessibility: (selector: string) => { name: string } | null }) {
+  return app.accessibility("id:sticky-month")?.name ?? "";
+}
+
 async function signIn(buckets?: readonly { year: number; month: number; count: number }[], total?: number) {
   const app = await open("../FixtureApp.tsx", {
     network: dsmRoutes({ auth: "no-otp", buckets: buckets ?? compact.months, total: total ?? compact.total }),
@@ -25,22 +30,27 @@ async function signIn(buckets?: readonly { year: number; month: number; count: n
 
 test("the sticky header names the month, and changes when one is crossed", async () => {
   const app = await signIn();
-  expect(monthLabels(app)).toEqual(["2024 年 6 月"]);
+  expect(barMonth(app)).toBe("2024 年 6 月");
+  // The boundary under the bar carries that same name, so a month never starts as a
+  // band with no header of its own.
+  expect(monthLabels(app)[0]).toBe("2024 年 6 月");
 
   await app.scroll("id:photo-grid", 2400);
-  await app.waitUntil(() => monthLabels(app)[0] !== "2024 年 6 月", { timeout: 15_000 });
-  // Never two month names at once: the bar is the only place a month is drawn.
-  expect(monthLabels(app).length).toBe(1);
+  await app.waitUntil(() => barMonth(app) !== "2024 年 6 月", { timeout: 15_000 });
+  // The bar names a month that is drawn on screen: its own boundary header, or the
+  // month the window starts inside.
+  expect(monthLabels(app).length).toBeGreaterThan(0);
+  expect(barMonth(app)).toMatch(/^\d{4} 年 \d+ 月$/);
 });
 
 test("to the end and back to the top leaves no blank stretch", async () => {
   const app = await signIn();
 
   await app.scroll("id:photo-grid", 6000);
-  await app.waitUntil(() => monthLabels(app)[0] === "2023 年 3 月", { timeout: 20_000 });
+  await app.waitUntil(() => barMonth(app) === "2023 年 3 月", { timeout: 20_000 });
 
   await app.scroll("id:photo-grid", -6000);
-  await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 20_000 });
+  await app.waitUntil(() => barMonth(app) === "2024 年 6 月", { timeout: 20_000 });
   // Back at the top: the first photo is there again, not a hole.
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
 }, 90_000);
@@ -52,7 +62,7 @@ test("dragging the axis to 2023 lands on 2023's first photo", async () => {
   expect(segment).not.toBe(null);
   const up = segment === null ? 1 : Math.max(1, segment.height / 2 - 1);
   await app.drag("id:axis-2023", { y: -up });
-  await app.waitUntil(() => monthLabels(app)[0] === "2023 年 3 月", { timeout: 15_000 });
+  await app.waitUntil(() => barMonth(app) === "2023 年 3 月", { timeout: 15_000 });
   // The 2023 section starts at item 120, so IMG_00121 is the first photo there.
   expect(app.shows("label:IMG_00121.jpg")).toBe(true);
 
@@ -85,9 +95,8 @@ test("the real 20,067 list reaches its end and comes back without a hole", async
   // The last screen of 20,067 photos: the very last one is there, not a hole.
   await app.scroll("id:photo-grid", 8500);
   await app.waitUntil(() => app.shows("label:IMG_20067.jpg"), { timeout: 30_000 });
-  // The last screen still belongs to 2017, and only one month names it.
-  expect(monthLabels(app).length).toBe(1);
-  expect(monthLabels(app)[0]).toMatch(/^2017 年 /);
+  // The last screen still belongs to 2017, and the bar names the month it is in.
+  expect(barMonth(app)).toMatch(/^2017 年 /);
 
   // A screen up still draws photos: no blank stretch behind the end.
   await app.scroll("id:photo-grid", -1500);
@@ -98,7 +107,7 @@ test("the real 20,067 list reaches its end and comes back without a hole", async
   expect(newest).not.toBe(null);
   await app.drag("id:axis-2026", { y: -(newest === null ? 1 : Math.max(1, newest.height / 2 - 1)) });
   await app.waitUntil(() => app.shows("label:IMG_00001.jpg"), { timeout: 20_000 });
-  expect(monthLabels(app)).toEqual(["2026 年 8 月"]);
+  expect(barMonth(app)).toBe("2026 年 8 月");
 }, 120_000);
 
 test("the real 20,067 distribution builds and opens on its newest month", async () => {
@@ -114,5 +123,7 @@ test("the real 20,067 distribution builds and opens on its newest month", async 
 
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
   expect(app.texts()).toContain("120 / 20,067 张");
-  expect(monthLabels(app)).toEqual(["2026 年 8 月"]);
+  expect(barMonth(app)).toBe("2026 年 8 月");
+  // The newest month's own header is under the bar: one name, drawn twice on purpose.
+  expect(monthLabels(app)).toEqual(["2026 年 8 月", "2026 年 8 月"]);
 });

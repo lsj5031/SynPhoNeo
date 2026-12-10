@@ -8,7 +8,14 @@ import type { MonthBucket } from "./synology";
 /** A section header row's height, in points. */
 export const HEADER_HEIGHT = 34;
 /** The space under a photo row, between it and the next row. */
-export const ROW_GAP = 8;
+/**
+ * A row's height: a month header row is `HEADER_HEIGHT`, a photos row is exactly
+ * `tileSize`. The grids draw a photos row as one line of tiles `tileSize` tall, with
+ * the gap between the tiles across the row and none down it, so counting a row gap
+ * here made every row start 8 points above where it was drawn: `rowStarts` drifted
+ * from the grid by a gap a row, and the pinned month named the boundary the sum had
+ * reached rather than the one on screen (and a jump landed short).
+ */
 /** Label of the section undated photos fall into; always last. */
 export const UNKNOWN_LABEL = "未知日期";
 
@@ -118,7 +125,7 @@ export function buildRows(
 }
 
 export function rowHeight(row: TimelineRow, tileSize: number): number {
-  return row.kind === "header" ? HEADER_HEIGHT : tileSize + ROW_GAP;
+  return row.kind === "header" ? HEADER_HEIGHT : tileSize;
 }
 
 /**

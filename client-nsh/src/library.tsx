@@ -122,8 +122,12 @@ const FILTER_LINE = 38;
 const MAX_COLUMNS = 10;
 /** The year axis's width: the album grid gives it up before it lays out its tiles. */
 const AXIS_WIDTH = 56;
-const STICKY_HEIGHT = 30;
 const HEADER_HEIGHT = 34;
+/**
+ * The pinned month bar is exactly one header tall: it covers the first month's
+ * header whole, so that header's own label never shows as a sliver under it.
+ */
+const STICKY_HEIGHT = HEADER_HEIGHT;
 /** Rows kept loaded beyond the viewport, above and below. */
 const OVERSCAN_ROWS = 3;
 /** How far the lightbox zooms in, in multiples of the photo shown whole. */
@@ -999,7 +1003,12 @@ export function Library(props: {
       windowStart.set(row);
       scheduleSave();
     }
-    touchRow(row);
+    touchRow(row, false);
+    // The bar names the month of the first row under it. A header that has just
+    // gone behind the bar belongs to the photos above it, not to what is on screen.
+    const underSticky = all[rowAtOffset(starts(), event.offset.y + STICKY_HEIGHT)];
+    const namedUnder = sections()[underSticky?.section ?? 0];
+    if (namedUnder !== undefined) sticky.set(namedUnder.label);
 
     // The next screenful, too: a fast fling should not show placeholders for long.
     const perRow = tileSize() + 8;
@@ -2295,8 +2304,10 @@ export function Library(props: {
     if (event.size.height > 0 && event.size.height !== albumViewHeight()) albumViewHeight.set(event.size.height);
     const all = albumRows();
     if (all.length === 0) return;
-    const row = rowAtOffset(albumStarts(), event.offset.y);
-    const section = albumSections()[all[row]?.section ?? 0];
+    // The same rule as the timeline: the name is the month of the first row under
+    // the bar, so a header never names photos that belong to another month.
+    const under = rowAtOffset(albumStarts(), event.offset.y + STICKY_HEIGHT);
+    const section = albumSections()[all[under]?.section ?? 0];
     if (section !== undefined && section.label !== albumSticky()) albumSticky.set(section.label);
     // A couple of rows before the end: the next page is already on its way when the
     // last row comes into view.
@@ -2769,7 +2780,15 @@ export function Library(props: {
             submitBehavior="submit"
             onChange={(event) => monthDraft.set(event.value)}
             onSubmit={() => jumpToMonth(monthDraft())}
-            style={{ width: 116, fontFamily: FONT_SANS, fontSize: 13 }}
+            // The hint is secondary text, so it takes the same colour as every other
+            // secondary label (`faint` was 3.5:1 on the dark bar: too dim to read).
+            style={{
+              width: 116,
+              fontFamily: FONT_SANS,
+              fontSize: 13,
+              color: colors.mutedForeground,
+              placeholderColor: colors.mutedForeground,
+            }}
           />
         </View>
         </If>
@@ -3342,8 +3361,25 @@ export function Library(props: {
                     <View style={{ height: albumContent() }}>
                       {albumRows().map((row) => {
                         if (row.kind === "header") {
-                          // The month's name is drawn by the sticky bar; the row is its space.
-                          return <View testID={`album-header-${row.section}`} style={{ height: HEADER_HEIGHT }} />;
+                          // Each month's name sits at its own boundary, so a new month
+                          // never starts as a gap with no header above its photos. The
+                          // pinned bar covers the first one and names the month the
+                          // viewport is in (it is exactly one header tall).
+                          const month = albumSections()[row.section];
+                          return (
+                            <View
+                              testID={`album-header-${row.section}`}
+                              style={{ height: HEADER_HEIGHT, justifyContent: "center", paddingHorizontal: PAD }}
+                            >
+                              <Text
+                                testID={`album-header-label-${row.section}`}
+                                class="text-muted-foreground"
+                                style={type("muted")}
+                              >
+                                {month?.label ?? ""}
+                              </Text>
+                            </View>
+                          );
                         }
                         const cells = [];
                         for (let at = row.from; at < row.from + row.count; at++) {
@@ -3432,8 +3468,19 @@ export function Library(props: {
               <View style={{ height: windowTop() }} />
               {windowRows().map(({ row, index }) => {
                 if (row.kind === "header") {
-                  // The month's name is drawn by the sticky bar; the row is its space.
-                  return <View style={{ height: HEADER_HEIGHT }} />;
+                  // A month's name sits at its boundary; the pinned bar covers the first
+                  // one and names the month the viewport is in.
+                  const month = sections()[row.section];
+                  return (
+                    <View
+                      testID={`month-header-${row.section}`}
+                      style={{ height: HEADER_HEIGHT, justifyContent: "center", paddingHorizontal: PAD }}
+                    >
+                      <Text class="text-muted-foreground" style={type("muted")}>
+                        {month?.label ?? ""}
+                      </Text>
+                    </View>
+                  );
                 }
                 const loaded = pages();
                 const size = pageSize();
