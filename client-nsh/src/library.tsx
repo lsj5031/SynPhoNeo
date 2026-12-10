@@ -292,7 +292,6 @@ export function Library(props: {
     const current = place();
     return current.kind === "albums" ? (current.albumId ?? null) : null;
   });
-  const albumWebError = signal("");
   /** The open album's photos, in the order the NAS lists them (newest first). */
   const albumPhotos = signal<PhotoItem[]>([]);
   /** What the album holds: its row's `item_count`, the NAS's own number. */
@@ -1120,7 +1119,6 @@ export function Library(props: {
     const away = distance === 0 ? "就是这里" : distance > 0 ? `上方 ${distance} 个月` : `下方 ${-distance} 个月`;
     return {
       query: list.query,
-      note: "",
       rows: [
         {
           key: month === 0 ? `${year}-year` : `${year}-${month}`,
@@ -1130,16 +1128,13 @@ export function Library(props: {
           count: -1,
           distance,
           detail: `读取相册后显示张数 · ${away}`,
-          nearest: false,
         },
       ],
     };
   });
 
-  /** The list is drawn only while it has a month to name or a reason to give. */
-  const monthListShown = computed(
-    () => monthOpen() && (monthList().rows.length > 0 || monthList().note !== ""),
-  );
+  /** The list is drawn only while it has a month to name. */
+  const monthListShown = computed(() => monthOpen() && monthList().rows.length > 0);
 
   /** The row Enter takes: the highlighted one, else the first. */
   function pickedMonth(): MonthChoice | undefined {
@@ -1185,12 +1180,12 @@ export function Library(props: {
     }
   }
 
-  /** Enter: the highlighted row, else the first; empty text says how to write one. */
+  /** Enter: the highlighted row, else the first; text that is no month says how to write one. */
   function submitMonth() {
     const choice = pickedMonth();
     if (choice === undefined) {
       if (monthDraft().trim() === "") return;
-      showToast("月份写成 2026-11 或 2026 就行");
+      showToast("写成 2025-11 或 2026");
       return;
     }
     jumpToMonth(choice);
@@ -2068,7 +2063,6 @@ export function Library(props: {
     albums.set([]);
     albumsLoaded.set(false);
     albumError.set("");
-    albumWebError.set("");
     albumPhotos.set([]);
     albumTotal.set(0);
     albumPhotosError.set("");
@@ -2482,17 +2476,6 @@ export function Library(props: {
     }
     scrollAlbumToSection(section);
     showToast(`已跳到 ${section.label}`);
-  }
-
-  /** The way into an album this build cannot list: the NAS's own web UI. */
-  async function openAlbumWeb() {
-    albumWebError.set("");
-    try {
-      const result = await openUrl(`${base()}/photo/`);
-      if (!result.opened) albumWebError.set("打不开 NAS 网页版：系统里没有能打开它的应用");
-    } catch (error) {
-      albumWebError.set(`打不开 NAS 网页版：${messageOf(error)}`);
-    }
   }
 
   /**
@@ -2921,15 +2904,6 @@ export function Library(props: {
                   borderColor: colors.border,
                 }}
               >
-                <If when={monthList().note !== ""}>
-                  <Text
-                    testID="month-note"
-                    class="text-muted-foreground"
-                    style={type("muted", { paddingHorizontal: 8, paddingVertical: 4 })}
-                  >
-                    {monthList().note}
-                  </Text>
-                </If>
                 {monthList().rows.map((row, index) => {
                   // The first row is what Enter takes until an arrow moves the choice.
                   const active = index === (monthChoice() < 0 ? 0 : monthChoice());
@@ -2954,7 +2928,7 @@ export function Library(props: {
                         class="text-foreground"
                         style={type("body", { fontWeight: 600, numberOfLines: 1 })}
                       >
-                        {row.nearest ? `跳到 ${row.label}？` : row.label}
+                        {row.label}
                       </Text>
                       <Text
                         class="text-muted-foreground"
@@ -3613,18 +3587,6 @@ export function Library(props: {
                         {albumSticky()}
                       </Text>
                     </View>
-                  </If>
-                </View>
-
-                {/* The way out of a broken grid, kept small: the NAS's own page. */}
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}>
-                  <Button testID="album-web" size="sm" variant="secondary" onPress={() => void openAlbumWeb()}>
-                    网页版
-                  </Button>
-                  <If when={albumWebError() !== ""}>
-                    <Text testID="album-web-error" class="text-destructive" style={type("muted")}>
-                      {albumWebError()}
-                    </Text>
                   </If>
                 </View>
               </View>

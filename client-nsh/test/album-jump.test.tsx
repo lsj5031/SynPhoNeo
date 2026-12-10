@@ -162,10 +162,13 @@ test("the box takes the shapes a person writes, and says where Enter goes", asyn
   expect(app.count("id:month-choice-2")).toBe(0);
   await app.keyboard.press("escape");
 
-  // A month that cannot exist says so, and offers the nearest month instead.
+  // A month that cannot exist is a month with no photos: the nearest month is the
+  // one row, with no message about it.
   await typeMonth(app, "2099-13");
-  expect(app.texts()).toContain("没有 2099 年 13 月");
-  expect(app.texts()).toContain("跳到 2025 年 2 月？");
+  expect(app.count("id:month-choice-0")).toBe(1);
+  expect(app.texts()).toContain("2025 年 2 月");
+  expect(app.texts().some((text) => text.startsWith("没有"))).toBe(false);
+  expect(app.count("id:month-note")).toBe(0);
   await app.keyboard.press("escape");
 });
 
@@ -232,9 +235,10 @@ test("a jump lands the month's header under the bar, up and down the album", asy
   expect((last?.y ?? 0) + (last?.height ?? 0)).toBeGreaterThan(bottom - 40);
   expect(barMonth(app)).toBe("2023 年 11 月");
 
-  // A month that is not here lands on the nearest one, and says why first.
+  // A month that is not here lands on the nearest one, with nothing said first.
   await typeMonth(app, "2099-13");
-  expect(app.texts()).toContain("没有 2099 年 13 月");
+  expect(app.texts()).toContain("2025 年 2 月");
+  expect(app.texts().some((text) => text.startsWith("没有"))).toBe(false);
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.texts().includes("已跳到 2025 年 2 月"), { timeout: 10_000 });
   expect(barMonth(app)).toBe("2025 年 2 月");

@@ -112,19 +112,15 @@ export interface MonthChoice {
   label: string;
   /** Photos in it, or -1 while an album has not read that far. */
   count: number;
-  /** Months from the month on screen now: negative is above (newer), 0 is it. */
+  /** Months from the month on screen now: positive is above (newer), 0 is it. */
   distance: number;
   /** `412 张 · 上方 14 个月`, the line beside the month. */
   detail: string;
-  /** The month a typo was sent to, drawn as `跳到 …？`. */
-  nearest: boolean;
 }
 
 export interface MonthList {
   query: MonthQuery;
   rows: MonthChoice[];
-  /** A plain reason when the month is not there: `没有 2024 年 13 月`. */
-  note: string;
 }
 
 /** `2024-3` as the toolbar shows it: `2024 年 3 月`, `2024 年`. */
@@ -146,18 +142,20 @@ function distanceText(distance: number): string {
 }
 
 /**
- * The list under the month box: the months the text names, or the nearest month
- * with the reason it is not there. Nothing is returned for text that is no month at
- * all (`十一月`), so the box can say how to write one instead of guessing.
+ * The list under the month box: the months the text names, or — when that month has
+ * no photos — the nearest month that does. A gap is not an error: January and May in
+ * an album means February lands on January, and the row says so before Enter is
+ * pressed. Nothing is returned for text that is no month at all (`十一月`), so the
+ * box can say how to write one instead of guessing.
  */
 export function monthChoices(text: string, sections: readonly TimelineSection[], hereKey: string): MonthList {
   const query = parseMonthText(text);
-  if (query.kind === "invalid" || sections.length === 0) return { query, rows: [], note: "" };
+  if (query.kind === "invalid" || sections.length === 0) return { query, rows: [] };
 
   const here = sections.find((section) => section.key === hereKey) ?? sections[0];
   const hereIndex = monthIndex(here.year, here.month);
 
-  const rowOf = (section: TimelineSection, nearest = false): MonthChoice => {
+  const rowOf = (section: TimelineSection): MonthChoice => {
     const distance = monthIndex(section.year, section.month) - hereIndex;
     return {
       key: section.key,
@@ -167,20 +165,17 @@ export function monthChoices(text: string, sections: readonly TimelineSection[],
       count: section.count,
       distance,
       detail: `${formatCount(section.count)} 张 · ${distanceText(distance)}`,
-      nearest,
     };
   };
 
+  /** The month with photos nearest `target`; a tie goes to the earlier month. */
   const nearestTo = (target: number): TimelineSection =>
     sections.reduce((best, section) => {
       const gap = Math.abs(monthIndex(section.year, section.month) - target);
       const bestGap = Math.abs(monthIndex(best.year, best.month) - target);
       if (gap !== bestGap) return gap < bestGap ? section : best;
-      // The same distance either way: the month nearer the grid now, then the newer.
-      const near = Math.abs(monthIndex(section.year, section.month) - hereIndex);
-      const bestNear = Math.abs(monthIndex(best.year, best.month) - hereIndex);
-      if (near !== bestNear) return near < bestNear ? section : best;
-      return monthIndex(section.year, section.month) > monthIndex(best.year, best.month) ? section : best;
+      // February between January and March is as near to each: January is taken.
+      return monthIndex(section.year, section.month) < monthIndex(best.year, best.month) ? section : best;
     });
 
   const listOf = (sections_: TimelineSection[]): MonthChoice[] =>
@@ -197,39 +192,23 @@ export function monthChoices(text: string, sections: readonly TimelineSection[],
 
   if (query.kind === "month") {
     const found = sections.filter((section) => section.year === query.year && section.month === query.month);
-    if (found.length > 0) return { query, rows: found.map((section) => rowOf(section)), note: "" };
-    return {
-      query,
-      rows: [rowOf(nearestTo(monthIndex(query.year, query.month)), true)],
-      note: `没有 ${query.year} 年 ${query.month} 月`,
-    };
+    if (found.length > 0) return { query, rows: found.map((section) => rowOf(section)) };
+    return { query, rows: [rowOf(nearestTo(monthIndex(query.year, query.month)))] };
   }
 
   if (query.kind === "impossible") {
     // A month of 13 is December's neighbour, not January's: clamp, then find it.
     const month = Math.min(12, Math.max(1, query.month));
-    return {
-      query,
-      rows: [rowOf(nearestTo(monthIndex(query.year, month)), true)],
-      note: `没有 ${query.year} 年 ${query.month} 月`,
-    };
+    return { query, rows: [rowOf(nearestTo(monthIndex(query.year, month)))] };
   }
 
   if (query.kind === "year") {
     const found = sections.filter((section) => section.year === query.year);
-    if (found.length > 0) return { query, rows: listOf(found), note: "" };
-    return {
-      query,
-      rows: [rowOf(nearestTo(monthIndex(query.year, 6)), true)],
-      note: `这里没有 ${query.year} 年的照片`,
-    };
+    if (found.length > 0) return { query, rows: listOf(found) };
+    return { query, rows: [rowOf(nearestTo(monthIndex(query.year, 6)))] };
   }
 
   const found = sections.filter((section) => section.month === query.month);
-  if (found.length > 0) return { query, rows: listOf(found), note: "" };
-  return {
-    query,
-    rows: [rowOf(nearestTo(monthIndex(here.year, query.month)), true)],
-    note: `这里没有 ${query.month} 月的照片`,
-  };
+  if (found.length > 0) return { query, rows: listOf(found) };
+  return { query, rows: [rowOf(nearestTo(monthIndex(here.year, query.month)))] };
 }

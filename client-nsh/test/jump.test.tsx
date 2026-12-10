@@ -39,26 +39,23 @@ const SECTIONS = [
   { key: "2023-11", year: 2023, month: 11, count: 8, label: "2023 年 11 月", offset: 82, unknown: false },
 ];
 
-test("the list is the months the text names, or the nearest with a reason", () => {
+test("the list is the months the text names, or the nearest one with photos", () => {
   // A bare 3 is the nearest March, with how far above it is and how many it holds.
   const march = monthChoices("3", SECTIONS, "2025-2");
   expect(march.rows.map((row) => row.label)).toEqual(["2024 年 3 月"]);
   expect(march.rows[0]?.detail).toBe("40 张 · 下方 11 个月");
-  expect(march.note).toBe("");
 
   // A year is its own months, nearest first.
   const year = monthChoices("2024", SECTIONS, "2025-2");
   expect(year.rows.map((row) => row.label)).toEqual(["2024 年 12 月", "2024 年 3 月"]);
 
-  // A month that cannot exist: the reason, and the nearest month as the one row.
+  // A month that cannot exist is just a month with no photos: the nearest month is
+  // the one row, with nothing said about it.
   const impossible = monthChoices("2024-13", SECTIONS, "2025-2");
-  expect(impossible.note).toBe("没有 2024 年 13 月");
   expect(impossible.rows.map((row) => row.label)).toEqual(["2024 年 12 月"]);
-  expect(impossible.rows[0]?.nearest).toBe(true);
 
   // A month far past the library lands on the nearest month that exists.
   const far = monthChoices("2099-13", SECTIONS, "2025-2");
-  expect(far.note).toBe("没有 2099 年 13 月");
   expect(far.rows.map((row) => row.label)).toEqual(["2025 年 2 月"]);
 
   // The same month on screen is "就是这里", and text that is no month is no guess.
@@ -66,7 +63,7 @@ test("the list is the months the text names, or the nearest with a reason", () =
   expect(monthChoices("十一月", SECTIONS, "2025-2").rows).toEqual([]);
 });
 
-test("a typed month is a jump, and a month that is not there says so", async () => {
+test("a typed month is a jump, and a month that is not there goes to the nearest", async () => {
   const app = await facetsApp();
 
   // The month the grid is showing, read from the sticky bar, then typed as 2024-06.
@@ -81,12 +78,13 @@ test("a typed month is a jump, and a month that is not there says so", async () 
     timeout: 10_000,
   });
 
-  // A month that is not here says why, and offers the nearest month as one row;
+  // A month that is not here is the nearest month, with no message in front of it;
   // Enter takes that row. The oldest month of this fixture is 2023 年 3 月.
   await app.type("id:month-jump", "1999-01");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("没有 1999 年 1 月")), {
-    timeout: 10_000,
-  });
+  await app.waitUntil(() => app.shows("id:month-choice-0"), { timeout: 10_000 });
+  expect(app.texts()).toContain("2023 年 3 月");
+  expect(app.texts().some((text) => text.startsWith("没有"))).toBe(false);
+  expect(app.count("id:month-note")).toBe(0);
   await app.submit("id:month-jump");
   await app.waitUntil(() => app.texts().some((text) => text.includes("已跳到 2023 年 3 月")), {
     timeout: 10_000,
@@ -94,7 +92,7 @@ test("a typed month is a jump, and a month that is not there says so", async () 
 
   await app.type("id:month-jump", "十一月");
   await app.submit("id:month-jump");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("月份写成 2026-11")), { timeout: 10_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("写成 2025-11")), { timeout: 10_000 });
 });
 
 test("a jump puts the month's header under the sticky bar, in one frame", async () => {

@@ -34,6 +34,8 @@ test("the 相册 view lists every album with its count and its cover", async () 
     expect(app.shows(`id:album-cover-${album.id}`)).toBe(true);
     expect(app.shows(`id:album-${album.id}`)).toBe(true);
   }
+  // No way out to the NAS's own page: the client draws its own screens.
+  expect(app.texts()).not.toContain("网页版");
   // The counts are the NAS's own `item_count`, not something counted here.
   expect(app.texts()).toContain("199 张");
   expect(app.texts()).toContain("779 张");
@@ -59,6 +61,11 @@ test("an album opens on its own grid, and a tile opens the lightbox", async () =
   expect(app.texts()).toContain("199 张");
   // The scalar spelling is what the NAS honours (an array would answer the library).
   expect(paramOf(app.requests(), "SYNO.Foto.Browse.Item", "album_id")).toBe("8");
+
+  // The 网页版 button that commit d373f81 removed is not here and cannot come back:
+  // the album screen shows the client's own grid, with no entry to the NAS's page.
+  expect(app.shows("id:album-web")).toBe(false);
+  expect(app.texts()).not.toContain("网页版");
 
   // A tile opens the same lightbox the timeline uses, with the album's photos
   // behind it: no count from the rest of the library leaks in.
