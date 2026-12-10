@@ -138,6 +138,38 @@ export function bucketsOfItems(items: readonly { takenAt: number }[]): MonthBuck
   return [...months.values()].sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month));
 }
 
+/**
+ * An album's photos → the same sections the timeline uses, in the order the album
+ * lists them (`takentime desc`, docs/api-probe.md §14). One section starts where the
+ * month changes; a photo without a date joins the 未知日期 section, wherever it sits.
+ * The offsets are the album's own item positions: the grid scrolls to those.
+ */
+export function sectionsOfItems(items: readonly { takenAt: number }[]): TimelineSection[] {
+  const sections: TimelineSection[] = [];
+  let offset = 0;
+  for (const item of items) {
+    let year = 0;
+    let month = 0;
+    let key = "unknown";
+    let label = UNKNOWN_LABEL;
+    if (item.takenAt > 0) {
+      const date = new Date(item.takenAt * 1000);
+      year = date.getFullYear();
+      month = date.getMonth() + 1;
+      key = `${year}-${month}`;
+      label = monthLabel(year, month);
+    }
+    const last = sections[sections.length - 1];
+    if (last !== undefined && last.key === key) {
+      last.count += 1;
+    } else {
+      sections.push({ key, year, month, count: 1, label, offset, unknown: year === 0 });
+    }
+    offset += 1;
+  }
+  return sections;
+}
+
 /** Each row's top, as a prefix sum: what the sticky header and the axis rely on. */
 export function rowStarts(rows: readonly TimelineRow[], tileSize: number): number[] {
   const starts = new Array<number>(rows.length);

@@ -20,7 +20,6 @@ import { Input, Tooltip } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
-import { focusLook, hoverLook, pressLook, statefulBase } from "./feedback";
 import { Pressable } from "./pressable";
 import {
   ChevronDown,
@@ -43,7 +42,7 @@ import {
   X,
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
-import { parseMonth, jumpLabel } from "./jump";
+import { parseMonth, jumpLabel, type MonthJump } from "./jump";
 import { Notice, showToast, ToastHost } from "./notice";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
@@ -97,16 +96,19 @@ import {
   bucketsOfItems,
   buildRows,
   clamp01,
+  contentHeight as contentHeightOf,
   firstPhotoRowOfSection,
   monthSections,
   rowAtOffset,
   rowStarts,
   sectionAtRatio,
+  sectionsOfItems,
   yearSpans,
   wheelLineHeight,
   type TimelineRow,
   type TimelineSection,
 } from "./timeline";
+import { YearAxis } from "./yearaxis";
 import type { MonthBucket } from "./synology";
 
 const PAD = 16;
@@ -268,6 +270,11 @@ export function Library(props: {
   const albumsLoading = signal(false);
   const albumsLoaded = signal(false);
   const albumError = signal("");
+  /** The album grid's sticky month, and the month under an axis drag there. */
+  const albumSticky = signal("");
+  const albumAxisPreview = signal("");
+  /** The album grid's own viewport height; the timeline keeps its own. */
+  const albumViewHeight = signal(0);
   /** The album whose photos are on screen; the album chooser has none. */
   const albumOpen = computed(() => {
     const current = place();
@@ -399,12 +406,9 @@ export function Library(props: {
   /** The album grid's scroll, so a new album starts at its first row. */
   let albumScrollRef: ScrollRef | null = null;
   const pendingPages = new Set<number>();
-  const segmentHeights = new Map<number, number>();
   let dragSection: TimelineSection | undefined;
-  /** Where the axis drag started: a release in the same place is a click on the year. */
-  let axisStartY = 0;
-  /** The last axis release moved: the press it sends afterwards is that drag's. */
-  let axisWasDrag = false;
+  /** The album's own month under an axis drag there. */
+  let albumDragSection: TimelineSection | undefined;
 
   const base = computed(() => props.client().baseUrl);
   const sid = computed(() => props.client().sessionId);
@@ -414,6 +418,21 @@ export function Library(props: {
   );
   const tileSize = computed(() => (gridWidth() - 2 * PAD - (columns() - 1) * GAP) / columns());
   const spans = computed(() => yearSpans(sections(), rows()));
+  /** The year the grid is looking at: the one the sticky bar names. */
+  const currentYear = computed(() => sections().find((section) => section.label === sticky())?.year ?? 0);
+  /**
+   * The open album's months. Its photos arrive a page at a time in `takentime desc`
+   * order (docs/api-probe.md §14), so a section starts where the month changes and
+   * its offset is the album's own item position — what the grid scrolls to.
+   */
+  const albumSections = computed(() => sectionsOfItems(albumPhotos()));
+  const albumRows = computed(() => buildRows(albumSections(), columns()));
+  const albumStarts = computed(() => rowStarts(albumRows(), tileSize()));
+  const albumContent = computed(() => contentHeightOf(albumRows(), tileSize()));
+  const albumSpans = computed(() => yearSpans(albumSections(), albumRows()));
+  const albumCurrentYear = computed(
+    () => albumSections().find((section) => section.label === albumSticky())?.year ?? 0,
+  );
   const contentHeight = computed(() => {
     const all = rows();
     const begins = starts();
@@ -740,16 +759,6 @@ export function Library(props: {
   });
 
   /** The open album's grid, as wide as the timeline's: rows of loaded photos. */
-  const albumRows = computed(() => {
-    const list = albumPhotos();
-    const per = Math.max(1, columns());
-    const out: Array<Array<{ item: PhotoItem; index: number }>> = [];
-    for (let at = 0; at < list.length; at += per) {
-      out.push(list.slice(at, at + per).map((item, offset) => ({ item, index: at + offset })));
-    }
-    return out;
-  });
-
   /** One chip per active condition; each clears only its own. */
   const chips = computed(() => {
     const current = filter();
@@ -1031,6 +1040,12 @@ export function Library(props: {
     if (jump === null) {
       showToast("月份写成 2026-11 或 2026 就行");
       return false;
+    }
+    // An album is a list of its own: its months come forward a page at a time, not
+    // from the filter the library's jump narrows (docs/api-probe.md §15).
+    if (albumOpen() !== null) {
+      void jumpAlbumToMonth(jump);
+      return true;
     }
     const list = sections();
     const section =
@@ -1869,6 +1884,8 @@ export function Library(props: {
     albumPhotos.set([]);
     albumTotal.set(0);
     albumPhotosError.set("");
+    albumSticky.set("");
+    albumAxisPreview.set("");
     albumRequest += 1;
     viewerScope.set("timeline");
     facetCachedAt.set(0);
@@ -2083,6 +2100,9 @@ export function Library(props: {
     place.set({ kind: "albums", albumId: id, name: album?.name ?? "" });
     albumPhotos.set([]);
     albumPhotosError.set("");
+    albumSticky.set("");
+    albumAxisPreview.set("");
+    pendingAlbumJump = null;
     albumTotal.set(album?.itemCount ?? 0);
     // A page still on the wire belongs to the album that was open before.
     albumRequest += 1;
@@ -2129,7 +2149,7 @@ export function Library(props: {
       more =
         page.length > 0 &&
         albumPhotos().length < albumTotal() &&
-        rowsNow * (tileSize() + GAP) < (viewHeight() > 0 ? viewHeight() : 600);
+        rowsNow * (tileSize() + GAP) + HEADER_HEIGHT < (albumViewHeight() > 0 ? albumViewHeight() : 600);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
@@ -2146,13 +2166,114 @@ export function Library(props: {
     }
   }
 
-  /** The album grid asks for the next page before its last row is reached. */
+  // An album's sticky month follows its pages: the first month loaded names the top.
+  effect(() => {
+    const list = albumSections();
+    if (list.length === 0) return;
+    if (albumSticky() === "") albumSticky.set(list[0].label);
+  });
+
+  /**
+   * The album grid's scroll: the month on top, and the next page before its last
+   * row is reached. Its rows carry header rows too, so the model's own starts decide
+   * both — the same maths the timeline uses.
+   */
   function onAlbumScroll(event: { offset: { y: number }; size: { height: number } }) {
-    if (albumPhotos().length >= albumTotal()) return;
-    const rowsCount = Math.ceil(albumPhotos().length / Math.max(1, columns()));
-    const content = rowsCount * (tileSize() + GAP) + 2 * PAD;
-    if (event.offset.y + event.size.height < content - tileSize() * 2) return;
-    void loadAlbumPhotos(albumPhotos().length);
+    if (event.size.height > 0 && event.size.height !== albumViewHeight()) albumViewHeight.set(event.size.height);
+    const all = albumRows();
+    if (all.length === 0) return;
+    const row = rowAtOffset(albumStarts(), event.offset.y);
+    const section = albumSections()[all[row]?.section ?? 0];
+    if (section !== undefined && section.label !== albumSticky()) albumSticky.set(section.label);
+    // A couple of rows before the end: the next page is already on its way when the
+    // last row comes into view.
+    const viewport = albumViewHeight() > 0 ? albumViewHeight() : 600;
+    const nearEnd = event.offset.y + viewport >= albumContent() - (tileSize() + GAP) * 2;
+    if (albumPhotos().length < albumTotal() && nearEnd) {
+      void loadAlbumPhotos(albumPhotos().length);
+    }
+  }
+
+  /**
+   * A month to land on. A page that just arrived is drawn on the next pass, and a
+   * scroll sent before that pass is clamped to the old, shorter grid — so the jump
+   * waits for the rows it names, the same way a remembered view does.
+   */
+  let pendingAlbumJump: string | null = null;
+
+  /** The album's first row for a month: the row under the sticky bar. */
+  function scrollAlbumToSection(section: TimelineSection) {
+    albumSticky.set(section.label);
+    pendingAlbumJump = section.key;
+  }
+
+  // A month jump lands once its rows are drawn.
+  effect(() => {
+    const key = pendingAlbumJump;
+    if (key === null) return;
+    const index = albumSections().findIndex((entry) => entry.key === key);
+    if (index < 0) return;
+    const target = firstPhotoRowOfSection(albumRows(), index);
+    pendingAlbumJump = null;
+    albumScrollRef?.scrollTo({ y: albumStarts()[target] ?? 0, animated: false });
+    albumSticky.set(albumSections()[index].label);
+  });
+
+  /** The month under an axis drag in an album, from the pointer's place down it. */
+  function previewAlbumRatio(ratio: number) {
+    const section = sectionAtRatio(albumSections(), albumSpans(), ratio);
+    if (section === undefined) return;
+    albumDragSection = section;
+    albumAxisPreview.set(section.label);
+  }
+
+  function commitAlbumAxis() {
+    const section = albumDragSection;
+    if (section === undefined) return;
+    scrollAlbumToSection(section);
+  }
+
+  /** A year on an album's axis: go to its first photo. An album cannot narrow itself. */
+  function jumpAlbumToYear(year: number) {
+    const section = albumSections().find((entry) => entry.year === year);
+    if (section !== undefined) scrollAlbumToSection(section);
+  }
+
+  /**
+   * Reads the album forward until `done` says yes, a page at a time.
+   *
+   * An album is `takentime desc` and takes no filter the NAS honours (api-probe.md
+   * §15), so a month has no offset to ask for: the pages in front of it are read and
+   * the grid keeps drawing while they come in. Nothing waits on this, and a page
+   * that does not arrive ends the walk instead of holding the window.
+   */
+  async function readAlbumUntil(done: () => boolean): Promise<boolean> {
+    const limit = Math.ceil(Math.max(albumTotal(), 1) / Math.max(1, pageSize())) + 2;
+    for (let step = 0; step < limit; step++) {
+      if (done()) return true;
+      if (albumPhotos().length >= albumTotal()) return done();
+      const before = albumPhotos().length;
+      await loadAlbumPhotos(before);
+      if (albumPhotos().length === before && !albumPhotosBusy()) return done();
+    }
+    return done();
+  }
+
+  /** A typed month inside an album: read forward to it, then go there. */
+  async function jumpAlbumToMonth(jump: MonthJump): Promise<void> {
+    const wanted = (section: TimelineSection) =>
+      jump.month === 0
+        ? section.year === jump.year
+        : section.year === jump.year && section.month === jump.month;
+    const found = await readAlbumUntil(() => albumSections().some(wanted));
+    const section = found ? albumSections().find(wanted) : undefined;
+    if (section === undefined) {
+      showToast(`这里没有 ${jumpLabel(jump)} 的照片`);
+      return;
+    }
+    scrollAlbumToSection(section);
+    monthDraft.set("");
+    showToast(`已跳到 ${jumpLabel(jump)}`);
   }
 
   /** The way into an album this build cannot list: the NAS's own web UI. */
@@ -3074,37 +3195,98 @@ export function Library(props: {
                   />
                 </If>
 
-                {/* The album's own grid: its photos, the same tiles and the same
-                    lightbox as the timeline, a page at a time as it scrolls. */}
-                <Scroll
-                  testID="album-photos"
-                  style={{ flex: 1 }}
-                  ref={(node) => {
-                    albumScrollRef = node;
-                  }}
-                  wheelLineHeight={wheelLineHeight(tileSize(), viewHeight())}
-                  onScroll={onAlbumScroll}
-                >
-                  <View style={{ padding: PAD, paddingTop: 0, gap: GAP }}>
-                    {albumRows().map((row) => {
-                      const cells = row.map((cell) => (
-                        <Tile
-                          item={cell.item}
-                          index={cell.index}
-                          src={thumbSrc(cell.item, "m")}
-                          onOpen={() => openAlbumViewer(cell.item.unitId)}
-                          onFirstImage={() => undefined}
-                        />
-                      ));
-                      for (let fill = row.length; fill < columns(); fill++) {
-                        cells.push(<View style={{ flex: 1 }} />);
-                      }
-                      return (
-                        <View style={{ flexDirection: "row", gap: GAP, height: tileSize() }}>{cells}</View>
-                      );
-                    })}
+                {/* The album's own grid: the same month sections, tiles, sticky header
+                    and lightbox as the timeline, with its own year axis beside it. */}
+                <View style={{ flex: 1, flexDirection: "row" }}>
+                  <View style={{ flex: 1 }}>
+                  <Scroll
+                    testID="album-photos"
+                    style={{ flex: 1 }}
+                    ref={(node) => {
+                      albumScrollRef = node;
+                    }}
+                    wheelLineHeight={wheelLineHeight(tileSize(), albumViewHeight())}
+                    onScroll={onAlbumScroll}
+                  >
+                    <View style={{ height: albumContent() }}>
+                      {albumRows().map((row) => {
+                        if (row.kind === "header") {
+                          // The month's name is drawn by the sticky bar; the row is its space.
+                          return <View testID={`album-header-${row.section}`} style={{ height: HEADER_HEIGHT }} />;
+                        }
+                        const cells = [];
+                        for (let at = row.from; at < row.from + row.count; at++) {
+                          const item = albumPhotos()[at];
+                          if (item === undefined) continue;
+                          cells.push(
+                            <Tile
+                              item={item}
+                              index={at}
+                              src={thumbSrc(item, "m")}
+                              onOpen={() => openAlbumViewer(item.unitId)}
+                              onFirstImage={() => undefined}
+                            />,
+                          );
+                        }
+                        for (let fill = row.count; fill < columns(); fill++) {
+                          cells.push(<View style={{ flex: 1 }} />);
+                        }
+                        return (
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              gap: GAP,
+                              paddingHorizontal: PAD,
+                              height: tileSize(),
+                            }}
+                          >
+                            {cells}
+                          </View>
+                        );
+                      })}
+                      <View style={{ height: PAD }} />
+                    </View>
+                  </Scroll>
+
+                  <If when={albumSticky() !== ""}>
+                    <View
+                      testID="album-sticky-month"
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: STICKY_HEIGHT,
+                        justifyContent: "center",
+                        paddingHorizontal: PAD,
+                        backgroundColor: colors.background,
+                        borderBottomWidth: 1,
+                        borderColor: colors.border,
+                      }}
+                    >
+                      <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
+                        {albumSticky()}
+                      </Text>
+                    </View>
+                  </If>
                   </View>
-                </Scroll>
+
+                  <If when={albumSpans().length > 0}>
+                    <YearAxis
+                      testID="album-axis"
+                      yearTestID={(year) => `album-axis-${year}`}
+                      spans={albumSpans()}
+                      current={albumCurrentYear()}
+                      preview={albumAxisPreview()}
+                      onPreview={(ratio) => previewAlbumRatio(ratio)}
+                      onRelease={(moved) => {
+                        albumAxisPreview.set("");
+                        if (moved) commitAlbumAxis();
+                      }}
+                      onPick={(year) => jumpAlbumToYear(year)}
+                    />
+                  </If>
+                </View>
 
                 {/* The way out of a broken grid, kept small: the NAS's own page. */}
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: PAD, paddingVertical: 8 }}>
@@ -3221,74 +3403,22 @@ export function Library(props: {
         </View>
 
         <If when={!keywordMode() && place().kind !== "albums"}>
-        <View
-          testID="timeline-axis"
-          style={{ width: 56, borderLeftWidth: 1, paddingVertical: 4 }}
-          class="border-border"
-        >
-          {spans().map((span, index) => (
-            <View
-              testID={`axis-${span.year}`}
-              role="button"
-              accessibilityLabel={`${span.year} 年`}
-              onLayout={(event) => segmentHeights.set(index, event.bounds.size.height)}
-              onStartShouldSetResponder={() => true}
-              onResponderGrant={(event) => {
-                axisStartY = event.locationY;
-                previewRatio(span.start);
-                event.stopPropagation();
-              }}
-              onResponderMove={(event) => {
-                const height = segmentHeights.get(index) ?? 0;
-                const within = height <= 0 ? 0 : clamp01(event.locationY / height);
-                previewRatio(span.start + within * (span.end - span.start));
-              }}
-              onResponderRelease={(event) => {
-                // A drag jumps down the axis; the press that follows a drag is the
-                // drag's own, so a year is narrowed only by a press that did not move.
-                const moved = Math.abs(event.locationY - axisStartY) > 4;
-                axisWasDrag = moved;
-                axisPreview.set("");
-                if (moved) commitAxis();
-              }}
-              onPress={() => {
-                if (axisWasDrag) {
-                  axisWasDrag = false;
-                  return;
-                }
-                setYearRange(span.year);
-              }}
-              style={{
-                flexGrow: Math.max(span.count, 1),
-                flexBasis: 0,
-                justifyContent: "center",
-                alignItems: "center",
-                ...statefulBase(),
-              }}
-              hoverStyle={hoverLook()}
-              activeStyle={pressLook()}
-              focusVisibleStyle={focusLook()}
-            >
-              <Text class="text-muted-foreground" style={type("muted")}>
-                {span.year}
-              </Text>
-            </View>
-          ))}
-        </View>
+          <YearAxis
+            testID="timeline-axis"
+            yearTestID={(year) => `axis-${year}`}
+            spans={spans()}
+            current={currentYear()}
+            preview={axisPreview()}
+            onPreview={(ratio) => previewRatio(ratio)}
+            onRelease={(moved) => {
+              // A drag jumps down the axis; a press that did not move is the year's own.
+              axisPreview.set("");
+              if (moved) commitAxis();
+            }}
+            onPick={(year) => setYearRange(year)}
+          />
         </If>
       </View>
-
-      <If when={axisPreview() !== ""}>
-        <View
-          testID="axis-preview"
-          class="bg-muted"
-          style={{ position: "absolute", right: 64, top: 60, padding: 6, borderRadius: 6 }}
-        >
-          <Text class="text-foreground" style={type("body")}>
-            {axisPreview()}
-          </Text>
-        </View>
-      </If>
 
       <If when={open()}>
         <View class="bg-media" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 50 }}>

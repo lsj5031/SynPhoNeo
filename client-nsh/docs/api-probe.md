@@ -555,8 +555,9 @@ additional=["thumbnail","resolution","orientation","video_meta"]
   文档说共享相册要带 `passphrase`；这台机器上 3 个相册都是 `shared: false`、`passphrase: ""`，
   **没有验证过**，客户端也不读、不存这个字段。
 - **条件相册**：库里没有实例，`list_item` 也不存在，未验证。
-- **相册内没有月份分组、轴与筛选**：这一版只做网格（缩略图、滚动加载、灯箱复用 `xl` 与缩放）；
-  筛选在相册里做不到，原因见 §15。
+- **相册内的月份与年份轴靠“往前读”**：没有按月的桶可用（`count_with_filter` 带 `album_id` 会被丢掉，
+  见 §15），所以月份段与年份轴由已读到的行算出（`src/timeline.ts` 的 `sectionsOfItems`），
+  跳到某个月只能一页页往前读到它（`readAlbumUntil`）。筛选在相册里仍然做不到，原因见 §15。
 - **`web/` 与 gateway 没改**：D31 仍然按 400 拒绝 `albumIds`，本轮只改 nsh 客户端。
 
 ## 15. 相册 + 筛选：`album_id` 被丢掉（2026-12-09 真机）
