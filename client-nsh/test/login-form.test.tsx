@@ -71,6 +71,73 @@ test("a slow login says it is working, is disabled, and is sent once", async () 
   expect(app.texts()).not.toContain("登录中…");
 });
 
+test("a host typed without its scheme is understood, and the pair is kept for the next start", async () => {
+  const app = await open("../FixtureLogin.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    ...VIEWPORT,
+  });
+
+  await app.waitFor("id:login-url", { timeout: 20_000 });
+  // Both fields emptied, the way 「使用另一个账号」 leaves them.
+  await app.press("id:login-account-picker");
+  await app.press("id:login-other-account");
+  expect(app.value("id:login-url")).toBe("");
+
+  // A host and a port, no scheme: http is what a 5000-series port means.
+  await app.type("id:login-url", "127.0.0.1:5099");
+  await app.type("id:login-account", "alpha");
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+  await app.waitFor("id:tile", { timeout: 20_000 });
+
+  const login = logins(app)[0];
+  expect(login.url.startsWith("http://127.0.0.1:5099/")).toBe(true);
+  // The address and the account are what the next start opens with, and the pair
+  // leads the list it shows.
+  await app.waitUntil(
+    () => app.texts().some((text) => text.startsWith("saved:http://127.0.0.1:5099 alpha")),
+    { timeout: 10_000 },
+  );
+  expect(app.texts()).toContain(
+    "saved:http://127.0.0.1:5099 alpha alpha@http://127.0.0.1:5099 beta@http://nas2.local:5001",
+  );
+});
+
+test("Enter in the password field signs in, with no press on the button", async () => {
+  const app = await open("../FixtureLogin.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    ...VIEWPORT,
+  });
+
+  await app.waitFor("id:login-url", { timeout: 20_000 });
+  await app.type("id:login-account", "alpha");
+  await app.type("id:password-input", PASSWORD);
+  await app.submit("id:password-input");
+
+  await app.waitFor("id:tile", { timeout: 20_000 });
+  expect(logins(app).length).toBe(1);
+});
+
+test("the saved accounts come back whole with motion off, and Esc puts them away", async () => {
+  const app = await open("../FixtureLogin.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    reducedMotion: true,
+    ...VIEWPORT,
+  });
+
+  await app.waitFor("id:login-url", { timeout: 20_000 });
+  await app.press("id:login-account-picker");
+  // With the system's animations off, the list is whole at once: no half-faded row
+  // is ever on screen, and it still lists both pairs.
+  expect(app.viewStyle("id:login-accounts")?.opacity).toBe(1);
+  expect(app.texts()).toContain("beta @ nas2.local:5001");
+
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:login-accounts"), { timeout: 5_000 });
+  // Out of the list, not out of the form.
+  expect(app.shows("id:password-input")).toBe(true);
+});
+
 test("a press deepens the button without moving it", async () => {
   const app = await open("../FixtureApp.tsx", {
     network: dsmRoutes({ auth: "no-otp", control: { expire: false, loginDelayMs: 2_500 } }),

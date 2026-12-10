@@ -1680,6 +1680,7 @@ export function Library(props: {
     // so this is not a reason to write nothing.
     const anchor = all.length === 0 ? { year: 0, month: 0, itemIndex: 0 } : itemAtRow(all, sections(), windowStart());
     const where = place();
+    const openAlbumId = albumOpen();
     void store.save({
       version: 2,
       view: where.kind === "albums" ? "albums" : "timeline",
@@ -1688,6 +1689,11 @@ export function Library(props: {
       density: density(),
       sort: librarySort(),
       albumSorts: albumSorts(),
+      // Which album's grid was open, and where: a start (or a re-login) comes back
+      // to that album at that place, not to the chooser at the top.
+      ...(where.kind === "albums" && openAlbumId !== null
+        ? { albumId: openAlbumId, albumScroll: albumScrollY() }
+        : {}),
       filter: {
         ...filter(),
         // Kept in the old spelling too, so a file written here still reads in a build
@@ -2157,6 +2163,7 @@ export function Library(props: {
     albumSticky.set("");
     albumAxisPreview.set("");
     albumRequest += 1;
+    albumRestoreTo.set(0);
     viewerScope.set("timeline");
     facetCachedAt.set(0);
     facetSort.set("count");
@@ -2171,8 +2178,10 @@ export function Library(props: {
     facetCounts.set({});
     facetError.set("");
     countingFacets.clear();
-    void loadFacets();
-    void loadPickerOptions();
+    // After this effect, not inside it: this reads the state the lines above write,
+    // and a read of one's own write would run this whole reset again. The facets go
+    // with the view (`bootstrap`), because the remembered camera narrows them.
+    setTimeout(() => void loadPickerOptions(), 0);
     void bootstrap();
   });
 
@@ -2193,11 +2202,20 @@ export function Library(props: {
     console.log(`[perf] provisional ${Date.now() - startedAt}ms items=${first.length} months=${buckets.length}`);
   });
 
-  /** First load: come back to the last view when there is one, else to the top. */
+  /**
+   * First load: come back to the last view when there is one, else to the top. One
+   * run per start: the reset above can repeat itself, and a second bootstrap would
+   * ask for the album and the first page again, cancelling what is already on its way.
+   */
+  let bootedAt = -1;
   async function bootstrap() {
+    const at = props.epoch();
+    if (bootedAt === at) return;
+    bootedAt = at;
     const remembered = await props.remember?.load();
     if (remembered === null || remembered === undefined) {
       await reload(NO_FILTER);
+      void loadFacets();
       return;
     }
     density.set(remembered.density);
@@ -2210,6 +2228,8 @@ export function Library(props: {
           : remembered.view === "albums"
             ? { kind: "albums" }
             : { kind: "timeline" };
+    // The album's own grid is not a place to land on before its rows exist, so the
+    // chooser is what shows; `openAlbumAt` below moves to the album.
     const landing: Place = saved.kind === "albums" ? { kind: "albums" } : saved;
     place.set(landing);
     facetSort.set(remembered.facetSort);
@@ -2220,10 +2240,22 @@ export function Library(props: {
     if (landing.kind === "folder" && landing.path !== "") void seedTree();
     keywordDraft.set(remembered.filter.keyword);
     pendingRestore = remembered;
-    // A remembered camera narrows the lens options again.
-    if (remembered.filter.cameraId !== undefined) void loadFacets(remembered.filter.cameraId);
+    // The names come first (a chip names its camera and its type), then a remembered
+    // camera narrows the lenses — one after the other, so neither overwrites the other.
+    void (async () => {
+      await loadFacets();
+      if (remembered.filter.cameraId !== undefined) await loadFacets(remembered.filter.cameraId);
+    })();
     await reload(remembered.filter);
-    if (landing.kind === "albums") void loadAlbums();
+    if (saved.kind === "albums") {
+      // The chooser first, then the album that was open, at the scroll it had.
+      const albumId = saved.albumId;
+      const albumScroll = remembered.albumScroll ?? 0;
+      void (async () => {
+        await loadAlbums();
+        if (albumId !== undefined) await openAlbumAt(albumId, albumScroll);
+      })();
+    }
   }
 
   /** Folder and tag names for the bar; both are cheap and only needed once. */
@@ -2368,7 +2400,7 @@ export function Library(props: {
    * counted it), the photos from `Browse.Item list` with a scalar `album_id` — the
    * request docs/api-probe.md §14 records, and the only spelling this DSM honours.
    */
-  async function openAlbumAt(id: number) {
+  async function openAlbumAt(id: number, restoreScroll = 0) {
     const album = albums().find((entry) => entry.id === id);
     // The album place says whose list this is; the filter stays on screen untouched.
     place.set({ kind: "albums", albumId: id, name: album?.name ?? "" });
@@ -2384,8 +2416,51 @@ export function Library(props: {
     shutViewer();
     albumScrollY.set(0);
     albumScrollRef?.scrollTo({ y: 0, animated: false });
+    // A remembered place waits for its rows (the effect below); a pressed album starts
+    // at the top.
+    albumRestoreTo.set(restoreScroll);
     await loadAlbumPhotos(0);
   }
+
+  /**
+   * A remembered album scroll: it waits until the rows reach it, asks for the next page
+   * while they do not, then goes there without animation — the grid is arriving, not
+   * moving. Nothing happens for an album opened by a press (its scroll starts at 0).
+   */
+  effect(() => {
+    // The tick re-runs this while the grid's scroll view is one frame behind.
+    albumRestoreTick();
+    const want = albumRestoreTo();
+    if (want <= 0) return;
+    if (albumOpen() === null) {
+      albumRestoreTo.set(0);
+      albumRestoreTries = 0;
+      return;
+    }
+    if (albumRows().length === 0) return;
+    const viewport = albumViewHeight() > 0 ? albumViewHeight() : 600;
+    if (albumContent() < want + viewport && albumPhotos().length < albumTotal()) {
+      void loadAlbumPhotos(albumPhotos().length);
+      return;
+    }
+    const node = albumScrollRef;
+    if (node === null) {
+      // The place is kept, not dropped: the grid is drawn a frame later, and this
+      // effect runs once more when it is.
+      if (albumRestoreTries >= 10) {
+        albumRestoreTo.set(0);
+        albumRestoreTries = 0;
+        return;
+      }
+      albumRestoreTries += 1;
+      setTimeout(() => albumRestoreTick.update((n) => n + 1), FRAME_MS);
+      return;
+    }
+    albumRestoreTo.set(0);
+    albumRestoreTries = 0;
+    albumScrollY.set(want);
+    node.scrollTo({ y: want, animated: false });
+  });
 
   /**
    * Opens the lightbox on the album photo with this `unit_id`, wherever it sits in
@@ -2504,6 +2579,12 @@ export function Library(props: {
    * waits for the rows it names, the same way a remembered view does.
    */
   const pendingAlbumJump = signal<string | null>(null);
+  /** Where a remembered album grid has to go, once its rows are there (0: nowhere). */
+  const albumRestoreTo = signal(0);
+  /** How many frames the restore has waited for the grid's scroll view. */
+  let albumRestoreTries = 0;
+  /** Bumped while a restored album scroll waits for the grid to be drawn. */
+  const albumRestoreTick = signal(0);
 
   /** The album's header for a month, right under the sticky bar. */
   function scrollAlbumToSection(section: TimelineSection) {

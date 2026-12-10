@@ -17,8 +17,9 @@ macOS Keychain / Windows Credential Manager / Linux Secret Service / Android Key
 | 不存的东西 | sid、did、地址、账号明文；sid/did 仍在 `session` 文件里（AES-GCM，密钥在 `session.key`） |
 | 不写的地方 | `nas.config.json`、`months.json`、`view.json`、`heartbeat.log`、`[perf]` 日志行、错误信息、截图 |
 | 写入时机 | 密码登录成功之后（`AuthGate.signIn` → `rememberPassword()`） |
-| 删除时机 | 切换账号表单里勾选「不记住这台 NAS 的密码」并提交（`vault.forget(identity)`）；或条目被系统判定损坏后下次登录重写 |
-| 读的时机 | 会话过期（119/401）时的静默重登；应用启动时恢复会话遇到 119 也先试一次 |
+| 删除时机 | 切换账号表单里的「忘记密码」按两次（就地确认，`vault.forget(identity)`）；或那里勾选「不记住这台 NAS 的密码」并提交；或条目被系统判定损坏后下次登录重写 |
+| 读的时机 | 应用启动时（会话不在或过期，`resume` → `reloginSilently`）；会话过期（119/401）时的静默重登 |
+| 保留时机 | 退出登录本身**不删**密码：删除是「忘记密码」这另一个动作（`test/logout-forget.test.tsx`） |
 
 Windows 上 `nsh-secure-storage` 只把 **AES-256 密钥**放进 Credential Manager，值用 AES-GCM 加密后
 写在 `%LOCALAPPDATA%\nsh-secure-storage\<sha256(app id)>\<sha256(account)>.values`。

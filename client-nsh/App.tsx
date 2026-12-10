@@ -4,7 +4,15 @@ import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AuthGate } from "./src/auth";
-import { CONFIG_HINT, ConfigMissingError, loadConfig, parseConfig, saveConfig, type NasConfig } from "./src/config";
+import {
+  CONFIG_HINT,
+  ConfigMissingError,
+  loadConfig,
+  parseConfig,
+  resolveAddress,
+  saveConfig,
+  type NasConfig,
+} from "./src/config";
 import { messageOf } from "./src/shared";
 import { sweepThumbCache } from "./src/thumbs";
 import { FONT_SANS, type } from "./src/typography";
@@ -75,7 +83,7 @@ function App() {
     let parsed: NasConfig;
     try {
       parsed = parseConfig(
-        JSON.stringify({ url: urlDraft().trim(), account: accountDraft().trim() }),
+        JSON.stringify({ url: resolveAddress(urlDraft()), account: accountDraft().trim() }),
       );
     } catch (error) {
       formError.set(messageOf(error));
@@ -131,12 +139,12 @@ function App() {
           </Text>
           <View style={{ width: 420, gap: 8 }}>
             <Text class="text-muted-foreground" style={type("body")}>
-              NAS 地址（带 http:// 或 https:// 与端口）
+              NAS 地址
             </Text>
             <Input
               testID="setup-url"
               value={urlDraft()}
-              placeholder="http://192.168.1.10:5000"
+              placeholder="192.168.1.10:5000"
               onChange={(event) => urlDraft.set(event.value)}
               onSubmit={() => void submitForm()}
               style={{ fontFamily: FONT_SANS, fontSize: 13 }}

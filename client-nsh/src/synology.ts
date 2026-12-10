@@ -87,6 +87,29 @@ export class SynologyError extends Error {
   }
 }
 
+/**
+ * The address answered nothing DSM would answer: a wrong host or port, another
+ * service on that port, or a certificate the system does not trust. It is the
+ * address the form has to change, so it is its own kind of failure.
+ */
+export class UnreachableError extends SynologyError {
+  constructor(message: string) {
+    super(undefined, message);
+    this.name = "UnreachableError";
+  }
+}
+
+/**
+ * A request that got no answer, in the form's words: the first clause names what to
+ * change, and the system's own detail stays at the end for whoever reads a log.
+ */
+function unreachableCopy(detail: string): string {
+  if (/certificate|cert\b|ssl|tls|handshake|self.signed|unknown issuer|hostname/i.test(detail)) {
+    return `这台 NAS 的证书不受信任：检查地址与端口，或改用 http://（${detail}）`;
+  }
+  return `连不上这台 NAS：检查地址与端口，或确认 NAS 已经开机（${detail}）`;
+}
+
 /** A NAS Auth error (400–407 class), carrying the gateway's status and copy. */
 export class AuthError extends SynologyError {
   readonly status: number;
@@ -666,14 +689,15 @@ export class SynologyPhotos {
       });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      throw new SynologyError(undefined, `连不上 NAS（${detail}）`);
+      throw new UnreachableError(unreachableCopy(detail));
     }
 
     let envelope: { success?: unknown; data?: unknown; error?: { code?: unknown } };
     try {
       envelope = await response.json();
     } catch {
-      throw new SynologyError(undefined, `NAS 返回的不是 JSON（HTTP ${response.status}）`);
+      // A port another service owns, or a proxy page: not DSM's JSON envelope.
+      throw new UnreachableError(`这个地址回答的不是 DSM（HTTP ${response.status}）：检查端口`);
     }
 
     if (envelope.success === true) return envelope.data ?? null;

@@ -157,12 +157,15 @@ test("a file-name order drops the months, the axis and the month jump", async ()
   expect(await shownName(app)).toBe("IMG_F.JPG");
 });
 
-test("a restart keeps each view's order", async () => {
-  // The view on disk: album 77 was left in file-name order, the library in date order.
+test("a restart keeps each view's order, and the album it was left in", async () => {
+  // The view on disk: album 77 was left open, in file-name order, the library in date order.
   const app = await open("../FixtureAlbumSort.tsx", { network: routes(), width: 1280, height: 860 });
-  await openAlbum(app);
 
-  // The album comes back the way it was left: flat, A first, no month or year claimed.
+  // The album itself comes back open, the way it was left: flat, A first, no month
+  // or year claimed — not the chooser, and not a different order.
+  await app.waitFor("id:album-photos", { timeout: 20_000 });
+  await app.waitUntil(() => app.count("id:tile") > 0, { timeout: 10_000 });
+  expect(app.shows("id:album-grid")).toBe(false);
   expect(app.shows("id:album-sticky-month")).toBe(false);
   expect(app.shows("id:album-axis")).toBe(false);
   expect(await shownName(app)).toBe("IMG_A.JPG");

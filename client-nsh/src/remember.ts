@@ -63,6 +63,9 @@ export interface RememberedView {
    */
   sort?: SortKey;
   albumSorts?: Record<string, SortKey>;
+  /** The album whose grid was open, and how far down it was, in points. */
+  albumId?: number;
+  albumScroll?: number;
   /** The month at the top of the grid. */
   year: number;
   month: number;
@@ -175,6 +178,8 @@ export class RememberStore {
         // the default rather than to no order at all.
         sort: isSortKey(view.sort) ? view.sort : DEFAULT_SORT,
         albumSorts: albumSortsOf(view.albumSorts),
+        albumId: finite(view.albumId) && view.albumId >= 0 ? view.albumId : undefined,
+        albumScroll: finite(view.albumScroll) && view.albumScroll >= 0 ? view.albumScroll : undefined,
       };
     } catch {
       return null;
