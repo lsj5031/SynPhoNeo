@@ -64,7 +64,9 @@ const MOVES: Record<string, () => Promise<void>> = {
     const app = await openViewer();
     await app.wait(LEAD_IN);
     mark("lightbox-close");
-    await app.keyboard.press("escape");
+    // The window's × rather than Escape: it is the same close, and a press is a
+    // press even when the machine's keyboard is not reachable.
+    await app.press("label:关闭 (Esc)");
     await app.wait(1400);
   },
   "album-open": async () => {

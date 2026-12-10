@@ -98,6 +98,9 @@ def measure(frames, times, begin, end, out_csv):
         rows.append({
             "frame": index - begin,
             "t_ms": round(times[index] - times[begin], 1),
+            # How long this frame was on screen before the next one: the sample
+            # interval the host could hold, which is not always 16.7 ms.
+            "gap_ms": round(times[index] - times[index - 1], 1) if index > begin else 0.0,
             "dist_start": round(float(np.abs(now - start).mean()), 3),
             "dist_end": round(float(np.abs(now - finish).mean()), 3),
             # 0 at the frame it starts from, 1 at the frame it ends on.
@@ -143,6 +146,7 @@ def judge(rows):
         "backwards": back,
         "stalled": still,
         "max_gap_ms": round(max(gaps), 1) if gaps else 0,
+        "median_gap_ms": round(sorted(gaps)[len(gaps) // 2], 1) if gaps else 0,
     }
 
 

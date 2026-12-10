@@ -11,7 +11,7 @@
 // With the system's "show animations" off every helper answers "no transition" and
 // every timer finishes at once, so the same code resolves instantly and correctly.
 
-import { reduceMotion, type ViewStyle } from "nsh";
+import { reduceMotion, type Easing, type MotionSpec, type ViewStyle } from "nsh";
 
 export type MotionRole =
   /** One control's own state: hover, press, the highlighted row of a list. */
@@ -24,13 +24,51 @@ export type MotionRole =
 /** A curve the renderer's transitions accept: a CSS keyword, or its own bezier form. */
 export type MotionCurve = "ease-out" | `cubic-bezier(${string})`;
 
-/** The table. `curve` is CSS, so a transition and a keyframe motion read alike. */
-export const MOTION: Record<MotionRole, { ms: number; curve: MotionCurve }> = {
-  state: { ms: 120, curve: "ease-out" },
+/**
+ * The table. `curve` is CSS, so a transition and a keyframe motion read alike;
+ * `easing` is the same curve for a motion, which names curves its own way.
+ */
+export const MOTION: Record<MotionRole, { ms: number; curve: MotionCurve; easing: Easing }> = {
+  state: { ms: 120, curve: "ease-out", easing: "easeOut" },
   // Decelerating: it starts fast and settles, which is what an arrival looks like.
-  enter: { ms: 160, curve: "cubic-bezier(0.2, 0, 0, 1)" },
-  viewer: { ms: 180, curve: "cubic-bezier(0.2, 0, 0, 1)" },
+  enter: { ms: 160, curve: "cubic-bezier(0.2, 0, 0, 1)", easing: [0.2, 0, 0, 1] },
+  viewer: { ms: 180, curve: "cubic-bezier(0.2, 0, 0, 1)", easing: [0.2, 0, 0, 1] },
 };
+
+/**
+ * The lightbox's move, as keyframes, from its tile (`from`) or back into it.
+ *
+ * A transition only starts on the frame after the style changes, so the frame the
+ * layer mounted showed the photo still at its tile and the window moved on the next
+ * two — recorded at 60 frames a second, that was ~50 ms of nothing before the move
+ * began (`docs/motion/`). A motion is played, from its first keyframe, in the frame
+ * it is asked for, so the first frame a person sees is already travelling.
+ */
+export function viewerFrames(from: { dx: number; dy: number; scale: number } | null, back: boolean): MotionSpec {
+  const tile = from ?? { dx: 0, dy: 0, scale: 1 };
+  const start = back ? { x: 0, y: 0, scale: 1 } : { x: tile.dx, y: tile.dy, scale: tile.scale };
+  const end = back ? { x: tile.dx, y: tile.dy, scale: tile.scale } : { x: 0, y: 0, scale: 1 };
+  return {
+    duration: MOTION.viewer.ms,
+    easing: MOTION.viewer.easing,
+    keyframes: {
+      // Back: it fades out as it shrinks into the tile, so the tile is what is left.
+      opacity: back ? [1, 0] : [VIEWER_FROM_OPACITY, 1],
+      translateX: [start.x, end.x],
+      translateY: [start.y, end.y],
+      scale: [start.scale, end.scale],
+    },
+  };
+}
+
+/** The black behind the lightbox: in over the photo's own time, or out with it. */
+export function scrimFrames(back: boolean): MotionSpec {
+  return {
+    duration: MOTION.viewer.ms,
+    easing: MOTION.viewer.easing,
+    keyframes: { opacity: back ? [1, 0] : [SCRIM_FROM_OPACITY, 1] },
+  };
+}
 
 /** How far a surface travels as it arrives, in points: a nudge, not a slide. */
 export const ENTER_OFFSET = 4;
@@ -81,13 +119,25 @@ export function enterStyle(arriving: () => boolean, travel: number = ENTER_OFFSE
 }
 
 /**
+ * An arrival as keyframes: the same move `enterStyle` describes, but played in the
+ * frame it is asked for instead of starting a frame late (see `viewerFrames`).
+ */
+export function enterFrames(travel: number = ENTER_OFFSET, role: MotionRole = "enter"): MotionSpec {
+  return {
+    duration: MOTION[role].ms,
+    easing: MOTION[role].easing,
+    keyframes: { opacity: [0, 1], translateY: [travel, 0] },
+  };
+}
+
+/**
  * Runs `done` once `role` has played out — at once under reduced motion, because a
  * state that only half-resolved is worse than one that never moved.
  */
-export function afterMotion(role: MotionRole, done: () => void): void {
+export function afterMotion(role: MotionRole, done: () => void, extraMs: number = 0): void {
   if (reduceMotion()) {
     done();
     return;
   }
-  setTimeout(done, MOTION[role].ms);
+  setTimeout(done, MOTION[role].ms + extraMs);
 }

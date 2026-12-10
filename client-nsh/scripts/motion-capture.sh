@@ -5,11 +5,13 @@
 #   scripts/motion-capture.sh lightbox-open   # one of them
 #   KEEP=1 scripts/motion-capture.sh          # keep the raw frames too
 #
-# For each move it opens the app on the Windows development host at 960 x 640 and
+# For each move it opens the app on the Windows development host at 1280 x 860 and
 # runs `scripts/motion-grab` beside it — a grab that asks the window to paint itself
 # into a bitmap, so nothing on screen is covered and the keyboard is never taken.
-# The app draws at 60 frames a second; the grab keeps every frame whose pixels
-# changed, with the time of each. `scripts/motion_frames.py` then cuts the frames of
+# The grab samples every 16.7 ms and keeps every frame whose pixels changed, with the
+# time of each; how fast the host could present them is in each CSV's `gap_ms` (47 ms
+# on a locked desktop, 16.7 ms on one in use). Presses reach the app; keystrokes need
+# the window to have the keyboard, and a locked machine gives it to the lock screen. `scripts/motion_frames.py` then cuts the frames of
 # the move the test marked and writes `docs/motion/<move>.gif` (and `.png`, an APNG
 # with the real frame times) and `docs/motion/<move>.csv`, a row per frame. The raw
 # frames live in the system's temp folder and are deleted at the end unless KEEP=1.
@@ -58,7 +60,7 @@ for move in "${MOVES[@]}"; do
   rm -rf "$raw"
   wait_gone
   echo "[motion] $move: opening the app"
-  nsh test test/motion-capture.test.tsx --target windows --filter "motion: $move" >"$log" 2>&1 &
+  nsh test test/motion-capture.test.tsx --target windows --foreground --filter "motion: $move" >"$log" 2>&1 &
   test_pid=$!
   sleep 1
   "$GRAB" --title "SynPhoNeo motion" --out "$raw" --fps 60 --seconds 18 --raise --wait 40 || true

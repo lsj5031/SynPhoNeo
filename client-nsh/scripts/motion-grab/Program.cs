@@ -46,6 +46,15 @@ sealed class Grab
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool InvalidateRect(IntPtr h, IntPtr rect, bool erase);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool on);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int index, int value);
     [DllImport("user32.dll")] public static extern bool UpdateWindow(IntPtr h);
 
     /// The first visible window whose title starts with `title`.
@@ -71,7 +80,7 @@ sealed class Grab
         string title = "SynPhoNeo", outDir = "frames";
         int fps = 60;
         double seconds = 12, wait = 30;
-        bool raise = false, blt = false;
+        bool raise = false, blt = false, front = false;
         int cropX = 0, cropY = 0, cropW = 0, cropH = 0;
         for (int i = 0; i < args.Length - 1; i++)
         {
@@ -84,6 +93,7 @@ sealed class Grab
                 case "--wait": wait = double.Parse(args[++i]); break;
                 case "--raise": raise = true; break;
                 case "--blt": blt = true; break;
+                case "--front": front = true; break;
                 case "--crop":
                     var parts = args[++i].Split(',');
                     cropX = int.Parse(parts[0]); cropY = int.Parse(parts[1]);
@@ -92,6 +102,9 @@ sealed class Grab
             }
         }
 
+        // A display that has gone to sleep is composited at a lower rate, and the app
+        // behind it presents fewer frames. Keep it awake for the grab, nothing else.
+        SetThreadExecutionState(0x80000000 | 0x00000002 | 0x00000001); // CONTINUOUS | DISPLAY | SYSTEM
         var clock = Stopwatch.StartNew();
         long startedEpoch = 0;
         IntPtr hwnd = IntPtr.Zero;
@@ -127,6 +140,33 @@ sealed class Grab
             // and the person at the machine keeps the keyboard.
             ShowWindow(hwnd, 8); // SW_SHOWNA
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // HWND_TOP, NOSIZE|NOMOVE|NOACTIVATE
+            if (front)
+            {
+                // The host draws a window it believes is in front; a covered one keeps
+                // its last frame. Nobody is at the keyboard for a capture.
+                BringWindowToTop(hwnd);
+                // Windows refuses the foreground to a process that is not the one the
+                // user is typing in. Joining that thread for the one call is what a
+                // launcher does to place its own window in front.
+                // A test host opens its window without activation (WS_EX_NOACTIVATE);
+                // such a window cannot take the foreground at all until that is gone.
+                int ex = GetWindowLong(hwnd, -20); // GWL_EXSTYLE
+                if ((ex & 0x08000000) != 0) SetWindowLong(hwnd, -20, ex & ~0x08000000);
+                uint ours = GetCurrentThreadId();
+                uint theirs = GetWindowThreadProcessId(GetForegroundWindow(), out _);
+                AttachThreadInput(ours, theirs, true);
+                bool took = SetForegroundWindow(hwnd);
+                AttachThreadInput(ours, theirs, false);
+                Thread.Sleep(200);
+                Console.WriteLine($"foreground={GetForegroundWindow() == hwnd} asked={took} fg={GetForegroundWindow()}");
+                // Still behind something: take the whole screen, so it is drawn.
+                if (GetForegroundWindow() != hwnd)
+                {
+                    ShowWindow(hwnd, 3); // SW_MAXIMIZE
+                    SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002);
+                    Thread.Sleep(400);
+                }
+            }
         }
 
         IntPtr winDc = GetWindowDC(hwnd);
@@ -155,10 +195,6 @@ sealed class Grab
         while (true)
         {
             double due = clock.Elapsed.TotalMilliseconds;
-            // A window the compositor is not drawing (one behind another) keeps its
-            // last surface, so ask it to paint this frame before copying it.
-            InvalidateRect(hwnd, IntPtr.Zero, false);
-            UpdateWindow(hwnd);
             bool ok = blt ? BitBlt(memDc, 0, 0, fullW, fullH, winDc, 0, 0, 0x00CC0020) : PrintWindow(hwnd, memDc, 2);
             GetDIBits(memDc, bmp, 0, (uint)fullH, pixels, ref info, 0);
             bool changed = !any;
@@ -217,6 +253,7 @@ sealed class Grab
         DeleteObject(bmp);
         DeleteDC(memDc);
         ReleaseDC(hwnd, winDc);
+        SetThreadExecutionState(0x80000000); // CONTINUOUS off: the display may sleep again
         Console.WriteLine($"frames={index} written={painted} seconds={clock.Elapsed.TotalSeconds:F2}");
         return 0;
     }

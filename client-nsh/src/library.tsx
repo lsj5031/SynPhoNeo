@@ -4,6 +4,7 @@
 
 import {
   computed,
+  createMotion,
   effect,
   Image,
   keymap,
@@ -44,7 +45,16 @@ import {
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
 import { jumpLabel, monthChoices, nearestMonth, type MonthChoice } from "./jump";
-import { afterMotion, ENTER_OFFSET, enterStyle, FRAME_MS, SCRIM_FROM_OPACITY, transitionTo, VIEWER_FROM_OPACITY } from "./motion";
+import {
+  afterMotion,
+  ENTER_OFFSET,
+  enterFrames,
+  FRAME_MS,
+  SCRIM_FROM_OPACITY,
+  scrimFrames,
+  VIEWER_FROM_OPACITY,
+  viewerFrames,
+} from "./motion";
 import { Notice, showToast, ToastHost } from "./notice";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
@@ -449,13 +459,15 @@ export function Library(props: {
   let monthInput: { focus(): void } | null = null;
   /** The path popover's search box, focused by Ctrl+L when the list is long. */
   let pathSearchRef: { focus(): void } | null = null;
-  /** True for the one frame after the lightbox opens: the media is still at the tile. */
-  const viewerEntering = signal(false);
   /** True while the lightbox is on its way back into its tile (rule 3). */
   const viewerClosing = signal(false);
+  /** The photo's place and the black behind it, moved natively (see `viewerFrames`). */
+  const viewerMove = createMotion({});
+  const scrimMove = createMotion({});
   /** True for the first frame of a surface that just arrived: its fade-in. */
-  const albumArriving = signal(false);
-  const monthArriving = signal(false);
+  /** The list, the album and the month panel, each arriving as a played motion. */
+  const albumMove = createMotion({});
+  const monthMove = createMotion({});
   /** The album grid's scroll offset, so its lightbox can open out of its own tile. */
   const albumScrollY = signal(0);
 
@@ -933,8 +945,6 @@ export function Library(props: {
       scale: Math.max(0.04, Math.min(0.6, tile / Math.max(width, height))),
     };
   });
-  /** The media is at its tile this frame: opening out of it, or going back into it. */
-  const viewerAtTile = computed(() => (viewerEntering() || viewerClosing()) && viewerOrigin() !== null);
 
   /** Everything Ctrl+K can run, built from the same state the buttons read. */
   const commands = computed<Command[]>(() => {
@@ -1172,11 +1182,16 @@ export function Library(props: {
   // The list drops out of the field it belongs to when it opens (rule 3). Rows that
   // change as the text changes do not re-play it: a list that moved on every
   // keystroke would read as a fault, not as motion.
+  let monthWasShown = false;
   effect(() => {
-    if (!monthListShown()) return;
-    monthArriving.set(true);
-    const timer = setTimeout(() => monthArriving.set(false), FRAME_MS);
-    return () => clearTimeout(timer);
+    const shown = monthListShown();
+    if (shown === monthWasShown) return;
+    monthWasShown = shown;
+    if (!shown) return;
+    monthMove.stop();
+    monthMove.opacity.set(0);
+    monthMove.translateY.set(-ENTER_OFFSET);
+    void monthMove.play(enterFrames(-ENTER_OFFSET));
   });
 
   /** The row Enter takes: the highlighted one, else the first. */
@@ -1251,13 +1266,25 @@ export function Library(props: {
       viewer.set(null);
       return;
     }
+    // Played, like the open, so the frame after the press is already the move: a
+    // transition here showed two frames of black before the grid came back.
     viewerClosing.set(true);
-    afterMotion("viewer", () => {
-      // A newer photo, or a close that was finished by hand, is not this one's.
-      if (!viewerClosing()) return;
-      viewerClosing.set(false);
-      viewer.set(null);
-    });
+    viewerMove.stop();
+    scrimMove.stop();
+    void viewerMove.play(viewerFrames(viewerOrigin(), true));
+    void scrimMove.play(scrimFrames(true));
+    // One frame after the move has landed, not on the frame it lands: the photo is
+    // already out of sight by then, and the window is gone before it can flicker.
+    afterMotion(
+      "viewer",
+      () => {
+        // A newer photo, or a close that was finished by hand, is not this one's.
+        if (!viewerClosing()) return;
+        viewerClosing.set(false);
+        viewer.set(null);
+      },
+      FRAME_MS,
+    );
   }
 
   /** A close that is not an arrival anywhere: a new album, a new place, a new session. */
@@ -1804,8 +1831,18 @@ export function Library(props: {
     // A photo that opens cancels a close under way: the newest action wins.
     if (nowOpen) viewerClosing.set(false);
     if (nowOpen && !wasOpen) {
-      viewerEntering.set(true);
-      setTimeout(() => viewerEntering.set(false), FRAME_MS);
+      // Played, not transitioned: the frame the layer mounts is already the move
+      // (the values are put at the tile first, so that frame is the tile's).
+      const origin = viewerOrigin();
+      viewerMove.stop();
+      scrimMove.stop();
+      viewerMove.opacity.set(VIEWER_FROM_OPACITY);
+      viewerMove.translateX.set(origin?.dx ?? 0);
+      viewerMove.translateY.set(origin?.dy ?? 0);
+      viewerMove.scale.set(origin?.scale ?? 1);
+      scrimMove.opacity.set(SCRIM_FROM_OPACITY);
+      void viewerMove.play(viewerFrames(origin, false));
+      void scrimMove.play(scrimFrames(false));
     }
     wasOpen = nowOpen;
   });
@@ -2568,9 +2605,10 @@ export function Library(props: {
     const id = albumOpen();
     if (id === lastAlbumOpen) return;
     lastAlbumOpen = id;
-    albumArriving.set(true);
-    const timer = setTimeout(() => albumArriving.set(false), FRAME_MS);
-    return () => clearTimeout(timer);
+    albumMove.stop();
+    albumMove.opacity.set(0);
+    albumMove.translateY.set(ENTER_OFFSET);
+    void albumMove.play(enterFrames(ENTER_OFFSET));
   });
 
   /**
@@ -3106,7 +3144,7 @@ export function Library(props: {
                   gap: 1,
                   backgroundColor: colors.background,
                   borderColor: colors.border,
-                  ...enterStyle(monthArriving, -ENTER_OFFSET),
+                  ...monthMove.style,
                 }}
               >
                 {monthList().rows.map((row, index) => {
@@ -3614,7 +3652,7 @@ export function Library(props: {
                 arrives instead of appearing in one frame. */}
             <View
               testID="album-list"
-              style={{ flex: 1, display: albumOpen() === null ? "flex" : "none", ...enterStyle(albumArriving) }}
+              style={{ flex: 1, display: albumOpen() === null ? "flex" : "none", ...albumMove.style }}
             >
               <Scroll testID="album-grid" style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, padding: PAD }}>
@@ -3679,7 +3717,7 @@ export function Library(props: {
             </View>
 
             <If when={albumOpen() !== null}>
-              <View testID="album-detail" style={{ flex: 1, position: "relative", ...enterStyle(albumArriving) }}>
+              <View testID="album-detail" style={{ flex: 1, position: "relative", ...albumMove.style }}>
                 {/* One notice, one place, one next step (rule 7). It hangs over the
                     grid instead of pushing it down: a failed page must not move the
                     photos the user is reading. */}
@@ -3983,9 +4021,8 @@ export function Library(props: {
             // the window going black on the press and then waiting. Closing: the
             // black goes with the photo, not before it; and a close never holds the
             // grid hostage — the tiles under it take presses now.
-            opacity: viewerClosing() ? 0 : viewerEntering() ? SCRIM_FROM_OPACITY : 1,
             pointerEvents: viewerClosing() ? "none" : "auto",
-            ...transitionTo("opacity", "viewer"),
+            ...scrimMove.style,
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", padding: 12, gap: 12 }}>
@@ -4018,15 +4055,7 @@ export function Library(props: {
               alignItems: "center",
               justifyContent: "center",
               padding: 8,
-              opacity: viewerAtTile() ? VIEWER_FROM_OPACITY : 1,
-              transform: viewerAtTile()
-                ? [
-                    { translateX: viewerOrigin()!.dx },
-                    { translateY: viewerOrigin()!.dy },
-                    { scale: viewerOrigin()!.scale },
-                  ]
-                : undefined,
-              ...transitionTo("transform, opacity", "viewer"),
+              ...viewerMove.style,
             }}
           >
             <If when={!viewerIsVideo()}>
