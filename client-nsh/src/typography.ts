@@ -19,7 +19,7 @@ export const FONT_MONO = 'Consolas, ui-monospace, "Microsoft YaHei", monospace';
 export type TypeRole = "title" | "body" | "muted" | "num";
 
 const SIZE: Record<TypeRole, number> = { title: 17, body: 13, muted: 11, num: 13 };
-const WEIGHT: Record<TypeRole, number> = { title: 600, body: 400, muted: 410, num: 400 };
+const WEIGHT: Record<TypeRole, number> = { title: 600, body: 400, muted: 400, num: 400 };
 
 /**
  * The style for `role`, with `extra` laid over it (a margin, a weight of its own).

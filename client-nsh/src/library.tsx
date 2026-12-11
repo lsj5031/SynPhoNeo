@@ -45,6 +45,7 @@ import {
   X,
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
+import { floatingShadow } from "./feedback";
 import { jumpLabel, monthChoices, nearestMonth, type MonthChoice } from "./jump";
 import {
   afterMotion,
@@ -3085,7 +3086,10 @@ export function Library(props: {
             <View
               style={{ flexShrink: 1, minWidth: 0 }}
               tooltip={
-                <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                <Tooltip
+              class="bg-foreground"
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+            >
                   <Text style={{ color: colors.background, fontSize: 12 }}>{pathText()}</Text>
                 </Tooltip>
               }
@@ -3239,7 +3243,10 @@ export function Library(props: {
         <View
           style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
           tooltip={
-            <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+            <Tooltip
+              class="bg-foreground"
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+            >
               <Text style={{ color: colors.background, fontSize: 12 }}>跳到月份 (M)</Text>
             </Tooltip>
           }
@@ -3381,7 +3388,10 @@ export function Library(props: {
         </If>
         <View
           tooltip={
-            <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+            <Tooltip
+              class="bg-foreground"
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+            >
               <Text style={{ color: colors.background, fontSize: 12 }}>刷新 (R)</Text>
             </Tooltip>
           }
@@ -3934,7 +3944,10 @@ export function Library(props: {
                       </View>
                       <View
                         tooltip={
-                          <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                          <Tooltip
+              class="bg-foreground"
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+            >
                             <Text style={{ color: colors.background, fontSize: 12 }}>{album.name}</Text>
                           </Tooltip>
                         }
@@ -4344,7 +4357,10 @@ export function Library(props: {
             <View
               style={{ maxWidth: "62%" }}
               tooltip={
-                <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                <Tooltip
+              class="bg-foreground"
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+            >
                   <Text style={{ color: colors.background, fontSize: 12 }}>{viewerLabel()}</Text>
                 </Tooltip>
               }

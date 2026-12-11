@@ -85,7 +85,9 @@ export function Button(props: ButtonProps) {
         borderRadius: 6,
         borderWidth: edge,
         borderStyle: "solid",
-        borderColor: edge > 0 ? colors.border : "transparent",
+        // The outline button's edge is the one a person needs to see: 3:1 on its
+        // neighbour, where the decorative hairline is not.
+        borderColor: edge > 0 ? (variant === "outline" ? colors.edge : colors.border) : "transparent",
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",

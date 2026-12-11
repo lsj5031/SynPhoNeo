@@ -45,6 +45,6 @@ export function Skeleton(props: SkeletonProps) {
 function skeletonLook(): ViewStyle {
   return {
     ...rounded(shape.control),
-    backgroundColor: token("accent"),
+    backgroundColor: token("selection"),
   };
 }

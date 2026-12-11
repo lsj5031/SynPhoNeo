@@ -6,6 +6,7 @@ import { effect, keymap, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { colors } from "@/lib/ui/theme";
+import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { type } from "./typography";
 
@@ -165,7 +166,7 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
       <View
         testID="command-palette"
         class="bg-background border border-border"
-        style={{ width: 560, marginTop: 90, borderRadius: 10, padding: 10, gap: 8 }}
+        style={{ width: 560, marginTop: 90, borderRadius: 10, padding: 10, gap: 8, ...floatingShadow() }}
       >
         <Input
           testID="command-input"

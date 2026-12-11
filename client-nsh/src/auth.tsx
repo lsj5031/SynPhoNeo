@@ -16,6 +16,7 @@ import {
   withRecentAccount,
   type RecentAccount,
 } from "./config";
+import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
@@ -856,6 +857,7 @@ export function AuthGate(props: {
                   paddingVertical: 4,
                   marginTop: 2,
                   maxHeight: 240,
+                  ...floatingShadow(),
                 }}
               >
                 {recentAccountsOf(active()).map((entry, index) => (

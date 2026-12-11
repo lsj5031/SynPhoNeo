@@ -3,7 +3,7 @@
 // `Pressable`, so the six states are the same everywhere. The values are the spec's:
 // a hover is the face mixed 93% with the text color, a press 86% with a 0.98 sink, both
 // over 120 ms; the keyboard's ring is 2 pt inside the node; a disabled control fades to
-// 0.45 and takes no pointer or press; a selected one is the accent fill, which a press
+// 0.45 and takes no pointer or press; a selected one is the selection fill, which a press
 // still deepens, so "chosen" and "pressed" never look alike.
 //
 // Nothing here changes a layout property between states: only paint, opacity and the
@@ -31,11 +31,11 @@ export interface PressableProps {
   role?: "button" | "checkbox" | "switch" | "tab" | "menuitem";
   /** No presses, no hover, no ring: faded and `disabled` for a reader. */
   disabled?: boolean;
-  /** Chosen (a toggled filter, the current density): the accent fill at rest. */
+  /** Chosen (a toggled filter, the current density): the selection fill at rest. */
   selected?: boolean;
   /** Extra state a reader needs (`pressed` on a toggle, `checked` on the checkbox). */
   accessibilityState?: AccessibilityState;
-  /** The resting fill; a selected target defaults to the accent. */
+  /** The resting fill; a selected target defaults to the selection tone. */
   base?: string;
   /** The ink the state mixes use; the media bars pass white. */
   ink?: string;
@@ -48,8 +48,8 @@ export interface PressableProps {
 
 export function Pressable(props: PressableProps) {
   // Read in the attributes, so a change of selection or theme is followed: the face is
-  // the accent when selected (unless the caller names another), transparent otherwise.
-  const face = () => (props.selected === true ? (props.base ?? colors.accent) : (props.base ?? "transparent"));
+  // the selection tone when selected (unless the caller names another), transparent otherwise.
+  const face = () => (props.selected === true ? (props.base ?? colors.selection) : (props.base ?? "transparent"));
   const ink = () => props.ink ?? colors.foreground;
   const off = () => props.disabled === true;
   return (

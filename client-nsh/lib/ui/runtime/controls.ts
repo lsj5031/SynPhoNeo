@@ -328,7 +328,7 @@ const RESOLVERS: ResolverMap = {
     const bgCls = paintClass(c.list.item.highlight, "bg", "focus");
     const edge = c.list.item.edge;
     const edgeCls = edge === "none" ? null : paintClass(edge, "border", "focus");
-    const hover = resolveColor(c.list.item.hover) ?? colors.accent;
+    const hover = resolveColor(c.list.item.hover) ?? colors.selection;
     return {
       highlightClass: (withEdge = true) => (withEdge && edgeCls ? `${edgeCls} ` : "") + bgCls,
       hoverClass: paintClass(c.list.item.hover, "bg", "hover"),

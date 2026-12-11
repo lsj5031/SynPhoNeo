@@ -11,7 +11,7 @@
 // a size: only paint, a 0.97 transform and an outline that takes no space.
 
 import { reduceMotion, type ViewStyle } from "nsh";
-import { colors } from "@/lib/ui/theme";
+import { colors, isDark } from "@/lib/ui/theme";
 import { MOTION, transitionTo } from "./motion";
 
 /** How much foreground a hovered control takes: 7% of the way to the text color. */
@@ -84,6 +84,16 @@ export function focusLook(ring: string = colors.ring): ViewStyle {
     outlineColor: ring,
     outlineOffset: RING_OFFSET,
   };
+}
+
+/**
+ * The app's one elevation: the panels that float over the page (the palette, the
+ * tooltips, the account picker). Light mode only — a dark surface separates by its own
+ * lightness, and a shadow there only smudges. 24 pt blur, 8% black.
+ */
+export function floatingShadow(): ViewStyle {
+  if (isDark()) return {};
+  return { boxShadow: "0 8px 24px rgba(0, 0, 0, 0.08)" };
 }
 
 /** A disabled control: its content faded, and no pointing hand (it cannot be pressed). */

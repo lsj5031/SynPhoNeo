@@ -33,7 +33,10 @@ export interface Palette {
   primary: string;
   primaryForeground: string;
   secondary: string;
-  accent: string;
+  /** A chosen row or chip's fill. */
+  selection: string;
+  /** An edge that carries meaning: a field, an outline button (3:1 on its neighbour). */
+  edge: string;
   brand: string;
   border: string;
   line: string;
@@ -67,7 +70,8 @@ const COLOR_TOKENS = {
   primary: "primary",
   primaryForeground: "primary-foreground",
   secondary: "secondary",
-  accent: "accent",
+  selection: "selection",
+  edge: "edge",
   brand: "brand",
   border: "border",
   line: "line",
@@ -189,7 +193,8 @@ const THEME_COLOR_TOKENS = new Set<string>([
   "primary",
   "primary-foreground",
   "secondary",
-  "accent",
+  "selection",
+  "edge",
   "brand",
   "border",
   "line",
