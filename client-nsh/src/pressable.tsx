@@ -12,7 +12,7 @@
 // semantics screen readers read, and `focusVisibleStyle` that only a keyboard focus
 // gets — a mouse click shows no ring.
 
-import type { AccessibilityState, JSX, StyleProp, ViewStyle } from "nsh";
+import type { AccessibilityState, JSX, StyleProp, ViewRef, ViewStyle } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { colors } from "@/lib/ui/theme";
 import {
@@ -41,6 +41,8 @@ export interface PressableProps {
   ink?: string;
   style?: StyleProp<ViewStyle>;
   onPress?: () => void;
+  /** The node, for a keyboard focus the app moves itself (`focus()`). */
+  ref?: ViewRef | ((node: ViewRef) => void);
   children?: JSX.Element | JSX.Element[];
 }
 
@@ -52,6 +54,7 @@ export function Pressable(props: PressableProps) {
   const off = () => props.disabled === true;
   return (
     <BaseButton
+      ref={props.ref}
       testID={props.testID}
       accessibilityLabel={props.label}
       role={props.role ?? "button"}

@@ -3,7 +3,7 @@
 // are the same as every other control's. This file is only the look: the fills, the
 // sizes and the label's ink.
 
-import type { JSX, StyleProp, ViewStyle } from "nsh";
+import type { JSX, StyleProp, ViewRef, ViewStyle } from "nsh";
 import { colors } from "@/lib/ui/theme";
 import { AsText } from "@/lib/ui/utils";
 import { Pressable } from "../../src/pressable";
@@ -32,6 +32,8 @@ export interface ButtonProps {
   style?: StyleProp<ViewStyle>;
   /** Runs on a press; a busy or disabled button takes none. */
   onPress?: () => void;
+  /** The node, for a keyboard focus the app moves itself (`focus()`). */
+  ref?: ViewRef | ((node: ViewRef) => void);
   /** A label, an element of its own, or both (a label and a `×`). */
   children?: string | JSX.Element | (string | JSX.Element)[];
 }
@@ -69,6 +71,7 @@ export function Button(props: ButtonProps) {
   const edge = edgeOf(variant);
   return (
     <Pressable
+      ref={props.ref}
       testID={props.testID}
       label={props.accessibilityLabel}
       role={props.role}

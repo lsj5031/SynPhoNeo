@@ -2,7 +2,7 @@
 // session and device token kept in the store so a restart does not ask again. The heartbeat is
 // the one addition — the gateway has none — and it only observes DSM's idle sweep.
 
-import { effect, keymap, signal, Text, View } from "nsh";
+import { effect, keymap, signal, Text, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
@@ -119,6 +119,8 @@ export function AuthGate(props: {
   const forgotten = signal("");
   /** The saved-account list is arriving this frame: it fades in rather than appear. */
   const pickerArriving = signal(false);
+  /** Counts the returns to the first screen: the picker takes the keyboard after each. */
+  const focusPicker = signal(0);
 
   let saved: StoredSession | null = null;
   /** Memory only, for this session; never written by us (the store keeps it, if it can). */
@@ -130,6 +132,13 @@ export function AuthGate(props: {
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   /** One silent re-login at a time, however many requests notice the session died. */
   let recovering: Promise<void> | null = null;
+  /** The 选择账号 button, so a return to the first screen lands the keyboard on it. */
+  let pickerButton: ViewRef | null = null;
+  /**
+   * The login attempt in flight. A return to the first screen moves it on, so the
+   * answer to an abandoned attempt cannot put the code step back on screen.
+   */
+  let loginRun = 0;
 
   function stopHeartbeat() {
     keepAlive?.stop();
@@ -436,9 +445,38 @@ export function AuthGate(props: {
     phase.set("password");
   }
 
+  /**
+   * 切换账户, on every login screen: the one way back to the first screen. The
+   * pending challenge goes — its code, the password typed for it, its error — and
+   * the saved account comes back with the picker open. Nothing stored is touched:
+   * the account list and the keychain keep exactly what they had.
+   */
+  function resetLogin() {
+    // A login still in flight is abandoned: its answer must not reopen the code step.
+    loginRun += 1;
+    stopHeartbeat();
+    busy = false;
+    signingIn.set(false);
+    password = "";
+    passwordDraft.set("");
+    codeDraft.set("");
+    errorText.set("");
+    notice.set("");
+    errorOn.set("password");
+    forgetArmed.set(false);
+    forgotten.set("");
+    reLogin.set(false);
+    urlDraft.set(active().url);
+    accountDraft.set(active().account);
+    pickerOpen.set(true);
+    phase.set("password");
+    focusPicker.update((n) => n + 1);
+  }
+
   async function signIn() {
     if (busy) return;
     if (phase() === "otp" && codeDraft().trim() === "") return;
+    const run = ++loginRun;
     busy = true;
     signingIn.set(true);
     errorText.set("");
@@ -451,6 +489,8 @@ export function AuthGate(props: {
         otp: phase() === "otp" ? codeDraft() : undefined,
         deviceId: saved?.did,
       });
+      // 切换账户 was pressed while this ran: the attempt is over, and its answer is not.
+      if (run !== loginRun) return;
       client.set(current);
       const now = Date.now();
       const freshDid = result.did !== undefined;
@@ -478,6 +518,7 @@ export function AuthGate(props: {
         console.error(`[config] save recent account failed: ${messageOf(error)}`);
       });
     } catch (error) {
+      if (run !== loginRun) return;
       if (error instanceof AuthError) {
         errorText.set(error.message);
         errorOn.set("password");
@@ -503,8 +544,11 @@ export function AuthGate(props: {
       // about the login itself.
       errorOn.set(error instanceof UnreachableError ? "address" : "password");
     } finally {
-      busy = false;
-      signingIn.set(false);
+      // A newer attempt (or a return to the first screen) owns the form now.
+      if (run === loginRun) {
+        busy = false;
+        signingIn.set(false);
+      }
     }
   }
 
@@ -697,6 +741,13 @@ export function AuthGate(props: {
     return () => clearTimeout(timer);
   });
 
+  // A return to the first screen puts the keyboard on the account picker, after the
+  // password field's own autoFocus has had its turn.
+  effect(() => {
+    if (focusPicker() === 0) return;
+    pickerButton?.focus();
+  });
+
   // The login form's keys: A opens the saved accounts, Esc puts them away (and
   // disarms 忘记密码). Neither needs a press first, and a typed "a" stays a letter.
   effect(() => {
@@ -790,6 +841,9 @@ export function AuthGate(props: {
               <View style={{ flex: 1 }} />
               <Button
                 testID="login-account-picker"
+                ref={(node) => {
+                  pickerButton = node;
+                }}
                 size="sm"
                 variant="outline"
                 selected={pickerOpen()}
@@ -924,8 +978,8 @@ export function AuthGate(props: {
                 <Button testID="otp-submit" busy={signingIn()} onPress={() => void signIn()}>
                   {signingIn() ? "验证中…" : "验证"}
                 </Button>
-                <Button testID="otp-back" variant="secondary" onPress={() => askForPassword("")}>
-                  返回
+                <Button testID="otp-back" variant="secondary" onPress={resetLogin}>
+                  切换账户
                 </Button>
               </View>
             </If>
@@ -1071,7 +1125,7 @@ export function AuthGate(props: {
             <Button variant="secondary" onPress={() => askForPassword("")}>
               重新登录
             </Button>
-            <Button testID="error-switch" variant="secondary" onPress={() => void switchAccount("", { keepsView: true })}>
+            <Button testID="error-switch" variant="secondary" onPress={resetLogin}>
               切换账号
             </Button>
           </View>
