@@ -19,7 +19,7 @@ import {
 import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
-import { showToast, ToastHost, TOAST_MS } from "./notice";
+import { Loading, showToast, ToastHost, TOAST_MS } from "./notice";
 import { enterStyle, FRAME_MS } from "./motion";
 import { FACETS_PATH, FacetStore } from "./facets";
 import { RememberStore } from "./remember";
@@ -794,11 +794,7 @@ export function AuthGate(props: {
     <View class="flex-1 bg-background">
 
       <If when={phase() === "checking"}>
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <Text class="text-muted-foreground" style={type("body")}>
-            连接 NAS…
-          </Text>
-        </View>
+        <Loading testID="auth-checking" text="连接 NAS…" inline />
       </If>
 
       <If when={phase() === "password" || phase() === "otp"}>

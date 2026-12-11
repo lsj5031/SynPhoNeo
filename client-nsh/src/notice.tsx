@@ -57,6 +57,45 @@ export function Notice(props: {
   );
 }
 
+/**
+ * The one loading placeholder: its line of text in the middle of the box it fills,
+ * on both axes. By default it is a layer over the nearest positioned parent, so a
+ * row of content cannot push it to one side and nothing moves when the content
+ * arrives; `inline` fills its parent in the normal flow, for a box with nothing
+ * else in it yet. Every screen uses this one, so the centring cannot drift.
+ */
+export function Loading(props: {
+  testID?: string;
+  text: string;
+  /** Fill its parent in the flow instead of laying over it. */
+  inline?: boolean;
+  /** The lightbox draws its text on the photo's dark scrim. */
+  onMedia?: boolean;
+  style?: ViewStyle;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 24,
+        ...(props.inline === true
+          ? { flex: 1, alignSelf: "stretch" }
+          : { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }),
+        ...props.style,
+      }}
+    >
+      <Text
+        class={props.onMedia === true ? "text-on-media" : "text-muted-foreground"}
+        style={type("body", { textAlign: "center" })}
+      >
+        {props.text}
+      </Text>
+    </View>
+  );
+}
+
 export interface Toast {
   id: number;
   text: string;

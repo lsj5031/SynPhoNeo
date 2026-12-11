@@ -56,7 +56,7 @@ import {
   VIEWER_FROM_OPACITY,
   viewerFrames,
 } from "./motion";
-import { Notice, showToast, ToastHost } from "./notice";
+import { Loading, Notice, showToast, ToastHost } from "./notice";
 import { perf } from "./perf";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
@@ -3750,13 +3750,12 @@ export function Library(props: {
               <Text class="text-muted-foreground" style={type("muted", { fontWeight: 600 })}>
                 文件夹
               </Text>
-              <View style={{ flex: 1 }} />
-              <If when={treeBusy().length > 0 && treeRowsNow().length === 0}>
-                <Text class="text-muted-foreground" style={type("muted")}>
-                  载入中…
-                </Text>
-              </If>
             </View>
+
+            {/* The tree is still on the wire: its own panel says so, in its middle. */}
+            <If when={treeBusy().length > 0 && treeRowsNow().length === 0}>
+              <Loading testID="folder-loading" text="载入中…" />
+            </If>
 
             <If when={treeRootError() !== ""}>
               <Text testID="folder-error" class="text-destructive" style={type("muted", { paddingHorizontal: 10 })}>
@@ -3871,6 +3870,8 @@ export function Library(props: {
               testID="album-list"
               style={{
                 flex: 1,
+                // The loading line lays over this pane, not over the window.
+                position: "relative",
                 display: albumOpen() === null || !albumDetailReady() ? "flex" : "none",
               }}
             >
@@ -3938,12 +3939,7 @@ export function Library(props: {
                 </View>
               </Scroll>
               <If when={albumsLoading() && albums().length === 0}>
-                <Notice
-                  testID="album-loading"
-                  tone="loading"
-                  title="正在读相册…"
-                  style={{ padding: PAD }}
-                />
+                <Loading testID="album-loading" text="正在读相册…" />
               </If>
               <If when={!albumsLoading() && albums().length === 0 && albumError() === ""}>
                 <Notice
@@ -4040,12 +4036,7 @@ export function Library(props: {
                   />
                 </If>
                 <If when={albumPhotosBusy() && albumPhotos().length === 0 && albumPhotosError() === ""}>
-                  <Notice
-                    testID="album-photos-loading"
-                    tone="loading"
-                    title="正在读相册里的照片…"
-                    style={{ padding: PAD }}
-                  />
+                  <Loading testID="album-photos-loading" text="正在读相册里的照片…" />
                 </If>
                 <If when={!albumPhotosBusy() && albumTotal() === 0 && albumPhotosError() === ""}>
                   <Notice
@@ -4154,7 +4145,18 @@ export function Library(props: {
           </If>
           </View>
 
-          <View style={{ flex: 1, display: place().kind !== "albums" ? "flex" : "none" }}>
+          <View
+            style={{
+              flex: 1,
+              // The timeline's loading line lays over this pane, not over the window.
+              position: "relative",
+              display: place().kind !== "albums" ? "flex" : "none",
+            }}
+          >
+          {/* Nothing on the grid yet: say it is being read, in the middle of it. */}
+          <If when={loading() && loadedCount() === 0 && errorText() === ""}>
+            <Loading testID="timeline-loading" text="载入中…" />
+          </If>
           <Scroll
             testID="photo-grid"
             style={{ flex: 1 }}
@@ -4366,7 +4368,13 @@ export function Library(props: {
               >
                 <View
                   testID="viewer-surface"
-                  style={{ width: "100%", height: "100%", alignItems: "center", justifyContent: "center" }}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    position: "relative",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
                   onWheel={(event) => zoomByWheel(event)}
                   onPress={(event) => {
                     if (event.clickCount === 2) toggleZoom();
@@ -4383,11 +4391,7 @@ export function Library(props: {
                   </If>
                   {/* Never a black rectangle: say it is loading, or why it cannot. */}
                   <If when={viewerSpinner()}>
-                    <View testID="viewer-loading" style={{ position: "absolute", alignItems: "center", gap: 6 }}>
-                      <Text class="text-on-media" style={type("body")}>
-                        载入中…
-                      </Text>
-                    </View>
+                    <Loading testID="viewer-loading" text="载入中…" onMedia />
                   </If>
                   <If when={viewerNotice() !== ""}>
                     <View
