@@ -66,7 +66,8 @@ its size.
 
 The screenshots come from the native Windows client, at the real window size, on
 a sample library of freely licensed photos (Unsplash and CC0). They are not the
-author's photos.
+author's photos. They are taken by the app itself: `client-nsh/scripts/visual.sh`
+regenerates the whole set (see [docs/screenshots/README.md](docs/screenshots/README.md)).
 
 ## What it will not do
 
