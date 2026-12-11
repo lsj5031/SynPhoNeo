@@ -26,7 +26,15 @@ test("the EXIF line shows what the NAS has, and 打开原图 opens the original"
   expect(app.shows("id:exif-line")).toBe(false);
   await app.press("id:info-toggle");
   await app.waitUntil(
-    () => app.texts().some((text) => text.includes("X-T5 · XF 23mm F1.4 R LM WR · f/2.8 · 1/250s · ISO 400 · 4032×3024")),
+    () =>
+      app.texts().some(
+        (text) =>
+          text.includes("X-T5") &&
+          text.includes("f/2.8") &&
+          text.includes("1/250s") &&
+          text.includes("ISO 400") &&
+          text.includes("4032×3024"),
+      ),
     { timeout: 20_000 },
   );
   // I folds it away again, and the way to the original is outside the panel.

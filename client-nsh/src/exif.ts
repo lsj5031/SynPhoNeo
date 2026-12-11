@@ -10,6 +10,15 @@ const LENS_KEYS = ["Lens Model", "Lens", "LensModel"];
 const APERTURE_KEYS = ["F Number", "FNumber", "Aperture", "Aperture Value", "Max Aperture Value"];
 const SHUTTER_KEYS = ["Exposure Time", "ExposureTime", "Shutter Speed"];
 const ISO_KEYS = ["ISO", "ISO Speed Ratings", "Photographic Sensitivity"];
+/** The capture time, under the names DSM and the cameras give it. */
+const DATE_KEYS = [
+  "Date and Time (Original)",
+  "DateTimeOriginal",
+  "Date and Time",
+  "Create Date",
+  "Date and Time (Digitized)",
+  "DateTimeDigitized",
+];
 
 function pick(fields: Readonly<Record<string, string>>, keys: readonly string[]): string | undefined {
   for (const key of keys) {
@@ -44,17 +53,32 @@ function isoText(value: string): string {
   return value.toUpperCase().includes("ISO") ? value : `ISO ${value}`;
 }
 
+/**
+ * `2026:10:24 18:42:52` → `2026-10-24 18:42`: the app's own date shape (`dayLabel`),
+ * in the camera's local time, with no zone. A value that is not a date is dropped.
+ */
+function takenText(value: string): string | undefined {
+  const match = /^(\d{4})[:\-/](\d{2})[:\-/](\d{2})[ T](\d{2}):(\d{2})/.exec(value.trim());
+  if (match === null) return undefined;
+  return `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}`;
+}
+
 export interface ExifSize {
   width: number;
   height: number;
 }
 
 /**
- * The line: camera, lens, aperture, shutter, ISO, size — whatever exists, joined
- * by ` · `. Empty string when nothing at all is known.
+ * The line: capture time, camera, lens, aperture, shutter, ISO, size — whatever
+ * exists, joined by ` · `. Empty string when nothing at all is known.
  */
 export function exifLine(fields: Readonly<Record<string, string>>, size?: ExifSize): string {
   const parts: string[] = [];
+  // The date reads first: it is what a person looks for when a photo is open.
+  const taken = pick(fields, DATE_KEYS);
+  const takenLabel = taken === undefined ? undefined : takenText(taken);
+  if (takenLabel !== undefined) parts.push(takenLabel);
+
   const model = pick(fields, CAMERA_KEYS);
   const maker = pick(fields, MAKER_KEYS);
   if (model !== undefined) parts.push(model);

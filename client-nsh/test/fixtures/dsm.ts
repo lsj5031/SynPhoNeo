@@ -232,6 +232,8 @@ export interface StubOptions {
   folderError?: boolean;
   /** How many items are videos; unset: every 12th. The real library has 63 of 20,067. */
   videos?: number;
+  /** The EXIF carries a capture date; false: a file without one. */
+  exifDate?: boolean;
   /** The videos' length in milliseconds (`video_meta.duration`). */
   videoDurationMs?: number;
 }
@@ -683,10 +685,14 @@ export function dsmRoutes(options: StubOptions = {}) {
         if (method === "get_exif") {
           // The real NAS takes an ARRAY of ids and answers one entry per id.
           const ids = JSON.parse(params.get("id") ?? "[]") as number[];
+          const fields =
+            options.exifDate === false
+              ? EXIF_FIELDS.filter((field) => field.key !== "Date and Time")
+              : EXIF_FIELDS;
           return {
             body: {
               success: true,
-              data: { list: ids.slice(0, 1).map((id) => ({ id, exif: EXIF_FIELDS })) },
+              data: { list: ids.slice(0, 1).map((id) => ({ id, exif: fields })) },
             },
           };
         }

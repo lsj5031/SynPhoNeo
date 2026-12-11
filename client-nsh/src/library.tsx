@@ -3052,24 +3052,37 @@ export function Library(props: {
         style={{ paddingHorizontal: PAD, paddingVertical: 10, gap: 10, position: "relative", zIndex: 42 }}
       >
         {/* The place, as one line of text in the toolbar: it costs no row of its own. */}
-        <View style={{ position: "relative", flexShrink: 1, maxWidth: tight() ? 180 : compact() ? 260 : 320 }}>
+        {/* The path takes the width its words need; only a window too narrow for it
+            makes it give width up, and then it ellipsizes from the middle. */}
+        <View style={{ position: "relative", flexShrink: 1, minWidth: 0 }}>
           <View testID="place-path" style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
             <If when={canGoUp()}>
               <IconButton testID="path-up" label="上一级" icon={ChevronLeft} tone="muted" onPress={() => goUp()} />
             </If>
-            <Pressable
-              testID="path-current"
-              label={pathText()}
-              onPress={() => togglePath()}
-              style={{ flexShrink: 1, paddingHorizontal: 4, paddingVertical: 4 }}
+            {/* A name too long for the room is cut in the middle, and the whole path
+                is on the tooltip, so no album name is ever out of reach. */}
+            <View
+              style={{ flexShrink: 1, minWidth: 0 }}
+              tooltip={
+                <Tooltip class="bg-foreground" style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                  <Text style={{ color: colors.background, fontSize: 12 }}>{pathText()}</Text>
+                </Tooltip>
+              }
             >
-              <Text
-                class="text-foreground"
-                style={type("body", { fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" })}
+              <Pressable
+                testID="path-current"
+                label={pathText()}
+                onPress={() => togglePath()}
+                style={{ flexShrink: 1, minWidth: 0, paddingHorizontal: 4, paddingVertical: 4 }}
               >
-                {pathText()}
-              </Text>
-            </Pressable>
+                <Text
+                  class="text-foreground"
+                  style={type("body", { fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis-middle" })}
+                >
+                  {pathText()}
+                </Text>
+              </Pressable>
+            </View>
             <If when={datePathLabel() !== ""}>
               <IconButton testID="path-date-clear" label="取消日期范围" icon={X} tone="muted" onPress={() => clearDate()} />
             </If>
