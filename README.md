@@ -42,27 +42,39 @@ nothing is uploaded anywhere.
 
 ## Screenshots
 
-![The timeline: one month's photos under its header, the year rail on the right](docs/screenshots/timeline-months.png)
+A short tour, in the order you meet the app.
 
-The timeline: a month's photos under its header, with the year rail on the right.
+![The timeline: one month's photos under its header, the year rail on the right](docs/screenshots/01-timeline.png)
 
-![An album grouped by month](docs/screenshots/album-months.png)
+**The timeline.** A month's photos under its header, with the year rail on the right.
 
-An album grouped by month. The month header stays under the toolbar while the
+![The album list](docs/screenshots/02-albums.png)
+
+**Albums.** Your albums, each with its cover and its count.
+
+![An album grouped by month](docs/screenshots/03-album-months.png)
+
+**An album, grouped by month.** The month header stays under the toolbar while the
 grid scrolls, and the toolbar has a box to jump to a month.
 
-![The month jump, landed on a month in an album](docs/screenshots/album-jump-landed.png)
+![The month jump, landed on a month in an album](docs/screenshots/04-month-jump.png)
 
-The month jump, landed: the box takes a month in any shape a person writes it.
+**The month jump.** The box takes a month in any shape a person writes it.
 
-![One photo in the lightbox](docs/screenshots/album-lightbox.png)
+![One photo in the lightbox](docs/screenshots/05-lightbox.png)
 
-One photo in the lightbox, with its name, its place in the album and the controls.
+**The lightbox.** One photo large, with its name, its place in the album and the
+controls.
 
-![The details line under a photo](docs/screenshots/photo-details.png)
+![The details line under a photo](docs/screenshots/06-details.png)
 
-The details line under a photo: its name, which carries the capture time, and
-its size.
+**Details.** The details line under a photo: its name, which carries the capture
+time, and its size.
+
+![The sign-in screen, with the account picker](docs/screenshots/07-login.png)
+
+**Signing in.** The NAS address, the account — with the accounts you used before —
+and the password.
 
 The screenshots come from the native Windows client, at the real window size, on
 a sample library of freely licensed photos (Unsplash and CC0). They are not the

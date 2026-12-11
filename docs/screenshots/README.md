@@ -1,18 +1,18 @@
 # README screenshots
 
-The pictures in the top-level README, taken by the app itself on the real
-library: the native Windows client, signed in as `SynPhoNeo`, at 962 x 670 points
-(1924 x 1340 pixels).
+The seven pictures in the top-level README, in the order it shows them: a short
+tour of the app. They are taken by the app itself in the native Windows client,
+at 962 x 670 points (1924 x 1340 pixels).
 
-| file | what it shows | taken by |
-| --- | --- | --- |
-| `timeline-months.png` | the timeline, one month under its header, the year rail on the right | `scripts/visual.sh` |
-| `album-months.png` | an album grouped by month, the header under the toolbar | `scripts/visual.sh` |
-| `album-jump-landed.png` | the month jump, landed in an album | `scripts/visual.sh` |
-| `album-lightbox.png` | one photo in the lightbox | `scripts/visual.sh` |
-| `photo-details.png` | the details line under a photo | `scripts/visual.sh` |
-| `loading-albums.png` | the album list while it is read | by hand |
-| `loading-timeline.png` | the timeline while its first page is read | by hand |
+| file | what it shows |
+| --- | --- |
+| `01-timeline.png` | the start: the month timeline, the app at rest |
+| `02-albums.png` | the album list |
+| `03-album-months.png` | one album, grouped by month |
+| `04-month-jump.png` | the month jump, landed |
+| `05-lightbox.png` | one photo, large |
+| `06-details.png` | the details line under a photo |
+| `07-login.png` | the sign-in screen, with the account picker |
 
 ## Regenerate them
 
@@ -27,16 +27,14 @@ per flow in `client-nsh/test/.visual/`. The window must be signed in as
 already here stay as they were. A failed flow puts the previous pictures back, so
 this folder never holds half a set.
 
+The login picture is the exception: it needs no NAS. It opens a fixture window
+with a demo address and two demo accounts, at the same size.
+
 One flow on its own:
 
 ```sh
-client-nsh/scripts/visual.sh lightbox
+client-nsh/scripts/visual.sh 05-lightbox
 ```
-
-The two loading pictures are still taken by hand, with a screen grab at 60 fps.
-Their lines last a few dozen milliseconds on this NAS, and every `nsh test` step
-waits for the app to be quiet — the request included — so a test screenshot
-arrives after the line is gone.
 
 ## Motion
 
@@ -54,5 +52,3 @@ The frames come from the fixture window, because only a test-opened window has a
 clock the test can hold. They show the move's end: the step that starts a move
 (`press`, `type`, `submit`) waits for the app to be quiet, and the screenshot
 settles what is left, so the transition itself is over before the first frame.
-The old screen grab (`scripts/motion-capture.sh`, removed) was the only way to
-see the frames of a move; the stills above do not need it.

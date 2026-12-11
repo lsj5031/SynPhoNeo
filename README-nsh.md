@@ -46,7 +46,7 @@ nsh run            # 开发模式，真实窗口，改代码热重载
 nsh check client-nsh     # 类型检查
 nsh test client-nsh      # 全部测试（打桩 NAS，154 条）
 client-nsh/scripts/accept.sh                   # 一条命令：check + test + out/junit.xml
-ACCEPT_SHOTS=1 client-nsh/scripts/accept.sh    # 再顺带重拍真实窗口截图
+client-nsh/scripts/visual.sh                   # 重拍 README 的七张截图
 ```
 
 测试用的是 `test/fixtures/` 里的假 NAS（四个端点的正常/401/402/406/119 响应），
@@ -189,26 +189,17 @@ cp nas.config.example.json nas.config.json
 
 ## 截图
 
-真实 Windows 窗口、打桩数据（`ACCEPT_SHOTS=1 client-nsh/scripts/accept.sh` 重拍）。
-假 NAS 不提供缩略图，所以网格里的格子是空的——布局和数字是真的。
+真实 Windows 窗口、示例库（`client-nsh/scripts/visual.sh` 重拍，七张）。图在仓库根的
+`docs/screenshots/`，README 按顺序看过去：时间线、相册列表、相册按月分组、跳到月份、
+灯箱、拍摄信息、登录页。这里挑四张。
 
-| 登录 | 验证码 |
+| 时间线（月份条 + 右侧时间轴） | 灯箱 |
 | --- | --- |
-| ![登录](client-nsh/docs/screenshots/login.png) | ![验证码](client-nsh/docs/screenshots/otp.png) |
+| ![时间线](docs/screenshots/01-timeline.png) | ![灯箱](docs/screenshots/05-lightbox.png) |
 
-| 时间线（月份条 + 右侧时间轴） | 全屏 |
+| 相册列表 | 登录页（选账号） |
 | --- | --- |
-| ![时间线](client-nsh/docs/screenshots/grid.png) | ![全屏](client-nsh/docs/screenshots/viewer.png) |
-
-| 切换账号入口（右上角，鼠标悬停） | 切换账号表单 |
-| --- | --- |
-| ![切换账号入口](client-nsh/docs/screenshots/switch-entry.png) | ![切换账号表单](client-nsh/docs/screenshots/switch-account.png) |
-
-登录页现在长这样：三个字段 + 选账号的列表 + 记住密码的勾选。
-
-| 登录页三字段 | 选择账号 |
-| --- | --- |
-| ![登录页](client-nsh/docs/screenshots/login-fields.png) | ![选择账号](client-nsh/docs/screenshots/login-account-picker.png) |
+| ![相册列表](docs/screenshots/02-albums.png) | ![登录页](docs/screenshots/07-login.png) |
 
 **所有可点元素只有一套状态**，从 `src/pressable.tsx` 出来（`components/ui/button.tsx` 的 `Button`、
 `src/icons.tsx` 的 `IconButton`、文件夹行、照片格、登录页的账号行与勾选框都落在它上面）：
@@ -226,28 +217,18 @@ cp nas.config.example.json nas.config.json
 命中区不足 32 pt 的小按钮（24 pt 的图标按钮）靠 `hitSlop` 补到 32（`src/feedback.ts` 的
 `MIN_HIT` / `TOUCH_SLOP`），不改它们自己的高度。
 
-| 六态对照（8 行控件 × 6 列） |
-| --- |
-| ![六态](client-nsh/docs/screenshots/button-matrix.png) |
-
 时间轴右侧的年份段是唯一不走 `Pressable` 的可点元素：它们是拖拽把手（`onStartShouldSetResponder`），
 但悬停/按下/焦点用的是同一组 `hoverLook` / `pressLook` / `focusLook`，颜色和上面表里一致。
 
-按下态在真实窗口里长什么样，是在按钮真的被按住时拍的（`pressed-real.png`）：主按钮比 rest 深一档、
+按下态在真实窗口里长什么样，是在按钮真的被按住时拍的：主按钮比 rest 深一档、
 整体缩 2%，其余像素不动。这张不是 `nsh test` 的截图拿到的——测试的每一步都要等前一步结束，
 `longPress` 结束前截不到图——而是另一个进程用 `PrintWindow` 连续拍窗口、再从这串帧里挑出按住的那几帧
 （按钮区均值 170,206,92 对 rest 的 195,235,104）。
 
-| 真实按住 |
-| --- |
-| ![按住](client-nsh/docs/screenshots/pressed-real.png) |
+这张图没有收进 README。
 
-中文在这一屏里的样子（`text-cn.png`）：搜索框、月份条「2026 年 8 月」、类型面板的「照片 · 18,333」、
-顶栏的图标按钮（清缓存 / 三档密度）都在同一张里。图标另存了 256 与 64 两张预览。
-
-| 中文 | 图标 256 | 图标 64 |
-| --- | --- | --- |
-| ![中文](client-nsh/docs/screenshots/text-cn.png) | ![图标 256](client-nsh/docs/screenshots/icon-new-256.png) | ![图标 64](client-nsh/docs/screenshots/icon-new-64.png) |
+中文的排布在上面的时间线与相册列表里：搜索框、月份条、类型面板的类型名与张数、顶栏的图标按钮
+都在同一屏。字体栈见下一节；图标的 256 与 64 预览由 `scripts/make-icon.py` 重新生成。
 
 ## 图标、字体与界面图标
 

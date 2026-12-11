@@ -6,7 +6,8 @@
 ```bash
 cd client-nsh
 nsh test test/browse.test.tsx --trace      # 无头，数字是 JS commit / 首帧
-nsh test test/shots.test.tsx --target windows --fps   # 真实 Windows 窗口
+nsh run --target windows                   # 另开一个终端，真实 Windows 窗口
+nsh test test/.visual/01-timeline.test.tsx --attach --fps
 ```
 
 ## 一、冷启动与首帧（无头，打桩）
@@ -35,7 +36,7 @@ nsh test test/shots.test.tsx --target windows --fps   # 真实 Windows 窗口
 
 ## 三、真实 Windows 窗口（打桩网络，`--target windows`）
 
-`nsh test test/shots.test.tsx --target windows` 时应用自己的 `[perf]` 日志：
+`nsh test test/.visual/01-timeline.test.tsx --attach` 时应用自己的 `[perf]` 日志：
 
 | 指标 | 数值 |
 | --- | --- |
@@ -569,9 +570,9 @@ wheelLineHeight = 一个 notch / 3          （3 行 = 1 notch）
   `test/undo.test.tsx`（2：清筛选撤销、切账号撤销）、`test/jump.test.tsx`（3：月份跳转、标题语境、设置收纳）、
   `test/context.test.tsx`（4：view.json v2 还原、切视图保滚动、筛选先出结果后补总数、空搜索三段文案）。
   合计 **154**。
-- 真窗口截图（`docs/screenshots/ui-01..09.png`）由临时用例在 Windows 目标上拍：
-  `nsh test test/_shots.test.tsx --target windows`（用例拍完即删，命令留档）。
-  九张分别覆盖：网格与工具栏、筛选面板叠放、筛选后的标题、撤销提示、设置、命令面板、快捷键、灯箱信息、空态。
+- 这一轮的真窗口截图由临时用例在 Windows 目标上拍：`nsh test test/_shots.test.tsx --target windows`
+  （用例拍完即删，命令留档）。九张分别覆盖：网格与工具栏、筛选面板叠放、筛选后的标题、撤销提示、设置、
+  命令面板、快捷键、灯箱信息、空态。那批图已删；现在的 README 截图由 `scripts/visual.sh` 重拍。
 - 覆盖层 zIndex：工具栏区 30 → 面板 40 → 灯箱 50 → 命令/设置/帮助 60 → 提示条 70（截图 08 可见工具栏不再
   透过灯箱）。
 

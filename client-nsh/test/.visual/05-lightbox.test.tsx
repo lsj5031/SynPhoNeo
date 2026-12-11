@@ -1,18 +1,17 @@
-// The details line under a photo: its name, which carries the capture time, and
-// its size.
+// 5. One photo, large: its name, its place in the album, the controls.
 import { test } from "nsh/test";
 import { jumpTo, openAlbum, openLibrary, shot, waitForMonth } from "./lib";
 
+/** The cliffs, 24th of the album's 60: no people in it. */
 const PHOTO = "sample_20261024_184252.jpg";
 
-test("the details line under a photo", async () => {
+test("one photo in the lightbox", async () => {
   const app = await openLibrary();
   await openAlbum(app);
   await jumpTo(app, "2026-10");
   await waitForMonth(app, "2026 年 10 月");
   await app.press(`label:${PHOTO}`);
   await app.waitFor("id:viewer-image", { timeout: 60_000 });
-  await app.press("id:info-toggle");
-  await app.waitFor("id:exif-line", { timeout: 30_000 });
-  await shot(app, "photo-details.png");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("24 / 60")), { timeout: 30_000 });
+  await shot(app, "05-lightbox.png");
 }, 240_000);

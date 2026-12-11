@@ -5,10 +5,9 @@
 // and needs no NAS. `scripts/visual.sh` starts a signed-in window and drives it
 // with `nsh test test/.visual/<flow>.test.tsx --attach`.
 //
-// The window is set to 962 x 670 points, the size of the hand shots: 1924 x 1340
-// pixels at this machine's 2x scale.
+// The window is set to 962 x 670 points: 1924 x 1340 pixels at this machine's 2x
+// scale, the size every picture in the README has.
 import { open } from "nsh/test";
-import { goAlbums } from "../fixtures/nav";
 
 export type App = Awaited<ReturnType<typeof open>>;
 
@@ -18,7 +17,7 @@ export const SHOTS = "../docs/screenshots";
 /** The album the README shows. */
 export const ALBUM = "Sample Library";
 
-/** The month the timeline picture shows: the hand shot's month, no faces in it. */
+/** The month the timeline picture shows: no faces in it. */
 export const TIMELINE_MONTH = "2026-09";
 
 /**
@@ -44,13 +43,54 @@ export async function openLibrary(): Promise<App> {
     throw new Error("visual: no signed-in library; no screenshot was taken");
   }
   await app.setViewport(962, 670);
-  // The window keeps its place between flows: a lightbox left open covers the
-  // toolbar the next flow starts from.
+  // The window keeps its place between runs: a lightbox or the path list left
+  // open covers the toolbar the next flow starts from, and the path's first
+  // press would close it instead of opening it.
+  // Presses, not keys: an attached window hears the pointer even when it does not
+  // hold the keyboard, and this runs first, before any step gave it the focus.
   if (app.shows("id:viewer-image")) {
-    await app.keyboard.press("escape");
-    await app.waitUntil(() => !app.shows("id:viewer-image"), { timeout: 10_000 });
+    await app.press("label:关闭 (Esc)");
+    await app.waitUntil(() => !app.shows("id:viewer-image"), { timeout: 15_000 });
+    // The tile goes back into the grid before the next press can land on it.
+    await app.wait(500);
   }
+  if (app.shows("id:path-popover")) await closePath(app);
   return app;
+}
+
+/**
+ * The path list, open. The window keeps this list's state between runs, so a
+ * press can close it when it was already open; the second press opens it again.
+ */
+async function openPath(app: App) {
+  await app.press("id:path-open");
+  try {
+    await app.waitFor("id:path-popover", { timeout: 4_000 });
+  } catch {
+    await app.press("id:path-open");
+    await app.waitFor("id:path-popover", { timeout: 10_000 });
+  }
+}
+
+/** The path list, put away: it stays open after 相册 is chosen, to pick an album. */
+async function closePath(app: App) {
+  if (!app.shows("id:path-popover")) return;
+  await app.press("id:path-open");
+  await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
+}
+
+/** The whole library, by date. */
+export async function goTimeline(app: App) {
+  await openPath(app);
+  await app.waitFor("id:path-all", { timeout: 10_000 });
+  await app.press("id:path-all");
+}
+
+/** The album list. */
+export async function goAlbums(app: App) {
+  await openPath(app);
+  await app.waitFor("id:path-albums", { timeout: 10_000 });
+  await app.press("id:path-albums");
 }
 
 /** The month box: typed, then Enter takes the first month it lists. */
@@ -73,16 +113,51 @@ export async function openAlbum(app: App) {
   const inside = app.texts().some((text) => text.includes(`相册 › ${ALBUM}`));
   if (!inside) {
     await goAlbums(app);
-    await app.waitFor(`label:${ALBUM}`, { timeout: 60_000 });
-    await app.press(`label:${ALBUM}`);
+    await closePath(app);
+    // The list names an album once; the path list, while it is open, names it too.
+    await app.waitFor(`id:album-grid >> label:${ALBUM}`, { timeout: 60_000 });
+    await app.press(`id:album-grid >> label:${ALBUM}`);
   }
   await app.waitFor("id:album-photos", { timeout: 60_000 });
+}
+
+/** The album list, with its covers drawn. */
+export async function openAlbumList(app: App) {
+  const showing = app.texts().some((text) => text.includes("全部照片 › 相册"));
+  if (!showing) await goAlbums(app);
+  await closePath(app);
+  await app.waitFor(`id:album-grid >> label:${ALBUM}`, { timeout: 60_000 });
+  // A cover exists before its bytes do: a picture taken now would be an empty box.
+  await app.wait(2500);
+}
+
+/**
+ * The details line under the photo, open. The press may arrive while the lightbox
+ * is still putting its chrome up, so it is pressed again if the first one missed.
+ */
+export async function openInfo(app: App) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (app.shows("id:exif-line")) return;
+    await app.press("id:info-toggle");
+    await app.wait(500);
+  }
+  if (!app.shows("id:exif-line")) throw new Error("visual: the details line did not open");
+}
+
+/**
+ * A jump lands exactly at the section's top, where the sticky month bar and the
+ * month's own header both show. This much scroll puts the header under the bar
+ * and the first row of photos right below it, so the month is named once.
+ */
+export async function settleMonth(app: App, scrollId: string) {
+  await app.scroll(scrollId, 62);
+  await app.wait(700);
 }
 
 /** One picture, at the README's path, once the window has stopped moving. */
 export async function shot(app: App, name: string) {
   // A jump says where it landed in a toast that fades after a few seconds; the
-  // hand shots have none.
+  // README's pictures have none.
   await app.wait(5000);
   const path = `${SHOTS}/${name}`;
   await app.screenshot(path);
