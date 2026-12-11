@@ -1,5 +1,7 @@
 # SynPhoNeo
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 A faster way to browse the photos on your Synology NAS.
 
 SynPhoNeo is a private, read-only web app for **Synology Photos**. It shows your
