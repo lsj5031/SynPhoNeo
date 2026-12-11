@@ -43,9 +43,8 @@ export async function openLibrary(): Promise<App> {
     throw new Error("visual: no signed-in library; no screenshot was taken");
   }
   await app.setViewport(962, 670);
-  // The window keeps its place between runs: a lightbox or the path list left
-  // open covers the toolbar the next flow starts from, and the path's first
-  // press would close it instead of opening it.
+  // The window keeps its place between runs: a lightbox left open covers the
+  // toolbar the next flow starts from.
   // Presses, not keys: an attached window hears the pointer even when it does not
   // hold the keyboard, and this runs first, before any step gave it the focus.
   if (app.shows("id:viewer-image")) {
@@ -54,43 +53,33 @@ export async function openLibrary(): Promise<App> {
     // The tile goes back into the grid before the next press can land on it.
     await app.wait(500);
   }
-  if (app.shows("id:path-popover")) await closePath(app);
+  // One press on the window's own chrome: it takes the keyboard, so Ctrl+K answers.
+  await app.press("id:path-open");
+  await app.press("id:path-open");
   return app;
 }
 
 /**
- * The path list, open. The window keeps this list's state between runs, so a
- * press can close it when it was already open; the second press opens it again.
+ * Goes to a place through the command palette (Ctrl+K): one route, whatever state the
+ * path list was left in. It needs the window's keyboard, which the first press gives.
  */
-async function openPath(app: App) {
-  await app.press("id:path-open");
-  try {
-    await app.waitFor("id:path-popover", { timeout: 4_000 });
-  } catch {
-    await app.press("id:path-open");
-    await app.waitFor("id:path-popover", { timeout: 10_000 });
-  }
-}
-
-/** The path list, put away: it stays open after 相册 is chosen, to pick an album. */
-async function closePath(app: App) {
-  if (!app.shows("id:path-popover")) return;
-  await app.press("id:path-open");
-  await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
+async function paletteGo(app: App, match: string, command: string) {
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:command-input", { timeout: 15_000 });
+  await app.type("id:command-input", match);
+  await app.waitFor(`id:${command}`, { timeout: 10_000 });
+  await app.press(`id:${command}`);
+  await app.waitUntil(() => !app.shows("id:command-palette"), { timeout: 10_000 });
 }
 
 /** The whole library, by date. */
 export async function goTimeline(app: App) {
-  await openPath(app);
-  await app.waitFor("id:path-all", { timeout: 10_000 });
-  await app.press("id:path-all");
+  await paletteGo(app, "时间线", "command-view-timeline");
 }
 
 /** The album list. */
 export async function goAlbums(app: App) {
-  await openPath(app);
-  await app.waitFor("id:path-albums", { timeout: 10_000 });
-  await app.press("id:path-albums");
+  await paletteGo(app, "相册", "command-view-albums");
 }
 
 /** The month box: typed, then Enter takes the first month it lists. */
@@ -113,8 +102,6 @@ export async function openAlbum(app: App) {
   const inside = app.texts().some((text) => text.includes(`相册 › ${ALBUM}`));
   if (!inside) {
     await goAlbums(app);
-    await closePath(app);
-    // The list names an album once; the path list, while it is open, names it too.
     await app.waitFor(`id:album-grid >> label:${ALBUM}`, { timeout: 60_000 });
     await app.press(`id:album-grid >> label:${ALBUM}`);
   }
@@ -125,7 +112,6 @@ export async function openAlbum(app: App) {
 export async function openAlbumList(app: App) {
   const showing = app.texts().some((text) => text.includes("全部照片 › 相册"));
   if (!showing) await goAlbums(app);
-  await closePath(app);
   await app.waitFor(`id:album-grid >> label:${ALBUM}`, { timeout: 60_000 });
   // A cover exists before its bytes do: a picture taken now would be an empty box.
   await app.wait(2500);

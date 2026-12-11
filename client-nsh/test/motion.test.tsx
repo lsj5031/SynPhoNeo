@@ -24,7 +24,7 @@ test("one table holds every duration, and a control's states read it too", () =>
   const arrive = transitionTo("transform, opacity", "enter");
   expect(arrive.transitionDuration).toBe(MOTION.enter.ms);
   expect(String(arrive.transitionProperty)).toContain("opacity");
-  expect(String(arrive.transitionTimingFunction)).toContain("cubic-bezier(0.2, 0, 0, 1)");
+  expect(String(arrive.transitionTimingFunction)).toContain("cubic-bezier(0.23, 1, 0.32, 1)");
 
   // A surface that arrives starts away and clear; once it is here it is whole.
   const away = enterStyle(() => true);
@@ -87,9 +87,16 @@ test("the lightbox goes back into its tile, and the grid is still there under it
   await app.press(tile);
   await app.waitFor("id:viewer-zoom", { timeout: 10_000 });
 
+  // Esc is a keyboard action: it closes at once, with no journey to watch.
   await app.keyboard.press("escape");
-  // The close is a journey back, not a cut: the window still holds the photo on the
-  // frame it starts, and the grid under it takes presses again straight away.
+  expect(app.shows("id:viewer-zoom")).toBe(false);
+  await app.waitFor("label:IMG_00003.jpg", { timeout: 10_000 });
+
+  // A press on the close button is the pointer's: that close is a journey back, not
+  // a cut, so the window still holds the photo on the frame it starts.
+  await app.press(tile);
+  await app.waitFor("id:viewer-zoom", { timeout: 10_000 });
+  await app.press("label:关闭 (Esc)");
   expect(app.shows("id:viewer-zoom")).toBe(true);
   await app.waitUntil(() => !app.shows("id:viewer-zoom"), { timeout: 10_000 });
 

@@ -32,12 +32,12 @@ test("hover takes 7% of the foreground and leaves a filled face's own colour", (
   expect(shade("#ff8800", HOVER_ALPHA, INK)).toBe("color-mix(in srgb, #ff8800 93%, #000000)");
 });
 
-test("a press is one step deeper and sinks to 0.98", () => {
+test("a press is one step deeper and sinks to 0.97", () => {
   expect(PRESS_ALPHA).toBe(0.14);
-  expect(PRESS_SCALE).toBe(0.98);
+  expect(PRESS_SCALE).toBe(0.97);
   const pressed = pressLook("transparent", INK);
   expect(pressed.backgroundColor).toContain("14%");
-  expect(pressed.transform).toEqual([{ scale: 0.98 }]);
+  expect(pressed.transform).toEqual([{ scale: 0.97 }]);
   // A filled face is mixed, not replaced, so a selected chip does not lose its colour.
   expect(shade("#ff8800", PRESS_ALPHA, INK)).toBe("color-mix(in srgb, #ff8800 86%, #000000)");
 });
@@ -56,7 +56,8 @@ test("states change over 120 ms and never move the layout", () => {
   expect(STATE_MS).toBe(120);
   const base = statefulBase();
   expect(base.transitionDuration).toBe(120);
-  expect(base.transitionTimingFunction).toBe("ease-out");
+  // The one decelerating curve the app owns, not the platform's keyword.
+  expect(base.transitionTimingFunction).toBe("cubic-bezier(0.23, 1, 0.32, 1)");
   expect(String(base.transitionProperty)).toContain("background-color");
   expect(String(base.transitionProperty)).toContain("transform");
   expect(base.cursor).toBe("pointer");

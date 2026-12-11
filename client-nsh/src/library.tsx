@@ -19,7 +19,7 @@ import {
 } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Button } from "@/components/ui/button";
-import { colors } from "@/lib/ui/theme";
+import { alpha, colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
 import { Pressable } from "./pressable";
 import {
@@ -48,10 +48,10 @@ import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
 import { jumpLabel, monthChoices, nearestMonth, type MonthChoice } from "./jump";
 import {
   afterMotion,
-  ENTER_OFFSET,
-  enterFrames,
   FRAME_MS,
+  MOTION,
   SCRIM_FROM_OPACITY,
+  VIEWER_EXIT_MS,
   scrimFrames,
   VIEWER_FROM_OPACITY,
   viewerFrames,
@@ -223,6 +223,9 @@ function Tile(props: {
           <Glyph icon={X} tone="muted" />
         </View>
       </If>
+      {/* The keyboard's photo sits on a photograph: one ring cannot stay visible on a
+          white beach and a dark forest, so it is drawn twice — white outside, a dark
+          edge inside — and the pair reads on any picture. */}
       <If when={props.selected === true}>
         <View
           testID="tile-focus-ring"
@@ -233,7 +236,19 @@ function Tile(props: {
             top: 0,
             bottom: 0,
             borderWidth: 2,
-            borderColor: colors.accent,
+            borderColor: colors.onMedia,
+            borderRadius: 6,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            borderWidth: 1,
+            borderColor: colors.scrim,
             borderRadius: 6,
           }}
         />
@@ -436,6 +451,8 @@ export function Library(props: {
   let zoomFor: number | null = null;
   /** Whether the lightbox was open on the last pass: the entrance runs once per open. */
   let wasOpen = false;
+  /** The lightbox was opened from the keyboard (Enter): it appears where it lands. */
+  let viewerInstant = false;
   /** When this photo opened, and the one whose `xl` arrival was already logged. */
   let viewerOpenedAt = 0;
   let viewerCounted: number | null = null;
@@ -485,8 +502,6 @@ export function Library(props: {
   /** The photo's place and the black behind it, moved natively (see `viewerFrames`). */
   const viewerMove = createMotion({});
   const scrimMove = createMotion({});
-  /** The month panel, arriving as a played motion. */
-  const monthMove = createMotion({});
   /** The album grid's scroll offset, so its lightbox can open out of its own tile. */
   const albumScrollY = signal(0);
 
@@ -1149,6 +1164,8 @@ export function Library(props: {
     const index = selected();
     if (index < 0 || index >= total()) return;
     viewerScope.set("timeline");
+    // A keyboard action has no animation: the photo is there, at its size.
+    viewerInstant = true;
     viewer.set(index);
   }
 
@@ -1241,21 +1258,6 @@ export function Library(props: {
     ensureItems(section.offset, section.offset + pageSize() * 2 - 1);
   });
 
-  // The list drops out of the field it belongs to when it opens (rule 3). Rows that
-  // change as the text changes do not re-play it: a list that moved on every
-  // keystroke would read as a fault, not as motion.
-  let monthWasShown = false;
-  effect(() => {
-    const shown = monthListShown();
-    if (shown === monthWasShown) return;
-    monthWasShown = shown;
-    if (!shown) return;
-    monthMove.stop();
-    monthMove.opacity.set(0);
-    monthMove.translateY.set(-ENTER_OFFSET);
-    void monthMove.play(enterFrames(-ENTER_OFFSET));
-  });
-
   /** The row Enter takes: the highlighted one, else the first. */
   function pickedMonth(): MonthChoice | undefined {
     const rows = monthList().rows;
@@ -1317,8 +1319,14 @@ export function Library(props: {
    * so the grid is found exactly where it was left. A close already under way
    * finishes at once; with the system's animations off it never starts.
    */
-  function closeViewer() {
+  function closeViewer(instant = false) {
     if (viewer() === null) return;
+    if (instant) {
+      // Esc, Enter and the arrow keys are keyboard actions: they do not animate.
+      viewerClosing.set(false);
+      viewer.set(null);
+      return;
+    }
     if (viewerClosing()) {
       viewerClosing.set(false);
       viewer.set(null);
@@ -1345,7 +1353,9 @@ export function Library(props: {
         viewerClosing.set(false);
         viewer.set(null);
       },
-      FRAME_MS,
+      // The exit's own time, plus the frame that lets it land: a close waits no longer
+      // than the move it plays.
+      FRAME_MS - (MOTION.viewer.ms - VIEWER_EXIT_MS),
     );
   }
 
@@ -1892,7 +1902,18 @@ export function Library(props: {
     const nowOpen = index !== null;
     // A photo that opens cancels a close under way: the newest action wins.
     if (nowOpen) viewerClosing.set(false);
-    if (nowOpen && !wasOpen) {
+    if (nowOpen && !wasOpen && viewerInstant) {
+      // Enter opens the photo where it lands, at its own size: a keyboard action
+      // that animates would put the picture behind the keys that asked for it.
+      viewerInstant = false;
+      viewerMove.stop();
+      scrimMove.stop();
+      viewerMove.opacity.set(1);
+      viewerMove.translateX.set(0);
+      viewerMove.translateY.set(0);
+      viewerMove.scale.set(1);
+      scrimMove.opacity.set(1);
+    } else if (nowOpen && !wasOpen) {
       // Played, not transitioned: the frame the layer mounts is already the move
       // (the values are put at the tile first, so that frame is the tile's).
       const origin = viewerOrigin();
@@ -2993,7 +3014,7 @@ export function Library(props: {
           if (paletteOpen()) return paletteOpen.set(false);
           if (settingsOpen()) return settingsOpen.set(false);
           if (helpOpen()) return helpOpen.set(false);
-          if (open()) return closeViewer();
+          if (open()) return closeViewer(true);
           if (albumOpen() !== null) return place.set({ kind: "albums" });
           if (panel() !== "none") return panel.set("none");
         },
@@ -3272,7 +3293,6 @@ export function Library(props: {
                   gap: 1,
                   backgroundColor: colors.background,
                   borderColor: colors.border,
-                  ...monthMove.style,
                 }}
               >
                 {monthList().rows.map((row, index) => {
@@ -4505,7 +4525,7 @@ export function Library(props: {
                   flex: 1,
                   height: 4,
                   borderRadius: 2,
-                  backgroundColor: "rgba(255, 255, 255, 0.28)",
+                  backgroundColor: alpha(colors.onMedia, 0.28),
                   overflow: "hidden",
                 }}
               >
@@ -4514,7 +4534,7 @@ export function Library(props: {
                   style={{
                     height: 4,
                     width: `${Math.round(clamp01(videoLength() > 0 ? videoPosition() / videoLength() : 0) * 100)}%`,
-                    backgroundColor: "#f5f5f5",
+                    backgroundColor: colors.onMedia,
                   }}
                 />
               </View>

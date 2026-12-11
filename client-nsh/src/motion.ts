@@ -28,12 +28,31 @@ export type MotionCurve = "ease-out" | `cubic-bezier(${string})`;
  * The table. `curve` is CSS, so a transition and a keyframe motion read alike;
  * `easing` is the same curve for a motion, which names curves its own way.
  */
+/**
+ * The one decelerating curve, as CSS writes it: `--ease-out`. A surface that arrives
+ * starts fast and settles; nothing in this app runs on the platform's `ease-in`.
+ */
+export const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
+
+/** The one accelerating-then-decelerating curve: `--ease-in-out`, for a thing that travels. */
+export const EASE_IN_OUT = "cubic-bezier(0.77, 0, 0.175, 1)";
+
+/** The same curve in a form a motion takes. */
+const EASE_OUT_FRAMES: Easing = [0.23, 1, 0.32, 1];
+
+/**
+ * The table. `curve` is CSS, so a transition and a keyframe motion read alike;
+ * `easing` is the same curve for a motion, which names curves its own way.
+ * Durations stay under 300 ms: a state is 120, an arrival 160, the lightbox 180.
+ */
 export const MOTION: Record<MotionRole, { ms: number; curve: MotionCurve; easing: Easing }> = {
-  state: { ms: 120, curve: "ease-out", easing: "easeOut" },
-  // Decelerating: it starts fast and settles, which is what an arrival looks like.
-  enter: { ms: 160, curve: "cubic-bezier(0.2, 0, 0, 1)", easing: [0.2, 0, 0, 1] },
-  viewer: { ms: 180, curve: "cubic-bezier(0.2, 0, 0, 1)", easing: [0.2, 0, 0, 1] },
+  state: { ms: 120, curve: EASE_OUT, easing: EASE_OUT_FRAMES },
+  enter: { ms: 160, curve: EASE_OUT, easing: EASE_OUT_FRAMES },
+  viewer: { ms: 180, curve: EASE_OUT, easing: EASE_OUT_FRAMES },
 };
+
+/** The lightbox's way back: an exit is faster than the arrival it undoes. */
+export const VIEWER_EXIT_MS = 140;
 
 /**
  * The lightbox's move, as keyframes, from its tile (`from`) or back into it.
@@ -49,7 +68,7 @@ export function viewerFrames(from: { dx: number; dy: number; scale: number } | n
   const start = back ? { x: 0, y: 0, scale: 1 } : { x: tile.dx, y: tile.dy, scale: tile.scale };
   const end = back ? { x: tile.dx, y: tile.dy, scale: tile.scale } : { x: 0, y: 0, scale: 1 };
   return {
-    duration: MOTION.viewer.ms,
+    duration: back ? VIEWER_EXIT_MS : MOTION.viewer.ms,
     easing: MOTION.viewer.easing,
     keyframes: {
       // Back: it fades out as it shrinks into the tile, so the tile is what is left.
@@ -64,7 +83,7 @@ export function viewerFrames(from: { dx: number; dy: number; scale: number } | n
 /** The black behind the lightbox: in over the photo's own time, or out with it. */
 export function scrimFrames(back: boolean): MotionSpec {
   return {
-    duration: MOTION.viewer.ms,
+    duration: back ? VIEWER_EXIT_MS : MOTION.viewer.ms,
     easing: MOTION.viewer.easing,
     keyframes: { opacity: back ? [1, 0] : [SCRIM_FROM_OPACITY, 1] },
   };

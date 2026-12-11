@@ -8,7 +8,7 @@
 // `shade()` mixes the foreground into it by 7% or 14%, which darkens a light theme and
 // lightens a dark one. The focus ring is drawn inside the node (a negative outline
 // offset), so a scrolling row or a clipped tile cannot cut it off. Nothing here changes
-// a size: only paint, a 0.98 transform and an outline that takes no space.
+// a size: only paint, a 0.97 transform and an outline that takes no space.
 
 import { reduceMotion, type ViewStyle } from "nsh";
 import { colors } from "@/lib/ui/theme";
@@ -20,8 +20,8 @@ export const HOVER_ALPHA = 0.07;
 /** A pressed control takes twice the hover's ink: one step deeper. */
 export const PRESS_ALPHA = 0.14;
 
-/** How far a pressed control sinks; it bounces back on release. */
-export const PRESS_SCALE = 0.98;
+/** How far a pressed control sinks; it comes back on release. */
+export const PRESS_SCALE = 0.97;
 
 /** Every state change, in milliseconds: the motion table's `state` role. */
 export const STATE_MS = MOTION.state.ms;

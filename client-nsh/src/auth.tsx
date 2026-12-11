@@ -20,7 +20,6 @@ import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
 import { Loading, showToast, ToastHost, TOAST_MS } from "./notice";
-import { enterStyle, FRAME_MS } from "./motion";
 import { FACETS_PATH, FacetStore } from "./facets";
 import { RememberStore } from "./remember";
 import { sharedThumbs, type ThumbService } from "./thumbs";
@@ -118,7 +117,6 @@ export function AuthGate(props: {
   /** What the store said after 忘记密码; empty before it was pressed. */
   const forgotten = signal("");
   /** The saved-account list is arriving this frame: it fades in rather than appear. */
-  const pickerArriving = signal(false);
   /** Counts the returns to the first screen: the picker takes the keyboard after each. */
   const focusPicker = signal(0);
 
@@ -733,14 +731,6 @@ export function AuthGate(props: {
     return "密码保存在系统密钥库，下次启动直接登录";
   }
 
-  /** The saved accounts arrive as one surface: a frame away, then in place. */
-  effect(() => {
-    if (!pickerOpen()) return;
-    pickerArriving.set(true);
-    const timer = setTimeout(() => pickerArriving.set(false), FRAME_MS);
-    return () => clearTimeout(timer);
-  });
-
   // A return to the first screen puts the keyboard on the account picker, after the
   // password field's own autoFocus has had its turn.
   effect(() => {
@@ -866,7 +856,6 @@ export function AuthGate(props: {
                   paddingVertical: 4,
                   marginTop: 2,
                   maxHeight: 240,
-                  ...enterStyle(pickerArriving),
                 }}
               >
                 {recentAccountsOf(active()).map((entry, index) => (
