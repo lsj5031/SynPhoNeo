@@ -42,16 +42,31 @@ nothing is uploaded anywhere.
 
 ## Screenshots
 
-| | |
-|---|---|
-| ![Login page](docs/media/login.png) | ![Timeline grid with month sections and the year rail](docs/media/timeline.png) |
-| ![Folder view with the lazy folder tree](docs/media/folders.png) | ![Lightbox with the EXIF line](docs/media/lightbox.png) |
+![The timeline: one month's photos under its header, the year rail on the right](docs/screenshots/timeline-months.png)
 
-The images come from the repo's fixture harness, so the photos are generated
-sample art rather than a real library. `pnpm --filter synphoneo-web shots`
-recaptures them against the fixtures;
-[`docs/VISUAL-QA.md`](docs/VISUAL-QA.md) covers the full surface list and how to
-point a run at a live stack instead.
+The timeline: a month's photos under its header, with the year rail on the right.
+
+![An album grouped by month](docs/screenshots/album-months.png)
+
+An album grouped by month. The month header stays under the toolbar while the
+grid scrolls, and the toolbar has a box to jump to a month.
+
+![The month jump, landed on a month in an album](docs/screenshots/album-jump-landed.png)
+
+The month jump, landed: the box takes a month in any shape a person writes it.
+
+![One photo in the lightbox](docs/screenshots/album-lightbox.png)
+
+One photo in the lightbox, with its name, its place in the album and the controls.
+
+![The details line under a photo](docs/screenshots/photo-details.png)
+
+The details line under a photo: its name, which carries the capture time, and
+its size.
+
+The screenshots come from the native Windows client, at the real window size, on
+a sample library of freely licensed photos (Unsplash and CC0). They are not the
+author's photos.
 
 ## What it will not do
 
@@ -77,30 +92,8 @@ and `gateway/`. It keeps the DSM password in the OS credential store (Windows
 Credential Manager) and the session encrypted on disk, so a restart signs in
 without asking for the password again.
 
-![An album grouped by month in the native client](docs/screenshots/album-months-light.png)
-
-An album grouped by month. The month header stays under the toolbar while the
-grid scrolls, the year rail is on the right, and the toolbar has a box to jump
-to a month.
-
-![The same album in dark appearance](docs/screenshots/album-months-dark.png)
-
-The same album in dark appearance.
-
-![The sort menu](docs/screenshots/sort-menu-light.png)
-
-The sort menu. Each grid keeps its own order, and the current choice has a tick.
-
-![The same album sorted by file name](docs/screenshots/album-filename-order-light.png)
-
-The same album sorted by file name: one flat run, with no month headers, no
-year rail and no jump box.
-
-![One photo in the lightbox](docs/screenshots/lightbox-light.png)
-
-One photo in the lightbox.
-
-The captures come from a real Synology NAS library, at the real window size.
+The screenshots above are this client's. Each grid keeps its own sort order, and
+the sort menu puts a tick on the current choice.
 
 ## Requirements
 
