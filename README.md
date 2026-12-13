@@ -4,6 +4,12 @@
 
 A faster way to browse the photos on your Synology NAS.
 
+![A 19-second tour: the timeline, a month jump, the year rail, the lightbox, a folder
+search](docs/demo/synphoneo-demo.webp)
+
+**A 19-second tour** — the timeline, a typed month jump, the year rail, the lightbox and
+a narrowed folder. ([MP4](docs/demo/synphoneo-demo.mp4), 4.8 MB)
+
 SynPhoNeo is a private, read-only web app for **Synology Photos**. It shows your
 whole library as a fast, scrollable photo grid with a timeline, and it stays
 responsive on large libraries — it has been developed and measured against a

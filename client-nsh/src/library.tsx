@@ -1154,6 +1154,9 @@ export function Library(props: {
     axisTimer = setTimeout(() => axisActive.set(false), 800);
   }
 
+  /** Until then a scroll message may describe the grid as it was before the jump. */
+  let stickySettledAt = 0;
+
   function onScroll(event: { offset: { y: number }; size: { height: number } }) {
     // The first measurement is not a scroll: it would flash the whole axis open at
     // launch. Only a moved grid expands it.
@@ -1170,9 +1173,13 @@ export function Library(props: {
     touchRow(row, false);
     // The bar names the month of the first row under it. A header that has just
     // gone behind the bar belongs to the photos above it, not to what is on screen.
-    const underSticky = all[rowAtOffset(starts(), event.offset.y + STICKY_HEIGHT)];
-    const namedUnder = sections()[underSticky?.section ?? 0];
-    if (namedUnder !== undefined) sticky.set(namedUnder.label);
+    // A jump has already named its own month: the message that follows it can still
+    // carry the offset the grid had before, and must not put that month back.
+    if (Date.now() >= stickySettledAt) {
+      const underSticky = all[rowAtOffset(starts(), event.offset.y + STICKY_HEIGHT)];
+      const namedUnder = sections()[underSticky?.section ?? 0];
+      if (namedUnder !== undefined) sticky.set(namedUnder.label);
+    }
 
     // Two screenfuls ahead, too: a fast fling should not show placeholders for long.
     const perRow = tileSize() + 8;
@@ -1259,6 +1266,7 @@ export function Library(props: {
     const section = sections()[sectionIndex];
     const header = headerRowOfSection(all, sectionIndex);
     perf(`jump key=${section.key} offset=${section.offset} row=${header}`);
+    stickySettledAt = Date.now() + 350;
     sticky.set(section.label);
     windowStart.set(header);
     touchRow(header, false);
