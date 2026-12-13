@@ -10,9 +10,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 nsh package --target windows --out dist --icon icon.png --name SynPhoNeo
-# This project ships a portable zip only: no installer is ever built, so the
-# Inno Setup script nsh package writes beside the app is not left in the tree.
-rm -f dist/SynPhoNeo.iss
+# Portable zip only, no installer: drop the Inno Setup script nsh package writes here.
+find dist -maxdepth 1 -type f -iname '*.iss' -exec rm -f {} + 2>/dev/null || true
 python scripts/embed-manifest.py dist/SynPhoNeo/SynPhoNeo.exe
 python scripts/embed-icon.py dist/SynPhoNeo/SynPhoNeo.exe
 python scripts/zip-dist.py dist/SynPhoNeo dist/SynPhoNeo.zip
