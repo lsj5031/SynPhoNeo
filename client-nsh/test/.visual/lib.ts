@@ -53,33 +53,30 @@ export async function openLibrary(): Promise<App> {
     // The tile goes back into the grid before the next press can land on it.
     await app.wait(500);
   }
-  // One press on the window's own chrome: it takes the keyboard, so Ctrl+K answers.
-  await app.press("id:path-open");
-  await app.press("id:path-open");
   return app;
 }
 
 /**
- * Goes to a place through the command palette (Ctrl+K): one route, whatever state the
- * path list was left in. It needs the window's keyboard, which the first press gives.
+ * Goes to a place through the list under the path, as a person does. Presses only: an
+ * attached window hears the pointer even when another app holds the keyboard.
  */
-async function paletteGo(app: App, match: string, command: string) {
-  await app.keyboard.press("mod+k");
-  await app.waitFor("id:command-input", { timeout: 15_000 });
-  await app.type("id:command-input", match);
-  await app.waitFor(`id:${command}`, { timeout: 10_000 });
-  await app.press(`id:${command}`);
-  await app.waitUntil(() => !app.shows("id:command-palette"), { timeout: 10_000 });
+async function pathGo(app: App, row: string) {
+  await app.press("id:path-open");
+  await app.waitFor(row, { timeout: 15_000 });
+  // The list is rebuilt as the albums and folders arrive: let it settle, then press.
+  await app.wait(500);
+  await app.press(row);
+  await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
 }
 
 /** The whole library, by date. */
 export async function goTimeline(app: App) {
-  await paletteGo(app, "时间线", "command-view-timeline");
+  await pathGo(app, "id:path-all");
 }
 
 /** The album list. */
 export async function goAlbums(app: App) {
-  await paletteGo(app, "相册", "command-view-albums");
+  await pathGo(app, "id:path-albums");
 }
 
 /** The month box: typed, then Enter takes the first month it lists. */
@@ -132,11 +129,13 @@ export async function openInfo(app: App) {
 
 /**
  * A jump lands exactly at the section's top, where the sticky month bar and the
- * month's own header both show. This much scroll puts the header under the bar
- * and the first row of photos right below it, so the month is named once.
+ * month's own header both show. Scrolling one header height (the bar is that
+ * height) puts the header under the bar and the first row of photos right below
+ * it, so the month is named once and no photo is cut.
  */
 export async function settleMonth(app: App, scrollId: string) {
-  await app.scroll(scrollId, 62);
+  const by = app.layout("id:album-sticky-month")?.height ?? 34;
+  await app.scroll(scrollId, by);
   await app.wait(700);
 }
 
