@@ -8,7 +8,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { ALBUMS, dsmRoutes, ENDPOINT, paramOf } from "./fixtures/dsm";
-import { goAlbums, goTimeline } from "./fixtures/nav";
+import { goAlbums, goTimeline, viewerSpoken } from "./fixtures/nav";
 
 async function signIn() {
   const app = await open("../FixtureApp.tsx", {
@@ -70,14 +70,12 @@ test("an album opens on its own grid, and a tile opens the lightbox", async () =
   // A tile opens the same lightbox the timeline uses, with the album's photos
   // behind it: no count from the rest of the library leaks in.
   await app.press("id:tile >> nth=0");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("IMG_00001.jpg")), { timeout: 10_000 });
-  await app.waitUntil(() => app.texts().some((text) => /^1 \/ \d+ · IMG_00001\.jpg$/.test(text)), {
-    timeout: 10_000,
-  });
-  expect(app.texts().some((text) => text.includes("20,000"))).toBe(false);
+  await app.waitUntil(() => viewerSpoken(app).includes("IMG_00001.jpg"), { timeout: 10_000 });
+  expect(viewerSpoken(app)).toMatch(/^1 \/ \d+ · IMG_00001\.jpg$/);
+  expect(viewerSpoken(app)).not.toContain("20,000");
 
   await app.keyboard.press("right");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("IMG_00002.jpg")), { timeout: 10_000 });
+  await app.waitUntil(() => viewerSpoken(app).includes("IMG_00002.jpg"), { timeout: 10_000 });
 
   // Esc leaves the lightbox on the album's grid, not on the album list.
   await app.keyboard.press("escape");

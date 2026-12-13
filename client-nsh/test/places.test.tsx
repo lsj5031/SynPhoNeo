@@ -8,7 +8,7 @@
 import { expect, open, test, type App } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { ALBUMS, dsmRoutes } from "./fixtures/dsm";
-import { goAlbums, goTimeline, openFilter, openPath, pressWhenSettled } from "./fixtures/nav";
+import { goAlbums, goTimeline, openFilter, openPath, pressWhenSettled, viewerSpoken } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1600, height: 1000 };
 
@@ -80,7 +80,7 @@ test("a filter, then an album: the album's own photos, and the filter waits", as
   // The fifth tile is the album's fifth photo, filter or no filter.
   await app.press("label:IMG_00005.jpg");
   await app.waitFor("id:viewer-label", { timeout: 10_000 });
-  expect(app.texts().some((text) => /^5 \/ \d+ · IMG_00005\.jpg$/.test(text))).toBe(true);
+  expect(viewerSpoken(app)).toMatch(/^5 \/ \d+ · IMG_00005\.jpg$/);
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:viewer-label"), { timeout: 10_000 });
 

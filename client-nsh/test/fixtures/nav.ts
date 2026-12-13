@@ -57,6 +57,14 @@ export async function goAlbum(app: App, id: number) {
   await app.press(`id:path-album-${id}`);
 }
 
+/**
+ * What the lightbox says to a reader (`viewer-label`'s name): its place and the
+ * file's name. The top-left line paints the place only (specs §9.7).
+ */
+export function viewerSpoken(app: App): string {
+  return app.accessibility("id:viewer-label")?.label ?? "";
+}
+
 /** Back to the whole library. */
 export async function goTimeline(app: App) {
   await openPath(app);

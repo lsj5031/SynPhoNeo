@@ -2,6 +2,7 @@
 // next page. FixtureSmall pages 60 at a time so one scroll reaches the threshold.
 import { expect, open, test } from "nsh/test";
 import { dsmRoutes, listOffsets } from "./fixtures/dsm";
+import { viewerSpoken } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
@@ -28,14 +29,15 @@ test("first page of 120, then the viewer's arrows and Escape", async () => {
   expect(list?.body).toContain("sort_direction=desc");
   expect(list?.body).toContain("limit=120");
 
+  // The line paints the place; the name it carries is the one a reader hears.
   await app.press("label:IMG_00001.jpg");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("1 / 120 · IMG_00001.jpg")));
+  await app.waitUntil(() => viewerSpoken(app).includes("1 / 120 · IMG_00001.jpg"));
 
   await app.keyboard.press("right");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("2 / 120 · IMG_00002.jpg")));
+  await app.waitUntil(() => viewerSpoken(app).includes("2 / 120 · IMG_00002.jpg"));
 
   await app.keyboard.press("left");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("1 / 120 · IMG_00001.jpg")));
+  await app.waitUntil(() => viewerSpoken(app).includes("1 / 120 · IMG_00001.jpg"));
 
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.texts().some((text) => text.includes("Esc 退出")));

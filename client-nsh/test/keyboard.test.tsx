@@ -107,15 +107,17 @@ test("R asks the NAS again, as the refresh button does", async () => {
 test("+ / − / 0 zoom the lightbox and 0 resets it", async () => {
   const app = await grid();
   await app.press("label:IMG_00001.jpg");
-  await app.waitFor("id:zoom-level", { timeout: 10_000 });
-  expect(app.texts()).toContain("100%");
+  await app.waitFor("id:viewer-zoom", { timeout: 10_000 });
+  // 100% is the whole photo, not a value worth a line of its own: the reading shows
+  // only once the photo is zoomed.
+  expect(app.shows("id:zoom-level")).toBe(false);
 
   await app.keyboard.press("plus");
   await app.waitUntil(() => app.texts().includes("150%"), { timeout: 10_000 });
   await app.keyboard.press("minus");
-  await app.waitUntil(() => app.texts().includes("100%"), { timeout: 10_000 });
+  await app.waitUntil(() => !app.shows("id:zoom-level"), { timeout: 10_000 });
   await app.keyboard.press("plus");
   await app.waitUntil(() => app.texts().includes("150%"), { timeout: 10_000 });
   await app.keyboard.press("0");
-  await app.waitUntil(() => app.texts().includes("100%"), { timeout: 10_000 });
+  await app.waitUntil(() => !app.shows("id:zoom-level"), { timeout: 10_000 });
 });

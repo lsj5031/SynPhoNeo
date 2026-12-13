@@ -3,6 +3,7 @@
 // slow first row must not freeze the window.
 import { expect, open, test } from "nsh/test";
 import { dsmRoutes } from "./fixtures/dsm";
+import { viewerSpoken } from "./fixtures/nav";
 import { instrument } from "./fixtures/network";
 
 const VIEWPORT = { width: 1280, height: 860 };
@@ -57,7 +58,7 @@ test("a slow first row does not block the rest of the window", async () => {
   expect(app.count("id:tile")).toBeGreaterThan(10);
   // …and it answers presses: opening a tile that is not in the slow row works now.
   await app.press("label:IMG_00009.jpg");
-  await app.waitUntil(() => app.texts().some((text) => /\d+ \/ \d+ · IMG_\d+\.jpg/.test(text)), {
+  await app.waitUntil(() => /\d+ \/ \d+ · IMG_\d+\.jpg/.test(viewerSpoken(app)), {
     timeout: 4000,
   });
   await app.keyboard.press("escape");

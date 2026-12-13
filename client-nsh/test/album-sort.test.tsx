@@ -5,7 +5,7 @@
 // different photo. The library keeps its own order whatever an album picks.
 import { expect, open, test, type App } from "nsh/test";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
-import { goAlbums, goTimeline } from "./fixtures/nav";
+import { goAlbums, goTimeline, viewerSpoken } from "./fixtures/nav";
 
 const ALBUM = { id: 77, name: "两种顺序", itemCount: 6 };
 
@@ -100,13 +100,13 @@ function routes() {
   };
 }
 
-/** The file name the lightbox is showing: the tile's own label is not text. */
+/** The file name the lightbox is showing, as the line's own name for a reader says. */
 async function shownName(app: App): Promise<string> {
   await app.press("id:tile >> nth=0");
-  await app.waitUntil(() => app.texts().some((text) => NAMES.some((name) => text.includes(name))), {
+  await app.waitUntil(() => NAMES.some((name) => viewerSpoken(app).includes(name)), {
     timeout: 10_000,
   });
-  const text = app.texts().find((entry) => NAMES.some((name) => entry.includes(name))) ?? "";
+  const text = viewerSpoken(app);
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:tile >> nth=0") || true, { timeout: 3000 });
   await app.wait(300);

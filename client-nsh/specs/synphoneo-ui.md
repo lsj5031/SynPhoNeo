@@ -27,11 +27,11 @@
   - 筛选 0 结果：「没有符合条件的照片」+ 当前条件列表 + 清空；
   - 库为空：「这个库里还没有照片」+ 传照片的办法 + 刷新。
 - 相册的错误/加载/空态也用 `Notice`（`album-error` / `album-loading` / `album-empty`，各有重试或刷新）。
-- 灯箱底部：`+ − 缩放 · 0 复位 · I 信息 · Esc 退出`，缩放倍数以 `zoom-level`（`100%`）常显。
+- 灯箱底部：`+ − 缩放 · 0 复位 · I 信息 · Esc 退出`，缩放倍数以 `zoom-level` 显示，只在放大时出现（100% 不占一行，§9.7）。
 
 **怎么验**：`test/jump.test.tsx`「an empty search says what was searched…」断言标题、解释与动作三件俱在；
 `test/context.test.tsx` 同上走 `empty-hint`/`empty-clear`；截图 `ui-09-empty.png`（空态）、
-`ui-05-settings.png`（设置里的说明文字）、`ui-08-lightbox-info.png`（灯箱底栏与 100%）。
+`ui-05-settings.png`（设置里的说明文字）、`ui-08-lightbox-info.png`（灯箱底栏）。
 tooltip 本身进不了可访问性树，自动化只能验到按钮存在与它的 `label`，**视觉部分靠截图**。
 
 ## 2. 渐进式披露：默认只露主路径
@@ -44,7 +44,8 @@ tooltip 本身进不了可访问性树，自动化只能验到按钮存在与它
 **改成**：
 
 - 灯箱的 EXIF 收进「信息」（`info-toggle`，快捷键 `I`）：默认只显示「照片信息、路径与尺寸」一行提示，
-  展开后才是 `exif-line`；`打开原图` 留在信息面板之外，任何时候一按就到。
+  展开后才是 `exif-line`；`打开原图` 留在信息面板之外，任何时候一按就到。面板打开时 `info-toggle`
+  自己不画（它没有第二个用处，收起见 §9.7）。
 - 新 `src/settings.tsx`：缩略图缓存（大小 + 清空，`setting-cache`）、每页张数/并发（`setting-page`）、
   数据目录（`setting-data`）、心跳日志（`setting-log`）、账号（`setting-account`）。
   工具栏原有 `cache-clear` 图标删除，改为 `settings-open` 进入。
@@ -103,7 +104,7 @@ tooltip 本身进不了可访问性树，自动化只能验到按钮存在与它
 **怎么验**：`test/keyboard.test.tsx` 五条（含 `M` 按完直接打字就落到月份框并出 `month-list`、`R` 让 `count` 再问一次）：
 方向键移动 `tile-focus-ring`（按 x/y 变化断言）、Enter 打开灯箱、
 Esc 逐层退出（灯箱 → 面板）；`/` 聚焦（`search-focus` 出现）、`Ctrl+K` 打开面板并输入「相册」+ Enter 切到相册视图、
-`?` 打开清单并看到 `shortcut-Ctrl+K`；`+ − 0` 通过 `zoom-level` 的 `100% → 150% → 100%` 断言。
+`?` 打开清单并看到 `shortcut-Ctrl+K`；`+ − 0` 通过 `zoom-level` 的「未放大时没有、`plus` 后 `150%`、`minus`/`0` 后消失」断言（§9.7）。
 
 ## 5. 乐观更新：先落定，再同步
 
@@ -146,8 +147,9 @@ Esc 逐层退出（灯箱 → 面板）；`/` 聚焦（`search-focus` 出现）�
 
 - 一个组件 `Notice`（`src/notice.tsx`）覆盖：库为空、筛选 0 结果、空文件夹、关键词无命中、相册空/加载失败、
   缩略图失败（灯箱内 `viewer-error` + `打开原图`）、离线（工具栏 `offline-banner` + `reconnect`）。
-- 长名字：标题栏 `context-title`、灯箱 `viewer-label`、相册 `album-title`、设置值全部
+- 长名字：标题栏 `context-title`、相册 `album-title`、设置值全部
   `numberOfLines: 1` + `textOverflow: "ellipsis-middle"`，并在外层 `View` 上挂 `Tooltip` 显示全名。
+  灯箱顶左只写 `24 / 60`，不写文件名（§9.7）。
 - 加载有骨架：网格未到的格子是 `tile-placeholder`/`tile-loading`，相册加载是 `Notice` 文案，不白屏。
 - **缩略图取不到**：`tile-broken`（格子里一个 ×，读屏读 `文件名 的缩略图取不到`）。以前它和「还在载入」
   长得一模一样，而服务端要等一分钟才重试 —— 一个坏缩略图就是一整分钟的空白。现在服务端一报失败就通知
@@ -517,6 +519,28 @@ sticky 月份头随滚动换名、跳到第二页的月份、轴的年份随页�
 搜索展开占满空宽）、`test/filter.test.tsx` 与 `test/facets*.test.tsx`（筛选入口到面板与条件 chip）、
 `test/album-sort.test.tsx`（`···` → 排序）、`test/album-jump|gap|months.test.tsx` 与
 `test/timeline.test.tsx`（指针打开轴，再点或拖年份）。
+
+### 9.7 灯箱与登录页不再重复自己（2026-12-13）
+
+**现状（改之前）**：灯箱顶左 `24 / 60 · sample_20261024_184252.jpg`，底下一个 `‹ 100% ›` 读起来像控件；
+信息面板打开后顶上仍写着同一个文件名，ⓘ 还留着；登录页 `DSM 密码` 既是标签又是占位符，`选择账号 (A)`
+在静止的画面上还写着快捷键，勾选框下面常年挂着「密码保存在系统密钥库…」一段话。
+
+**改成**：
+
+- **灯箱顶左只留 `24 / 60`**（`viewer-label`）：文件名是机器名，信息面板的 `exif-line` 已经说清是哪张。
+- **缩放读数是一条读数，不是控件**：`zoom-level` 只在放大时出现（`viewerZoom() > 1.05`），100% 不占位；
+  左右切换箭头照旧。
+- **信息面板打开时藏起 `info-toggle`**：它只有「打开」一个用处，收起靠 `I` 或 `Esc`。
+- **登录页**：`DSM 密码` 只作标签，占位符删掉（切换账号那张表单的占位符是「密码」，不是同一句，不动）；
+  `选择账号` 不再写 `(A)`，但 `A` 这个键照旧开合列表；勾选框下面那段话改成勾选框的悬浮提示，
+  同一句话也是勾选框的读屏名字（`accessibilityLabel`）；没有密钥库的机器仍把那句原因写在屏幕上。
+- **不动**：明文警告那一段、两个按钮、连接线、颜色。
+
+**怎么验**：`test/keyboard.test.tsx` 的 `+ − 0` 一条（未放大时没有 `zoom-level`，`plus` 后 `150%`，
+`minus`/`0` 后消失）；`test/credentials.test.tsx` 第一条读 `id:remember-password` 的可访问名字含
+「密码保存在系统密钥库」，且 `vault-note` 不在屏幕上；`test/credentials.test.tsx` 第三条（没有密钥库）
+仍能在屏幕上读到原因。tooltip 本身读不到，`05/06/07` 三张截图是它的视觉证据。
 
 ## 没做到的，以及为什么
 

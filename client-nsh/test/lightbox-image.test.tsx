@@ -6,6 +6,7 @@
 // around it (1 / 120, the pixel size, 打开原图) was all correct.
 import { expect, open, test } from "nsh/test";
 import { dsmRoutes, THUMB_ENDPOINT, thumbRequests } from "./fixtures/dsm";
+import { viewerSpoken } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1280, height: 860 };
 
@@ -35,14 +36,14 @@ test("a photo opens on its big thumbnail, not on an empty frame", async () => {
   // And it is on screen: no spinner, no error, an image.
   expect(app.shows("id:viewer-loading")).toBe(false);
   expect(app.shows("id:viewer-error")).toBe(false);
-  expect(app.texts().some((text) => text.includes("1 / 120 · IMG_00001.jpg"))).toBe(true);
+  expect(viewerSpoken(app)).toContain("1 / 120 · IMG_00001.jpg");
 });
 
 test("stepping keeps a picture on screen and prefetches both neighbours", async () => {
   const app = await openFirstPhoto();
 
   await app.keyboard.press("right");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("2 / 120 · IMG_00002.jpg")), {
+  await app.waitUntil(() => viewerSpoken(app).includes("2 / 120 · IMG_00002.jpg"), {
     timeout: 20_000,
   });
   // The photo that was opened second, and the one on its right, are both fetched
@@ -57,11 +58,11 @@ test("ten photos in a row: every one of them draws", async () => {
 
   for (let step = 1; step < 10; step++) {
     await app.keyboard.press("right");
-    await app.waitUntil(() => app.texts().some((text) => text.includes(`${step + 1} / 120 ·`)), {
+    await app.waitUntil(() => viewerSpoken(app).includes(`${step + 1} / 120 ·`), {
       timeout: 20_000,
     });
     // The fixture's seventh item is a video: it opens in the player, not as a still.
-    const video = app.texts().some((text) => text.includes("· VID_"));
+    const video = viewerSpoken(app).includes("· VID_");
     expect(video ? app.shows("id:video-player") : app.shows("id:viewer-image")).toBe(true);
     expect(app.shows("id:viewer-error")).toBe(false);
   }

@@ -13,7 +13,7 @@
 import { expect, open, test, type App } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { ALBUMS, dsmRoutes, ENDPOINT, itemPage, thumbRequests } from "./fixtures/dsm";
-import { goAlbums, openFilter } from "./fixtures/nav";
+import { goAlbums, openFilter, viewerSpoken } from "./fixtures/nav";
 
 /** The big thumbnails the app asked for, as unit ids. */
 function xlUnits(app: { requests: () => { url: string }[] }): number[] {
@@ -67,9 +67,9 @@ async function openAlbum(reversed = true) {
   return app;
 }
 
-/** Waits for the lightbox's line to read this, and checks the photo it fetched. */
+/** Waits for the lightbox to name this photo, and checks the photo it fetched. */
 async function expectViewer(app: App, line: string, unitId: number) {
-  await app.waitUntil(() => app.texts().some((text) => text.includes(line)), { timeout: 20_000 });
+  await app.waitUntil(() => viewerSpoken(app).includes(line), { timeout: 20_000 });
   expect(xlUnits(app)).toContain(unitId);
 }
 
@@ -127,8 +127,8 @@ test("a filtered grid opens the tile that was pressed too", async () => {
 
   await app.press("label:IMG_00017.jpg");
   await app.waitFor("id:viewer-label", { timeout: 10_000 });
-  expect(app.texts().some((text) => text.includes("IMG_00017.jpg"))).toBe(true);
-  expect(app.texts().some((text) => text.includes("IMG_00005.jpg"))).toBe(false);
+  expect(viewerSpoken(app)).toContain("IMG_00017.jpg");
+  expect(viewerSpoken(app)).not.toContain("IMG_00005.jpg");
 });
 
 test("the same photo in the timeline still opens itself", async () => {

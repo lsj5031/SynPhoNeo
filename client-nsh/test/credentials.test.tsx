@@ -14,8 +14,13 @@ test("a login keeps the password in the store under a hashed key, and no file ho
   });
 
   await app.waitFor("id:password-input", { timeout: 20_000 });
-  // The form says where the password goes.
-  expect(app.texts().some((text) => text.includes("密码保存在系统密钥库"))).toBe(true);
+  // The form says where the password goes: hover help on the box, which a reader also
+  // hears as its name — not a paragraph under it.
+  await app.waitUntil(
+    () => (app.accessibility("id:remember-password")?.label ?? "").includes("密码保存在系统密钥库"),
+    { timeout: 10_000 },
+  );
+  expect(app.shows("id:vault-note")).toBe(false);
 
   await app.type("id:password-input", PASSWORD);
   await app.press("id:password-submit");

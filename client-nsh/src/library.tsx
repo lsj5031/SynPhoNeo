@@ -1562,6 +1562,16 @@ export function Library(props: {
   const viewerLabel = computed(() => {
     const index = viewer();
     if (index === null) return "";
+    const count = formatCount(viewerLoaded());
+    return `${index + 1} / ${count}`;
+  });
+  /**
+   * What the lightbox says to a reader: the place and the file's name. The top-left
+   * line shows the place only; a reader still hears which photo it is (specs §9.7).
+   */
+  const viewerSpoken = computed(() => {
+    const index = viewer();
+    if (index === null) return "";
     const item = viewerItemAt(index);
     const count = formatCount(viewerLoaded());
     return item === undefined ? `${index + 1} / ${count}` : `${index + 1} / ${count} · ${item.filename}`;
@@ -4544,26 +4554,15 @@ export function Library(props: {
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", padding: 12, gap: 12 }}>
-            {/* A long name is cut in the middle and shown whole on hover (rule 7). */}
-            <View
-              style={{ maxWidth: "62%" }}
-              tooltip={
-                <Tooltip
-              class="bg-foreground"
-              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+            {/* The place in the album, not the file's name: the 信息 line names the photo. */}
+            <Text
+              testID="viewer-label"
+              accessibilityLabel={viewerSpoken()}
+              class="text-on-media"
+              style={type("body")}
             >
-                  <Text style={{ color: colors.background, fontSize: 12 }}>{viewerLabel()}</Text>
-                </Tooltip>
-              }
-            >
-              <Text
-                testID="viewer-label"
-                class="text-on-media"
-                style={type("body", { numberOfLines: 1, textOverflow: "ellipsis-middle" })}
-              >
-                {viewerLabel()}
-              </Text>
-            </View>
+              {viewerLabel()}
+            </Text>
             <View style={{ flex: 1 }} />
             <IconButton label="关闭 (Esc)" icon={X} tone="onMedia" onPress={() => closeViewer()} />
           </View>
@@ -4772,14 +4771,16 @@ export function Library(props: {
               gap: 12,
             }}
           >
-            <IconButton
-              testID="info-toggle"
-              label={infoOpen() ? "收起信息 (I)" : "信息 (I)"}
-              icon={InfoIcon}
-              tone="onMedia"
-              pressed={infoOpen()}
-              onPress={() => infoOpen.set(!infoOpen())}
-            />
+            {/* Only while the panel is shut: an open one is closed with I or Esc. */}
+            <If when={!infoOpen()}>
+              <IconButton
+                testID="info-toggle"
+                label="信息 (I)"
+                icon={InfoIcon}
+                tone="onMedia"
+                onPress={() => infoOpen.set(true)}
+              />
+            </If>
             <If when={infoOpen()}>
               <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1, numberOfLines: 2 })}>
                 {exifLine(exifFields(), viewerSize())}
@@ -4811,9 +4812,12 @@ export function Library(props: {
             }}
           >
             <IconButton label="上一张" icon={ChevronLeft} tone="onMedia" onPress={() => step(-1)} />
-            <Text testID="zoom-level" class="text-on-media" style={type("num")}>
-              {`${Math.round(viewerZoom() * 100)}%`}
-            </Text>
+            {/* A reading, not a control: it shows only while the photo is zoomed. */}
+            <If when={viewerZoom() > 1.05}>
+              <Text testID="zoom-level" class="text-on-media" style={type("num")}>
+                {`${Math.round(viewerZoom() * 100)}%`}
+              </Text>
+            </If>
             <IconButton label="下一张" icon={ChevronRight} tone="onMedia" onPress={() => step(1)} />
           </View>
         </View>

@@ -3,7 +3,8 @@
 // the one addition — the gateway has none — and it only observes DSM's idle sweep.
 
 import { effect, keymap, signal, Text, View, type ViewRef } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Tooltip } from "nsh/base";
+import { colors } from "@/lib/ui/theme";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
@@ -843,6 +844,55 @@ export function AuthGate(props: {
     return "密码保存在系统密钥库，下次启动直接登录";
   }
 
+  /**
+   * Where the password goes, as the checkbox's hover help. A machine without a
+   * keychain says its reason on screen instead (vaultNote) and has no help to give.
+   */
+  function vaultHelp(): string {
+    if (vault === undefined || vaultState() === "unavailable") return "";
+    return "密码保存在系统密钥库，下次启动直接登录";
+  }
+
+  /**
+   * The 记住这台 NAS 的密码 box: its help is a hover, not a paragraph. The same words
+   * are its name for a reader, since the paragraph they used to sit in is gone.
+   */
+  function rememberBox() {
+    const help = vaultHelp();
+    const box = (
+      <Pressable
+        testID="remember-password"
+        label={help === "" ? undefined : `记住这台 NAS 的密码。${help}`}
+        role="checkbox"
+        accessibilityState={{ checked: rememberOn() }}
+        onPress={() => rememberOn.update((on) => !on)}
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingHorizontal: 2 }}
+      >
+        <Text class="text-foreground" style={type("body")}>
+          {rememberOn() ? "☑" : "☐"}
+        </Text>
+        <Text class="text-foreground" style={type("body")}>
+          记住这台 NAS 的密码
+        </Text>
+      </Pressable>
+    );
+    if (help === "") return box;
+    return (
+      <View
+        tooltip={
+          <Tooltip
+            class="bg-foreground"
+            style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+          >
+            <Text style={{ color: colors.background, fontSize: 12 }}>{help}</Text>
+          </Tooltip>
+        }
+      >
+        {box}
+      </View>
+    );
+  }
+
   // A return to the first screen puts the keyboard on the account picker, after the
   // password field's own autoFocus has had its turn.
   effect(() => {
@@ -981,7 +1031,7 @@ export function AuthGate(props: {
                 selected={pickerOpen()}
                 onPress={() => pickerOpen.update((open) => !open)}
               >
-                选择账号 (A)
+                选择账号
               </Button>
             </View>
             <Input
@@ -1043,7 +1093,6 @@ export function AuthGate(props: {
                 masked
                 autoFocus
                 value={passwordDraft()}
-                placeholder="DSM 密码"
                 submitBehavior="submit"
                 onChange={(event) => passwordDraft.set(event.value)}
                 onSubmit={() => void submitLogin()}
@@ -1065,22 +1114,10 @@ export function AuthGate(props: {
                 {signingIn() ? "登录中…" : "登录"}
               </Button>
 
-              <Pressable
-                testID="remember-password"
-                role="checkbox"
-                accessibilityState={{ checked: rememberOn() }}
-                onPress={() => rememberOn.update((on) => !on)}
-                style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingHorizontal: 2 }}
-              >
-                <Text class="text-foreground" style={type("body")}>
-                  {rememberOn() ? "☑" : "☐"}
-                </Text>
-                <Text class="text-foreground" style={type("body")}>
-                  记住这台 NAS 的密码
-                </Text>
-              </Pressable>
+              {rememberBox()}
 
-              <If when={vaultNote() !== ""}>
+              {/* A machine without a keychain keeps its reason on screen. */}
+              <If when={vaultState() === "unavailable" && vaultNote() !== ""}>
                 <Text testID="vault-note" class="text-muted-foreground" style={type("muted")}>
                   {vaultNote()}
                 </Text>
