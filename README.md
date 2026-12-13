@@ -73,8 +73,8 @@ time, and its size.
 
 ![The sign-in screen, with the account picker](docs/screenshots/07-login.png)
 
-**Signing in.** The NAS address, the account — with the accounts you used before —
-and the password.
+**Signing in.** The NAS address, the account and the password. This is a first
+run: the account list has none saved yet.
 
 The screenshots come from the native Windows client, at the real window size, on
 a sample library of freely licensed photos (Unsplash and CC0). They are not the

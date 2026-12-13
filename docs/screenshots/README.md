@@ -12,7 +12,7 @@ at 962 x 670 points (1924 x 1340 pixels).
 | `04-month-jump.png` | the month jump, landed |
 | `05-lightbox.png` | one photo, large |
 | `06-details.png` | the details line under a photo |
-| `07-login.png` | the sign-in screen, with the account picker |
+| `07-login.png` | the sign-in screen, on a first run, with the account picker |
 
 ## Regenerate them
 
@@ -20,15 +20,21 @@ at 962 x 670 points (1924 x 1340 pixels).
 client-nsh/scripts/visual.sh
 ```
 
-It starts a development window on the real data directory (`nsh run --target
-windows`), waits until it is up, and drives it with `nsh test --attach`, one file
-per flow in `client-nsh/test/.visual/`. The window must be signed in as
-`SynPhoNeo` on the NAS: if it is not, the run says so and stops, and the pictures
-already here stay as they were. A failed flow puts the previous pictures back, so
-this folder never holds half a set.
+For the six library pictures it starts a development window on the real data
+directory (`nsh run --target windows`), waits until it is up, and drives it with
+`nsh test --attach`, one file per flow in `client-nsh/test/.visual/`. The window
+must be signed in as `SynPhoNeo` on the NAS: if it is not, the run says so and
+stops, and the pictures already here stay as they were. A failed flow puts the
+previous pictures back, so this folder never holds half a set.
 
-The login picture is the exception: it needs no NAS. It opens a fixture window
-with a demo address and two demo accounts, at the same size.
+The login picture is the exception: it needs no NAS and no saved state. The script
+starts a second development window with an empty data directory (`APPDATA` and
+`LOCALAPPDATA` under the temp folder) and drives the real app through its first
+run: the setup form asks for the demo address `192.168.1.10:5000` and an account,
+the app saves them, and the login page that follows opens the picker. The list is
+the one a first run has — only 「使用另一个账号」 — because no account was used on
+that machine yet. Nothing is handed to a component, so the picture cannot show a
+state the app would not reach by itself.
 
 One flow on its own:
 
