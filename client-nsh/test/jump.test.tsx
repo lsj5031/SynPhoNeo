@@ -149,6 +149,30 @@ test("a jump that lands empties the month box and keeps the keyboard in it", asy
   expect(app.value("id:month-jump")).toBe("十一月");
 });
 
+test("the month box selects its month when it takes the focus, and rings it", async () => {
+  const app = await facetsApp();
+
+  // The box names the month in view with no ring: nothing there has the keyboard.
+  expect(app.value("id:month-jump")).toMatch(/^\d{4}-\d{2}$/);
+  expect(app.shows("id:month-focus-ring")).toBe(false);
+
+  // M puts the keyboard in the box, as a press on it does.
+  await app.keyboard.press("m");
+  expect(app.shows("id:month-focus-ring")).toBe(true);
+  // The whole value is selected as the focus arrives: the first key replaces the
+  // month instead of adding to it, so no delete is needed before typing the next one.
+  await app.keyboard.press("2");
+  expect(app.value("id:month-jump")).toBe("2");
+
+  // A jump that lands still ends with an empty box, the keyboard in it and the ring on.
+  await app.keyboard.press("escape");
+  await app.type("id:month-jump", "2023-3");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已跳到 2023 年 3 月")), { timeout: 10_000 });
+  expect(app.value("id:month-jump")).toBe("");
+  expect(app.shows("id:month-focus-ring")).toBe(true);
+});
+
 test("one line says which subset is on screen: the chip, not a second title", async () => {
   const app = await facetsApp();
   await app.waitUntil(() => app.texts().some((text) => text.includes("全部照片")), { timeout: 10_000 });

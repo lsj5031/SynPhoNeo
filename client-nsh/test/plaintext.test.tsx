@@ -45,6 +45,8 @@ test("an http:// login waits for a yes, then goes and keeps that host", async ()
   );
   expect(app.texts()).toContain("saved:http://127.0.0.1:5099 127.0.0.1:5099");
 
-  // Once inside, the window still names the plaintext connection.
-  expect(app.texts()).toContain("http://127.0.0.1:5099 · 明文连接，密码不加密");
+  // Inside, the window carries no standing line about the connection: the plaintext
+  // warning was said once, on the login page, and the chrome does not repeat it.
+  expect(app.shows("id:connection-line")).toBe(false);
+  expect(app.texts().some((text) => text.includes("明文连接"))).toBe(false);
 });

@@ -45,6 +45,25 @@ test("the sticky header names the month, and changes when one is crossed", async
   expect(barMonth(app)).toMatch(/^\d{4} 年 \d+ 月$/);
 });
 
+test("the pointer anywhere in the grid opens the year rail, as in an album", async () => {
+  const app = await signIn();
+
+  // At rest the rail is the current year's own line: no year is drawn.
+  await app.waitUntil(() => app.shows("id:timeline-axis"), { timeout: 10_000 });
+  expect(app.shows("id:axis-2024")).toBe(false);
+
+  // The pointer over the photos, not over the rail: the whole grid opens it, which is
+  // the rule the album grid already follows.
+  await app.hover("label:IMG_00001.jpg");
+  await app.waitUntil(() => app.shows("id:axis-2024"), { timeout: 5_000 });
+  // The years take the room the line had: the rail keeps its 56 points.
+  expect(app.layout("id:timeline-axis")?.width).toBe(56);
+
+  // Off the grid it folds back to the line.
+  await app.hover("id:main-toolbar");
+  await app.waitUntil(() => !app.shows("id:axis-2024"), { timeout: 5_000 });
+});
+
 test("to the end and back to the top leaves no blank stretch", async () => {
   const app = await signIn();
 

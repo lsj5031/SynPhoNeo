@@ -23,7 +23,6 @@ import { Button } from "@/components/ui/button";
 import { alpha, colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
 import { Pressable } from "./pressable";
-import { addressLabel, connectionOf } from "./security";
 import {
   ChevronDown,
   ChevronLeft,
@@ -47,7 +46,7 @@ import {
   X,
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
-import { floatingShadow } from "./feedback";
+import { floatingShadow, focusLook } from "./feedback";
 import { jumpLabel, monthChoices, nearestMonth, type MonthChoice } from "./jump";
 import {
   afterMotion,
@@ -485,6 +484,8 @@ export function Library(props: {
   const monthChoice = signal(-1);
   /** The box is empty after a jump: it stays empty until the focus leaves it. */
   const monthCleared = signal(false);
+  /** The keyboard is in the month box: it wears a ring, so the focus is never in doubt. */
+  const monthFocused = signal(false);
   /** The list of months under the box: open while there is something to match. */
   const monthOpen = signal(false);
   /** The search box has the keyboard: `/` goes there, and the field says so. */
@@ -499,6 +500,8 @@ export function Library(props: {
   const axisActive = signal(false);
   /** The pointer is in an album's grid area: its year axis opens for the whole area, not only over the rail. */
   const axisPointer = signal(false);
+  /** The same for the library's timeline: pointer anywhere in the grid opens its rail (one rule, two grids). */
+  const timelinePointer = signal(false);
   /** The toolbar's own width: the row folds what does not fit, it never clips it. */
   const toolbarWidth = signal(0);
   /** The toolbar's own height, so the `···` menu knows the room under it. */
@@ -544,14 +547,6 @@ export function Library(props: {
   let albumDragSection: TimelineSection | undefined;
 
   const base = computed(() => props.client().baseUrl);
-  /**
-   * The address in use, with the scheme and the port written out: while a window is
-   * open, an http:// connection is on screen, not hidden behind the login page.
-   */
-  const connectionLine = computed(() => {
-    const connection = connectionOf(base());
-    return `${addressLabel(connection.url)} · ${connection.plaintext ? "明文连接，密码不加密" : "加密连接"}`;
-  });
   const sid = computed(() => props.client().sessionId);
   const pageSize = computed(() => props.client().pageSize);
   const columns = computed(() =>
@@ -3579,6 +3574,26 @@ export function Library(props: {
               under it says which months that is and where Enter will land, before
               it lands: 2024-3, 2024/3, 2024年3月, 2403, 3/2024, 3, or a year. */}
           <View style={{ position: "relative" }}>
+            {/* The ring is drawn outside the text and takes no room: the row measures
+                the same whether the box has the focus or not. */}
+            <If when={monthFocused()}>
+              <View
+                testID="month-focus-ring"
+                style={{
+                  // The app's one focus ring, so the box is ringed like every other
+                  // control that takes the keyboard.
+                  ...focusLook(),
+                  position: "absolute",
+                  top: -4,
+                  bottom: -4,
+                  left: -6,
+                  right: -6,
+                  borderRadius: 6,
+                  zIndex: 44,
+                  pointerEvents: "none",
+                }}
+              />
+            </If>
             <Input
               testID="month-jump"
               ref={(node) => {
@@ -3605,10 +3620,15 @@ export function Library(props: {
                 monthOpen.set(text.trim() !== "");
               }}
               onBlur={() => {
+                monthFocused.set(false);
                 monthTyping.set(false);
                 // With the focus gone the box goes back to naming the month in view.
                 monthCleared.set(false);
               }}
+              // The box names the month in view, so it takes the whole value when the
+              // focus arrives: the first key replaces it, with no delete first.
+              selectTextOnFocus
+              onFocus={() => monthFocused.set(true)}
               onSubmit={() => submitMonth()}
               // The hint is secondary text, so it takes the same colour as every other
               // secondary label (`faint` was 3.5:1 on the dark bar: too dim to read).
@@ -3812,23 +3832,6 @@ export function Library(props: {
         </View>
       </View>
 
-      {/* The connection this window is on, on a line of its own under the bar: scheme
-          and port are written out, so a plaintext http:// link is never hidden. */}
-      <View
-        testID="connection-line"
-        class="border-b border-border"
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 10,
-          paddingVertical: 4,
-          paddingHorizontal: PAD,
-        }}
-      >
-        <Text testID="connection-address" class="text-muted-foreground" style={type("muted")}>
-          {connectionLine()}
-        </Text>
-      </View>
 
       {/* Offline is one line of its own under the bar, centred. In the toolbar row it
           was the last thing standing, so a narrow window pushed its first characters
@@ -4453,6 +4456,11 @@ export function Library(props: {
               position: "relative",
               display: place().kind !== "albums" ? "flex" : "none",
             }}
+            // One rule for both grids: the pointer anywhere in the grid opens the year
+            // rail, as it already does in an album. The rail is what the grid is ordered
+            // by, so it belongs to the whole area, not to its own 56 points.
+            onMouseEnter={() => timelinePointer.set(true)}
+            onMouseLeave={() => timelinePointer.set(false)}
           >
           {/* Nothing on the grid yet: say it is being read, in the middle of it. */}
           <If when={loading() && loadedCount() === 0 && errorText() === ""}>
@@ -4594,6 +4602,7 @@ export function Library(props: {
             current={currentYear()}
             preview={axisPreview()}
             active={axisActive()}
+            revealed={timelinePointer()}
             onPreview={(ratio) => previewRatio(ratio)}
             onRelease={(moved) => {
               // A drag jumps down the axis; a press that did not move is the year's own.
