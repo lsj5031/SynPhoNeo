@@ -55,6 +55,17 @@ export const MOTION: Record<MotionRole, { ms: number; curve: MotionCurve; easing
 export const VIEWER_EXIT_MS = 140;
 
 /**
+ * The year axis opening: 130 ms, quick enough to read as part of the hover and slow
+ * enough not to pop. It is a fade only — the column keeps its width, so no photo moves.
+ */
+export const AXIS_REVEAL_MS = 130;
+
+/** The axis arriving: opacity from clear to whole, in `AXIS_REVEAL_MS`. */
+export function axisFadeFrames(): MotionSpec {
+  return { duration: AXIS_REVEAL_MS, easing: MOTION.state.easing, keyframes: { opacity: [0, 1] } };
+}
+
+/**
  * The lightbox's move, as keyframes, from its tile (`from`) or back into it.
  *
  * A transition only starts on the frame after the style changes, so the frame the

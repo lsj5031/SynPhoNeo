@@ -125,6 +125,30 @@ test("a jump puts the month's header under the sticky bar, in one frame", async 
   expect(app.accessibility("id:axis-2023")?.selected).toBe(true);
 });
 
+test("a jump that lands empties the month box and keeps the keyboard in it", async () => {
+  const app = await facetsApp();
+
+  // 2023 年 3 月 is the oldest month of the fixture: Enter takes it and lands there.
+  await app.type("id:month-jump", "2023-3");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已跳到 2023 年 3 月")), {
+    timeout: 10_000,
+  });
+
+  // The box goes back to its placeholder, so the next month starts clean.
+  expect(app.value("id:month-jump")).toBe("");
+  // The keyboard is still in it: a key goes straight in, with no press first.
+  await app.keyboard.press("2");
+  expect(app.value("id:month-jump")).toBe("2");
+
+  // Text that is no month keeps what was typed: nothing was jumped to, nothing cleared.
+  await app.keyboard.press("backspace");
+  await app.type("id:month-jump", "十一月");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("写成 2025-11")), { timeout: 10_000 });
+  expect(app.value("id:month-jump")).toBe("十一月");
+});
+
 test("one line says which subset is on screen: the chip, not a second title", async () => {
   const app = await facetsApp();
   await app.waitUntil(() => app.texts().some((text) => text.includes("全部照片")), { timeout: 10_000 });

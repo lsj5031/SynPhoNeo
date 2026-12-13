@@ -208,6 +208,29 @@ test("an album shows its months, keeps one on top, and its axis jumps", async ()
   await app.waitUntil(() => app.texts().includes("2024 年 6 月"), { timeout: 10_000 });
 });
 
+test("the axis keeps its width: opening it moves nothing beside it", async () => {
+  const app = await openAlbum();
+  await app.waitUntil(() => app.count("id:tile") > 0, { timeout: 20_000 });
+
+  // Folded, the column still holds its 56 points: the grid never has them to give back.
+  const axis = app.layout("id:album-axis");
+  const grid = app.layout("id:album-photos");
+  const tile = app.layout("label:IMG_00001.jpg");
+  expect(axis?.width).toBe(56);
+  expect(app.shows("id:album-axis-2024")).toBe(false);
+
+  // The pointer anywhere in the grid opens it, not only over the rail.
+  await app.hover("id:album-header-0");
+  await app.waitUntil(() => app.shows("id:album-axis-2024"), { timeout: 5_000 });
+
+  // The years take the room the line had: no photo and no column moves by a point.
+  expect(app.layout("id:album-axis")?.width).toBe(56);
+  expect(app.layout("id:album-photos")?.x).toBe(grid?.x);
+  expect(app.layout("id:album-photos")?.width).toBe(grid?.width);
+  expect(app.layout("label:IMG_00001.jpg")?.x).toBe(tile?.x);
+  expect(app.layout("label:IMG_00001.jpg")?.y).toBe(tile?.y);
+});
+
 test("the album still pages to its own end", async () => {
   const app = await openAlbum();
 

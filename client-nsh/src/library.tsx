@@ -14,6 +14,7 @@ import {
   Text,
   Video,
   View,
+  windowSize,
   type ScrollRef,
   type VideoRef,
 } from "nsh";
@@ -482,6 +483,8 @@ export function Library(props: {
   const monthShown = signal("");
   /** The row of the month list Enter takes; -1 is "nothing highlighted". */
   const monthChoice = signal(-1);
+  /** The box is empty after a jump: it stays empty until the focus leaves it. */
+  const monthCleared = signal(false);
   /** The list of months under the box: open while there is something to match. */
   const monthOpen = signal(false);
   /** The search box has the keyboard: `/` goes there, and the field says so. */
@@ -494,12 +497,23 @@ export function Library(props: {
   const filterMenuOpen = signal(false);
   /** The year axis is expanded while the grid scrolls; it folds back afterwards. */
   const axisActive = signal(false);
+  /** The pointer is in an album's grid area: its year axis opens for the whole area, not only over the rail. */
+  const axisPointer = signal(false);
   /** The toolbar's own width: the row folds what does not fit, it never clips it. */
   const toolbarWidth = signal(0);
+  /** The toolbar's own height, so the `···` menu knows the room under it. */
+  const toolbarHeight = signal(0);
   /** Below this the row keeps only its primary actions (jump, sort, refresh) and 更多. */
   const compact = computed(() => toolbarWidth() > 0 && toolbarWidth() < 1200);
   /** The narrowest row the app allows: the path and the count give way before a control. */
   const tight = computed(() => toolbarWidth() > 0 && toolbarWidth() < 1040);
+  /**
+   * A window too short for the `···` menu under the button puts it above instead. The
+   * bar is the top of the window, so this never happens at the 480 pt minimum height;
+   * the check is here so the menu cannot run off the bottom of a shorter one.
+   */
+  const moreOpensAbove = () =>
+    windowSize().height - toolbarHeight() + 10 < (compact() ? 9 : 2) * 34 + 8 + 5;
   /** The 更多 menu: the actions the row folded away, still one press or Ctrl+K from use. */
   const moreOpen = signal(false);
   /** Tiles on screen when the cache was cleared, for the "再取一次" after it. */
@@ -1300,7 +1314,7 @@ export function Library(props: {
   // that lands, a scroll that settles and a jump that is dropped all leave the text
   // saying the month the grid is really on, never one it is not on yet.
   effect(() => {
-    if (monthTyping() || monthOpen()) return;
+    if (monthTyping() || monthOpen() || monthCleared()) return;
     const here = monthHereText();
     monthShown.set(here);
     if (monthDraft() !== here) monthDraft.set(here);
@@ -1392,6 +1406,22 @@ export function Library(props: {
   }
 
   /**
+   * A jump that landed: the box goes back to its placeholder, ready for the next month,
+   * with the keyboard still in it. It stays empty until the focus leaves, and then names
+   * the month in view again. A jump that did not land — text that is no month, a jump
+   * another album or order dropped, pages that never arrived — calls none of this, so
+   * what was typed is kept, to be corrected rather than retyped.
+   */
+  function monthJumped() {
+    // The guard goes first: emptying the box is what the month-in-view effect would
+    // otherwise answer by putting the month back in.
+    monthCleared.set(true);
+    monthDraft.set("");
+    monthShown.set("");
+    monthInput?.focus();
+  }
+
+  /**
    * Up/Down walk the list from the row Enter would take now (the first, while nothing
    * is highlighted), wrapping at both ends. So the first press of Down visibly moves.
    */
@@ -1409,15 +1439,17 @@ export function Library(props: {
       if (section !== undefined) {
         scrollAlbumToSection(section);
         showToast(`已跳到 ${section.label}`);
+        monthJumped();
         return;
       }
-      void jumpAlbumToMonth({ year: choice.year, month: choice.month }, choice.label);
+      void jumpAlbumToMonth({ year: choice.year, month: choice.month }, choice.label, monthJumped);
       return;
     }
     const section = sections().find((entry) => entry.key === choice.key);
     if (section !== undefined) {
       jumpToSection(section.key);
       showToast(`已跳到 ${section.label}`);
+      monthJumped();
     }
   }
 
@@ -2985,7 +3017,11 @@ export function Library(props: {
   }
 
   /** A typed month inside an album: read forward to it, then go there. */
-  async function jumpAlbumToMonth(jump: { year: number; month: number }, asked = jumpLabel(jump)): Promise<void> {
+  async function jumpAlbumToMonth(
+    jump: { year: number; month: number },
+    asked = jumpLabel(jump),
+    onLanded?: () => void,
+  ): Promise<void> {
     const album = albumOpen();
     if (album === null) return;
     const sort = openAlbumSort();
@@ -3001,6 +3037,7 @@ export function Library(props: {
     if (section !== undefined) {
       scrollAlbumToSection(section);
       showToast(`已跳到 ${section.label}`);
+      onLanded?.();
       return;
     }
     // The album has no photo that month: the same rule as the list (rule 9), the
@@ -3009,6 +3046,7 @@ export function Library(props: {
     if (nearest === undefined) return;
     scrollAlbumToSection(nearest);
     showToast(`已跳到 ${nearest.label}`);
+    onLanded?.();
   }
 
   /**
@@ -3246,6 +3284,8 @@ export function Library(props: {
         onLayout={(event) => {
           const width = event.bounds.size.width;
           if (width > 0 && width !== toolbarWidth()) toolbarWidth.set(width);
+          const height = event.bounds.size.height;
+          if (height > 0 && height !== toolbarHeight()) toolbarHeight.set(height);
         }}
         style={{ paddingHorizontal: PAD, paddingVertical: 10, gap: 10, position: "relative", zIndex: 42 }}
       >
@@ -3550,12 +3590,17 @@ export function Library(props: {
                 const shown = monthShown();
                 if (shown !== "" && text.startsWith(shown)) text = text.slice(shown.length);
                 else monthShown.set("");
+                monthCleared.set(false);
                 monthTyping.set(true);
                 monthDraft.set(text);
                 monthChoice.set(-1);
                 monthOpen.set(text.trim() !== "");
               }}
-              onBlur={() => monthTyping.set(false)}
+              onBlur={() => {
+                monthTyping.set(false);
+                // With the focus gone the box goes back to naming the month in view.
+                monthCleared.set(false);
+              }}
               onSubmit={() => submitMonth()}
               // The hint is secondary text, so it takes the same colour as every other
               // secondary label (`faint` was 3.5:1 on the dark bar: too dim to read).
@@ -3685,7 +3730,10 @@ export function Library(props: {
         />
         </If>
         {/* One ··· for the row's secondary actions: sort and refresh live here at every
-            width, and what does not fit folds in beside them. */}
+            width, and what does not fit folds in beside them. The menu hangs from the
+            button, not from the row: the row's 10 points of padding used to sit between
+            the press and the panel, so the panel read as detached. */}
+        <View style={{ position: "relative", flexShrink: 0 }}>
         <IconButton
           testID="toolbar-more"
           label="更多工具"
@@ -3701,9 +3749,14 @@ export function Library(props: {
               class="bg-background border border-border"
               style={{
                 position: "absolute",
-                top: "100%",
-                right: PAD,
-                marginTop: 4,
+                // Its top sits 5 points under the button's bottom and its right edge on
+                // the button's trailing edge. The bar is the top of the window, so below
+                // is the only place with room; a window too short for it (never, at the
+                // 480 pt minimum) would put it above the button instead of off screen.
+                ...(moreOpensAbove()
+                  ? { bottom: "100%", marginBottom: 5 }
+                  : { top: "100%", marginTop: 5 }),
+                right: 0,
                 width: 230,
                 zIndex: 47,
                 borderWidth: 1,
@@ -3748,6 +3801,7 @@ export function Library(props: {
               ))}
             </View>
           </If>
+        </View>
       </View>
 
       {/* The connection this window is on, on a line of its own under the bar: scheme
@@ -4194,7 +4248,14 @@ export function Library(props: {
               {/* Placed, not arrived: it is drawn on the frame its page lands, with the
                   photos in it. There is no fade, because there is nothing to show until
                   they are there (see albumDetailReady). */}
-              <View testID="album-detail" style={{ flex: 1, position: "relative" }}>
+              <View
+                testID="album-detail"
+                style={{ flex: 1, position: "relative" }}
+                // The axis belongs to the whole grid, not to its own rail: the pointer
+                // anywhere here opens it, as the years are what the grid is ordered by.
+                onMouseEnter={() => axisPointer.set(true)}
+                onMouseLeave={() => axisPointer.set(false)}
+              >
                 {/* A shared album the NAS will not open: the field is here, in the
                     album's own surface, not in a second dialog. Its grid is behind it
                     and empty until the passphrase is right (docs/api-probe.md §17). */}
@@ -4507,6 +4568,7 @@ export function Library(props: {
             current={albumCurrentYear()}
             preview={albumAxisPreview()}
             active={axisActive()}
+            revealed={axisPointer()}
             onPreview={(ratio) => previewAlbumRatio(ratio)}
             onRelease={(moved) => {
               albumAxisPreview.set("");

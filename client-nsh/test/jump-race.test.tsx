@@ -154,9 +154,10 @@ test("a jump waits for the page on the wire, then lands on the month it named", 
 
   await app.submit("id:month-jump");
 
-  // It lands on the month it named, its header exactly under the bar, and the box says so.
+  // It lands on the month it named, its header exactly under the bar, and the box goes
+  // back to its placeholder, so the next month starts clean.
   await app.waitUntil(() => barMonth(app) === "2024 年 3 月", { timeout: 20_000 });
-  expect(app.value("id:month-jump")).toBe("2024-03");
+  expect(app.value("id:month-jump")).toBe("");
   const bar = app.layout("id:album-sticky-month");
   const header = app.layout("id:album-header-3");
   expect(bar).not.toBe(null);
