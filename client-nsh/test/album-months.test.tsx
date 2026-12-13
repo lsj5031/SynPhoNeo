@@ -89,7 +89,8 @@ function albumRoutes() {
 
 /** `FixtureCache` starts signed in, with the thumbnail cache in front of the grid. */
 async function openAlbum() {
-  const app = await open("../FixtureCache.tsx", { network: albumRoutes(), width: 1400, height: 900 });
+  // The axis opens on hover: a desktop host is what has a pointer.
+  const app = await open("../FixtureCache.tsx", { network: albumRoutes(), width: 1400, height: 900, platform: "windows" });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 30_000 });
   await goAlbums(app);
   await app.waitFor(`id:album-${ALBUM.id}`, { timeout: 10_000 });
@@ -188,6 +189,8 @@ test("an album shows its months, keeps one on top, and its axis jumps", async ()
   expect(app.shows("id:album-sticky-month")).toBe(true);
   expect(albumOffsets(app)).toContain(120);
   expect(app.count("id:album-header-2")).toBe(1);
+  // At rest the axis shows the current year: the pointer opens the years.
+  await app.hover("id:album-axis");
   expect(app.shows("id:album-axis-2023")).toBe(true);
 
   // A photo opens from where it sits, and closing it leaves the grid where it was:
@@ -199,6 +202,7 @@ test("an album shows its months, keeps one on top, and its axis jumps", async ()
   expect(app.texts()).toContain("2023 年 3 月");
 
   // The year axis is the album's own, and a press on a year goes to its first photo.
+  await app.hover("id:album-axis");
   expect(app.shows("id:album-axis-2023")).toBe(true);
   await app.press("id:album-axis-2024");
   await app.waitUntil(() => app.texts().includes("2024 年 6 月"), { timeout: 10_000 });

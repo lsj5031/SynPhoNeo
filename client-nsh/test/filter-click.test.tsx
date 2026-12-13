@@ -9,7 +9,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
-import { pressWhenSettled } from "./fixtures/nav";
+import { openFilter, pressWhenSettled } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1600, height: 1000 };
 
@@ -23,7 +23,7 @@ async function signIn(network: ReturnType<typeof dsmRoutes>) {
 }
 
 async function pickCamera(app: Awaited<ReturnType<typeof signIn>>, id = 180) {
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor(`id:camera-option-${id}`, { timeout: 10_000 });
   // A node that mounted this frame has no box yet, and the cached counts can still
   // reorder the row: press it only once its box holds still.

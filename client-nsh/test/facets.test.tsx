@@ -6,6 +6,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes } from "./fixtures/dsm";
+import { openFilter } from "./fixtures/nav";
 
 const VIEWPORT = { width: 2200, height: 1300 };
 const PASSWORD = "fixture-password";
@@ -32,19 +33,19 @@ function bodies(app: { requests: () => { body?: string | null }[] }, method: str
 test("each option is labelled with the number of photos it holds", async () => {
   const app = await signIn();
 
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-panel", { timeout: 10_000 });
   await app.waitUntil(() => app.texts().includes("Canon EOS R6 · 60"), { timeout: 10_000 });
   expect(app.texts()).toContain("X-T5 · 40");
   expect(app.texts()).toContain("Pixel 5 · 0");
 
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.waitFor("id:type-panel", { timeout: 10_000 });
   await app.waitUntil(() => app.texts().includes("照片 · 220"), { timeout: 10_000 });
   expect(app.texts()).toContain("视频 · 20");
 
   // A filter used on its own gets exactly the number its option shows.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.press("id:camera-option-180");
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 10_000 });
   expect(bodies(app, "list_with_filter")[0]?.get("camera")).toBe(JSON.stringify([180]));
@@ -52,7 +53,7 @@ test("each option is labelled with the number of photos it holds", async () => {
   await app.press("id:chip-camera");
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
 
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.press("id:type-option-1");
   await app.waitUntil(() => app.texts().includes("20 / 20 张"), { timeout: 10_000 });
   expect(bodies(app, "list_with_filter").at(-1)?.get("item_type")).toBe(JSON.stringify([1]));
@@ -62,16 +63,16 @@ test("choosing a camera narrows the lenses to the one it used", async () => {
   const app = await signIn();
 
   // On its own the lens list has both lenses.
-  await app.press("id:lens-toggle");
+  await openFilter(app, "lens");
   await app.waitFor("id:lens-option-89", { timeout: 10_000 });
   expect(app.count("id:lens-option-90")).toBe(1);
   expect(app.texts()).toContain("RF 24-70mm · 60");
   expect(app.texts()).toContain("XF 23mm · 40");
 
   // With camera 180 only its lens is left — the NAS narrows the facet itself.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.press("id:camera-option-180");
-  await app.press("id:lens-toggle");
+  await openFilter(app, "lens");
   await app.waitUntil(() => app.count("id:lens-option-90") === 0, { timeout: 10_000 });
   expect(app.count("id:lens-option-89")).toBe(1);
   expect(app.texts()).toContain("RF 24-70mm · 60");
@@ -89,19 +90,19 @@ test("camera, lens and type stack, and the total is their intersection", async (
 
   // camera 181 took 40 items, all of them with lens 90 and all of them photos
   // (the library's videos have no camera): 40 + 40 + photos is still 40.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.press("id:camera-option-181");
-  await app.press("id:lens-toggle");
+  await openFilter(app, "lens");
   await app.waitUntil(() => app.count("id:lens-option-90") === 1, { timeout: 10_000 });
   await app.press("id:lens-option-90");
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.press("id:type-option-0");
   await app.waitUntil(() => app.texts().includes("40 / 40 张"), { timeout: 10_000 });
 
   // A fourth condition with a number of its own: every fifth item carries the tag.
   // Camera 181 is i % 4 == 2 and the tag is i % 5 == 0, so i ≡ 10 (mod 20) → 12
   // items, minus the 4 that are videos (i ≡ 30 mod 60): 8.
-  await app.press("id:tag-toggle");
+  await openFilter(app, "tags");
   await app.waitFor("id:tag-chip-201", { timeout: 10_000 });
   await app.press("id:tag-chip-201");
   await app.waitUntil(() => app.texts().includes("8 / 8 张"), { timeout: 10_000 });
@@ -126,10 +127,10 @@ test("an impossible combination says so and offers to clear everything", async (
   const app = await signIn();
 
   // A camera never recorded a video in this library.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.press("id:camera-option-180");
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 10_000 });
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.press("id:type-option-1");
   await app.waitFor("id:empty-hint", { timeout: 10_000 });
   expect(app.texts()).toContain("没有符合条件的照片");
@@ -154,7 +155,7 @@ test("a restart comes back to the same camera, lens and type", async () => {
   await app.waitUntil(() => app.texts().includes("相机：Canon EOS R6"), { timeout: 10_000 });
   expect(app.texts()).toContain("镜头：RF 24-70mm");
   expect(app.texts()).toContain("类型：照片");
-  await app.press("id:lens-toggle");
+  await openFilter(app, "lens");
   await app.waitFor("id:lens-option-89", { timeout: 10_000 });
   expect(app.count("id:lens-option-90")).toBe(0);
 });

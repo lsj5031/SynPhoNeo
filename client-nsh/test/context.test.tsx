@@ -4,7 +4,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
-import { goAlbums, goTimeline, pressWhenSettled } from "./fixtures/nav";
+import { goAlbums, goTimeline, openFilter, pressWhenSettled } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1280, height: 860 };
 
@@ -29,8 +29,11 @@ test("a version 2 view file comes back to the albums, ordered by name", async ()
 
   // The album view, not the timeline, is what this start shows.
   await app.waitUntil(() => app.shows("id:album-grid") || app.shows("id:album-empty"), { timeout: 20_000 });
-  expect(app.texts().some((text) => text.includes("相册"))).toBe(true);
-  expect(app.shows("id:path-current")).toBe(true);
+  // The list has no title of its own: the albums on it are the proof.
+  expect(app.shows("id:album-grid")).toBe(true);
+  // The list has no breadcrumb: the back arrow is the way up.
+  expect(app.shows("id:path-current")).toBe(false);
+  expect(app.shows("id:path-up")).toBe(true);
 
   // And the app writes the fields back, so a third start keeps them.
   await app.waitUntil(() => {
@@ -49,7 +52,7 @@ test("a new place starts at the top, and the filter comes along", async () => {
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
 
   // A filter first: the camera of every fourth item.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
   await app.press("id:camera-option-180");
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 15_000 });
@@ -88,7 +91,7 @@ test("a chosen camera shows at once; the count catches up behind it", async () =
   const app = await open("../FixtureFacets.tsx", { network: slow, ...VIEWPORT });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
 
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
   // Press a button that holds still: one that mounted this frame has no box yet, and
   // a press without a box lands top-left, on the toolbar, not on the option.
@@ -119,6 +122,7 @@ test("an empty search says what was searched and offers the way out", async () =
   });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
 
+  await app.press("id:search-open");
   await app.type("id:keyword-input", "no-such-name");
   await app.submit("id:keyword-input");
 

@@ -27,6 +27,7 @@ async function openApp(): Promise<App> {
   const instance = await open("../FixtureMotion.tsx", {
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
+    platform: "windows",
   });
   await instance.waitFor("label:IMG_00001.jpg", { timeout: 60_000 });
   await instance.waitFor("id:tile-image", { timeout: 60_000 });
@@ -124,6 +125,7 @@ const MOVES: Record<string, () => Promise<void>> = {
     const app = await openApp();
     await app.wait(LEAD_IN);
     mark("scroll-axis");
+    await app.hover("id:timeline-axis");
     await app.drag("id:timeline-axis", { y: 200 });
     await app.wait(1600);
   },

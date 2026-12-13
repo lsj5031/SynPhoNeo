@@ -21,8 +21,24 @@ export async function pressWhenSettled(app: App, testID: string) {
   await app.press(testID);
 }
 
+/**
+ * 筛选 is one entry in the toolbar now: it opens the menu the old row held, and a
+ * choice there opens the same panel as before.
+ */
+export async function openFilter(app: App, choice: "camera" | "lens" | "type" | "tags") {
+  if (!app.shows("id:filter-menu")) await app.press("id:filter-open");
+  await app.waitFor(`id:filter-menu-${choice}`, { timeout: 10_000 });
+  await app.press(`id:filter-menu-${choice}`);
+}
+
 /** Opens the list under the path and waits for it to be drawn. */
 export async function openPath(app: App) {
+  // The album list has no breadcrumb and no chevron: its back arrow is the way
+  // to the library, where the one list lives.
+  if (!app.shows("id:path-open")) {
+    await app.press("id:path-up");
+    await app.waitFor("id:path-open", { timeout: 10_000 });
+  }
   await app.press("id:path-open");
   await app.waitFor("id:path-popover", { timeout: 10_000 });
 }

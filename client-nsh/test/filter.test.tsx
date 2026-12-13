@@ -4,6 +4,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, paramOf } from "./fixtures/dsm";
+import { openFilter } from "./fixtures/nav";
 
 const VIEWPORT = { width: 2600, height: 1400 };
 const PASSWORD = "fixture-password";
@@ -25,6 +26,8 @@ async function signIn(real = false) {
       ? dsmRoutes({ auth: "no-otp", total: 20067 })
       : dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
+    // The hover and the pointer the axis answers to need a desktop, not a phone.
+    platform: "windows",
   });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);
@@ -33,8 +36,12 @@ async function signIn(real = false) {
   return app;
 }
 
-/** The axis's year is a click now: it narrows the library to that year (§9.1). */
+/**
+ * The axis's year is a click now: it narrows the library to that year (§9.1). At rest
+ * the axis shows the current year only, so the pointer opens it first.
+ */
 async function setYear(app: Awaited<ReturnType<typeof signIn>>, year: number) {
+  await app.hover("id:timeline-axis");
   await app.press(`id:axis-${year}`);
 }
 
@@ -49,6 +56,7 @@ test("a year on the axis narrows the library, its months and its axis", async ()
   await app.waitUntil(() => app.shows("label:IMG_00121.jpg"), { timeout: 10_000 });
   expect(monthLabels(app)).toEqual(["2023 年 3 月"]);
   // The axis is rebuilt from the filtered buckets: 2024 no longer exists.
+  await app.hover("id:timeline-axis");
   expect(app.count("id:axis-2023")).toBe(1);
   expect(app.count("id:axis-2024")).toBe(0);
   // The condition went to the NAS, not to a local filter: the last count carries
@@ -100,7 +108,7 @@ test("a folder narrows to its own photos, and the bar says which", async () => {
 test("a tag narrows to the photos that carry it", async () => {
   const app = await signIn();
 
-  await app.press("id:tag-toggle");
+  await openFilter(app, "tags");
   await app.waitFor("id:tag-panel", { timeout: 10_000 });
   await app.press("id:tag-chip-201");
   // Every fifth fixture item carries the tag: 48 of 240.
@@ -137,12 +145,14 @@ test("a date range and a folder stack (AND); clearing keeps the place", async ()
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
   await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 10_000 });
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
+  await app.hover("id:timeline-axis");
   expect(app.count("id:axis-2024")).toBe(1);
 });
 
 test("a keyword says it is searching, then shows the hits (and no year axis)", async () => {
   const app = await signIn();
 
+  await app.press("id:search-open");
   await app.type("id:keyword-input", "IMG_0001");
   // Immediately, before the 300 ms debounce and the NAS answer.
   await app.waitFor("text:搜索中…", { timeout: 1000 });
@@ -160,6 +170,7 @@ test("a keyword says it is searching, then shows the hits (and no year axis)", a
 
   await app.press("id:filter-clear");
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
+  await app.hover("id:timeline-axis");
   expect(app.count("id:axis-2024")).toBe(1);
 });
 
@@ -175,6 +186,7 @@ test("the real 20,067 distribution filters to 2023-04 and back", async () => {
   await app.press("id:sticky-month");
   await app.waitUntil(() => app.texts().includes("120 / 322 张"), { timeout: 10_000 });
   expect(monthLabels(app)).toEqual(["2023 年 4 月"]);
+  await app.hover("id:timeline-axis");
   expect(app.count("id:axis-2023")).toBe(1);
   expect(app.count("id:axis-2024")).toBe(0);
 

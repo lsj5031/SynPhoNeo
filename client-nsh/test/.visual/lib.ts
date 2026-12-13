@@ -34,7 +34,8 @@ export async function openLibrary(): Promise<App> {
   }
   try {
     // The path bar is the shell of a signed-in library; the sign-in form has none.
-    await app.waitFor("id:path-open", { timeout: 90_000 });
+    // The album list draws no chevron of its own, only the back arrow: both count.
+    await app.waitUntil(() => app.shows("id:path-open") || app.shows("id:path-up"), { timeout: 90_000 });
   } catch {
     console.log(
       "[visual] the window is not signed in to the NAS: no path bar, so no library. " +
@@ -61,6 +62,11 @@ export async function openLibrary(): Promise<App> {
  * attached window hears the pointer even when another app holds the keyboard.
  */
 async function pathGo(app: App, row: string) {
+  // The album list has no chevron: from it, the back arrow reaches the library.
+  if (!app.shows("id:path-open")) {
+    await app.press("id:path-up");
+    await app.waitFor("id:path-open", { timeout: 15_000 });
+  }
   await app.press("id:path-open");
   await app.waitFor(row, { timeout: 15_000 });
   // The list is rebuilt as the albums and folders arrive: let it settle, then press.
@@ -107,7 +113,7 @@ export async function openAlbum(app: App) {
 
 /** The album list, with its covers drawn. */
 export async function openAlbumList(app: App) {
-  const showing = app.texts().some((text) => text.includes("全部照片 › 相册"));
+  const showing = app.shows("id:album-grid");
   if (!showing) await goAlbums(app);
   await app.waitFor(`id:album-grid >> label:${ALBUM}`, { timeout: 60_000 });
   // A cover exists before its bytes do: a picture taken now would be an empty box.

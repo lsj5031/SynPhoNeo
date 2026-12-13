@@ -2,6 +2,9 @@
 // photos (PRD §5.3), a drag that previews the month under the pointer, and a press on
 // a year that did not drag. The library and an album both draw this — one
 // implementation, so the two cannot drift apart (specs/synphoneo-ui.md §9.3).
+//
+// At rest it is a short line marking the current year, not an empty column. The full
+// axis expands while the grid scrolls or while the pointer is on it.
 
 import { signal, Text, View } from "nsh";
 import { focusLook, hoverLook, pressLook, statefulBase } from "./feedback";
@@ -17,6 +20,8 @@ export function YearAxis(props: {
   current: number;
   /** The month under the pointer while a drag runs; "" when there is none. */
   preview: string;
+  /** The grid is moving: the full axis is shown while it does. */
+  active: boolean;
   /** The pointer's place down the axis, 0…1: the parent turns it into a month. */
   onPreview: (ratio: number) => void;
   /** The pointer left the axis; `moved` is a drag, which goes to the month previewed. */
@@ -28,19 +33,61 @@ export function YearAxis(props: {
   const heights = new Map<number, number>();
   /** The bar's own height, so a year with few photos knows its share is too small to label. */
   const barHeight = signal(0);
+  /** The pointer is on the axis: it is open for as long as it is. */
+  const hovered = signal(false);
+  const open = () => props.active || hovered();
+  const currentSpan = props.spans.find((span) => span.year === props.current);
   let startY = 0;
   let wasDrag = false;
 
   return (
-    // A wide grid beside it must never take the axis's width: the column keeps its
-    // 56 points, and the grid gives up the room instead. It takes the row's whole
-    // height too: a segment is a share of the bar, so a bar of no height draws nothing.
+    // The column keeps its 56 points whether it is open or folded: only what it draws
+    // changes. A width that grew on hover would resize the grid under the pointer and
+    // fetch its pictures again for the new size. It takes the row's whole height too: a
+    // segment is a share of the bar, so a bar of no height draws nothing.
     <View
       testID={props.testID}
-      style={{ width: 56, minWidth: 56, flexShrink: 0, alignSelf: "stretch", height: "100%", flexDirection: "column", borderLeftWidth: 1, paddingVertical: 4 }}
+      style={{
+        width: 56,
+        minWidth: 56,
+        flexShrink: 0,
+        alignSelf: "stretch",
+        height: "100%",
+        flexDirection: "column",
+        borderLeftWidth: 1,
+        paddingVertical: 4,
+      }}
       class="border-border"
+      accessibilityLabel={open() ? undefined : `${props.current} 年`}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
       onLayout={(event) => barHeight.set(event.bounds.size.height)}
     >
+      {/* At rest: the current year's own short line, and nothing else. */}
+      <If when={!open()}>
+        <View style={{ flex: 1, width: "100%", position: "relative" }}>
+          <View
+            class="bg-border"
+            style={{ position: "absolute", right: 6, top: 0, bottom: 0, width: 1 }}
+          />
+          <If when={currentSpan !== undefined}>
+            <View
+              testID={`${props.testID}-year-line`}
+              class="bg-foreground"
+              style={{
+                position: "absolute",
+                right: 5,
+                top: `${(currentSpan?.start ?? 0) * 100}%`,
+                height: `${Math.max(0.02, (currentSpan?.end ?? 0) - (currentSpan?.start ?? 0)) * 100}%`,
+                width: 3,
+                borderRadius: 2,
+              }}
+            />
+          </If>
+        </View>
+      </If>
+
+      <If when={open()}>
       {props.spans.map((span, index) => {
         const current = span.year === props.current;
         return (
@@ -99,6 +146,7 @@ export function YearAxis(props: {
           </View>
         );
       })}
+      </If>
 
       {/* The month the drag is on, just left of the axis. */}
       <If when={props.preview !== ""}>

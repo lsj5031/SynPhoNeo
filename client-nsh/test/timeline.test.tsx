@@ -20,6 +20,8 @@ async function signIn(buckets?: readonly { year: number; month: number; count: n
   const app = await open("../FixtureApp.tsx", {
     network: dsmRoutes({ auth: "no-otp", buckets: buckets ?? compact.months, total: total ?? compact.total }),
     ...VIEWPORT,
+    // The axis opens on hover: a desktop host is what has a pointer.
+    platform: "windows",
   });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);
@@ -58,6 +60,8 @@ test("to the end and back to the top leaves no blank stretch", async () => {
 test("dragging the axis to 2023 lands on 2023's first photo", async () => {
   const app = await signIn();
 
+  // At rest the axis shows the current year: the pointer opens the years to drag.
+  await app.hover("id:timeline-axis");
   const segment = app.layout("id:axis-2023");
   expect(segment).not.toBe(null);
   const up = segment === null ? 1 : Math.max(1, segment.height / 2 - 1);
@@ -78,6 +82,7 @@ test("the real 20,067 list reaches its end and comes back without a hole", async
   const app = await open("../FixtureApp.tsx", {
     network: dsmRoutes({ auth: "no-otp", total: 20067 }),
     ...VIEWPORT,
+    platform: "windows",
   });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);
@@ -86,6 +91,7 @@ test("the real 20,067 list reaches its end and comes back without a hole", async
 
   // 2017 is the oldest year: drag its segment to the top, so the release lands on
   // its first month and the list jumps to that month's first photo (19,768).
+  await app.hover("id:timeline-axis");
   const segment = app.layout("id:axis-2017");
   expect(segment).not.toBe(null);
   const up = segment === null ? 1 : Math.max(1, segment.height / 2 - 1);
@@ -103,6 +109,7 @@ test("the real 20,067 list reaches its end and comes back without a hole", async
   expect(app.count("id:tile")).toBeGreaterThan(10);
 
   // And the axis back to the newest month leaves no blank screen behind.
+  await app.hover("id:timeline-axis");
   const newest = app.layout("id:axis-2026");
   expect(newest).not.toBe(null);
   await app.drag("id:axis-2026", { y: -(newest === null ? 1 : Math.max(1, newest.height / 2 - 1)) });
@@ -116,6 +123,7 @@ test("the real 20,067 distribution builds and opens on its newest month", async 
   const app = await open("../FixtureApp.tsx", {
     network: dsmRoutes({ auth: "no-otp", total: 20067 }),
     ...VIEWPORT,
+    platform: "windows",
   });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);

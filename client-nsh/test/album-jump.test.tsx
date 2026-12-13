@@ -95,7 +95,8 @@ function routes() {
 }
 
 async function openAlbum(): Promise<App> {
-  const app = await open("../FixtureCache.tsx", { network: routes(), width: 1280, height: 860 });
+  // The axis opens on hover: a desktop host is what has a pointer.
+  const app = await open("../FixtureCache.tsx", { network: routes(), width: 1280, height: 860, platform: "windows" });
   await goAlbums(app);
   await app.waitFor(`id:album-${ALBUM.id}`, { timeout: 20_000 });
   await app.press(`id:album-${ALBUM.id}`);
@@ -188,6 +189,7 @@ test("a jump lands the month's header under the bar, up and down the album", asy
   expect(firstTile).not.toBe(null);
   expect(Math.abs((firstTile?.y ?? 0) - ((header?.y ?? 0) + (header?.height ?? 0)))).toBeLessThanOrEqual(0.5);
   expect(barMonth(app)).toBe("2024 年 3 月");
+  await app.hover("id:album-axis");
   expect(app.accessibility("id:album-axis-2024")?.selected).toBe(true);
   expect(app.accessibility("id:album-axis-2025")?.selected).toBe(false);
   // The box is empty again, so the next month is typed without a delete key.
@@ -199,6 +201,7 @@ test("a jump lands the month's header under the bar, up and down the album", asy
   await app.waitUntil(() => barMonth(app) === "2025 年 2 月", { timeout: 10_000 });
   const first = app.layout("id:album-header-0");
   expect(Math.abs((first?.y ?? 0) - bar.y)).toBeLessThanOrEqual(0.5);
+  await app.hover("id:album-axis");
   expect(app.accessibility("id:album-axis-2025")?.selected).toBe(true);
 
   // A year lists its months, Down highlights the second, Enter takes it.
@@ -222,6 +225,7 @@ test("a jump lands the month's header under the bar, up and down the album", asy
   await app.keyboard.press("enter");
   expect(await waitHeaderUnderBar(app, 3)).toBe(0);
   expect(barMonth(app)).toBe("2023 年 11 月");
+  await app.hover("id:album-axis");
   expect(app.accessibility("id:album-axis-2023")?.selected).toBe(true);
 
   await app.scroll("id:album-photos", 4000);

@@ -13,7 +13,7 @@
 import { expect, open, test, type App } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { ALBUMS, dsmRoutes, ENDPOINT, itemPage, thumbRequests } from "./fixtures/dsm";
-import { goAlbums } from "./fixtures/nav";
+import { goAlbums, openFilter } from "./fixtures/nav";
 
 /** The big thumbnails the app asked for, as unit ids. */
 function xlUnits(app: { requests: () => { url: string }[] }): number[] {
@@ -121,7 +121,7 @@ test("a filtered grid opens the tile that was pressed too", async () => {
   const app = await signIn(albumRoutes(false));
 
   // Camera 180 holds every 4th photo: its fifth tile is the library's IMG_00017.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.press("id:camera-option-180");
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 20_000 });
 

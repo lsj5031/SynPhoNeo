@@ -3,6 +3,7 @@
 // command palette, `?` the shortcut list, and +/−/0 the lightbox's zoom.
 import { expect, open, test } from "nsh/test";
 import { dsmRoutes } from "./fixtures/dsm";
+import { openFilter } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
@@ -50,7 +51,7 @@ test("arrows move the ring, Enter opens it, and Esc closes one layer at a time",
   expect(app.shows("id:photo-grid")).toBe(true);
 
   // A panel is the next layer down.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-panel", { timeout: 10_000 });
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:camera-panel"), { timeout: 10_000 });

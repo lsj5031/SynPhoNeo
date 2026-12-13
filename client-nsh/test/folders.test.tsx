@@ -13,6 +13,8 @@ async function signIn(options: Parameters<typeof dsmRoutes>[0] = {}) {
   const app = await open("../FixtureApp.tsx", {
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total, ...options }),
     ...VIEWPORT,
+    // The axis opens on hover: a desktop host is what has a pointer.
+    platform: "windows",
   });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);
@@ -103,7 +105,9 @@ test("a folder and a date range stack, and the count is their intersection", asy
   expect(app.shows("id:folder-panel")).toBe(false);
 
   // 2023 is the compact fixture's older year: 120 photos, every third in 101.
-  // A click on the axis's year stacks that year's range onto the folder.
+  // A click on the axis's year stacks that year's range onto the folder. At rest
+  // the axis shows the current year, so the pointer opens it first.
+  await app.hover("id:timeline-axis");
   await app.press("id:axis-2023");
   await app.waitUntil(() => app.texts().includes("40 / 40 张"), { timeout: 10_000 });
 

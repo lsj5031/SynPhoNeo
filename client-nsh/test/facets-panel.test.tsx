@@ -4,6 +4,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
+import { openFilter } from "./fixtures/nav";
 
 test("a saved snapshot fills the panel when the NAS's own counts fail", async () => {
   const routes = dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total });
@@ -17,7 +18,7 @@ test("a saved snapshot fills the panel when the NAS's own counts fail", async ()
   const app = await open("../FixtureFacets.tsx", { network, width: 1600, height: 1000 });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 30_000 });
 
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-panel", { timeout: 10_000 });
 
   // No count request could have supplied these numbers: they came off the disk.
@@ -26,7 +27,7 @@ test("a saved snapshot fills the panel when the NAS's own counts fail", async ()
   expect(app.texts()).toContain("Pixel 5 · 0");
 
   // The lens panel reads the same snapshot.
-  await app.press("id:lens-toggle");
+  await openFilter(app, "lens");
   await app.waitFor("id:lens-panel", { timeout: 10_000 });
   await app.waitUntil(() => app.texts().includes("RF 24-70mm · 60"), { timeout: 10_000 });
   expect(app.texts()).toContain("XF 23mm · 40");
@@ -40,7 +41,7 @@ test("the search box and the order live in the panel, and the chosen one stays p
   });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 30_000 });
 
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
 
   // By name: EOS R6 first.
@@ -49,14 +50,14 @@ test("the search box and the order live in the panel, and the chosen one stays p
   await app.waitUntil(() => app.texts().some((text) => text.includes("60 / 60 张")), { timeout: 15_000 });
 
   // Chosen: pinned above the list, still there, and one press on its chip clears it.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:facet-picked", { timeout: 10_000 });
   expect(app.shows("id:camera-option-180")).toBe(true);
   await app.press("id:chip-camera");
   await app.waitUntil(() => app.texts().some((text) => text.includes("120 / 240 张")), { timeout: 15_000 });
 
   // The search box narrows the list: only the Pixel matches, the others go.
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
   await app.type("id:facet-search", "pixel");
   await app.waitUntil(() => app.shows("id:camera-option-179"), { timeout: 10_000 });

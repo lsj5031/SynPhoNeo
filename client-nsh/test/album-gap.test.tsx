@@ -113,7 +113,8 @@ function routes() {
 }
 
 async function openAlbum(items = ITEMS, album = ALBUM): Promise<App> {
-  const app = await open("../FixtureCache.tsx", { network: routesFor(items, album), width: 1280, height: 860 });
+  // The axis opens on hover: a desktop host is what has a pointer.
+  const app = await open("../FixtureCache.tsx", { network: routesFor(items, album), width: 1280, height: 860, platform: "windows" });
   await goAlbums(app);
   await app.waitFor(`id:album-${album.id}`, { timeout: 20_000 });
   await app.press(`id:album-${album.id}`);
@@ -220,6 +221,7 @@ test("Enter takes the nearest month and lands on its header", async () => {
   await app.keyboard.press("enter");
   expect(await headerGap(app, 1)).toBe(0);
   expect(barMonth(app)).toBe("2025 年 1 月");
+  await app.hover("id:album-axis");
   expect(app.accessibility("id:album-axis-2025")?.selected).toBe(true);
 
   // From January: 2025-4 lands on May, the album's first month, at the top.
@@ -237,6 +239,7 @@ test("Enter takes the nearest month and lands on its header", async () => {
   await app.keyboard.press("enter");
   expect(await headerGap(app, 2)).toBe(0);
   expect(barMonth(app)).toBe("2024 年 7 月");
+  await app.hover("id:album-axis");
   expect(app.accessibility("id:album-axis-2024")?.selected).toBe(true);
 
   // Past the end lands on the newest month, and the scroll clamps at the top.

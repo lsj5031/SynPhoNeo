@@ -5,6 +5,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes } from "./fixtures/dsm";
+import { openFilter } from "./fixtures/nav";
 
 const VIEWPORT = { width: 2200, height: 1300 };
 const PASSWORD = "fixture-password";
@@ -49,7 +50,7 @@ test("the real library's 63 videos are videos, its 20,004 photos are photos", as
   const app = await signIn({ videos: 63 }, undefined, 20_067);
   await app.waitUntil(() => app.texts().some((text) => text.includes("20,067 张")), { timeout: 30_000 });
 
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.waitFor("id:type-option-1", { timeout: 10_000 });
   await app.press("id:type-option-1");
   await app.waitUntil(() => app.texts().includes("63 / 63 张"), { timeout: 30_000 });
@@ -65,7 +66,7 @@ test("the real library's 63 videos are videos, its 20,004 photos are photos", as
   expect(bodies(app, "list_with_filter").at(-1)?.get("item_type")).toBe("[1]");
 
   // The other half of the type facet: every photo, and none of them badged.
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.waitFor("id:type-option-0", { timeout: 10_000 });
   await app.press("id:type-option-0");
   await app.waitUntil(() => app.texts().some((text) => text.includes("120 / 20,004 张")), { timeout: 30_000 });
@@ -78,7 +79,7 @@ test("a video tile carries its length, a photo tile none", async () => {
   const app = await signIn();
   await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 20_000 });
 
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.waitFor("id:type-option-1", { timeout: 10_000 });
   await app.press("id:type-option-1");
   await app.waitUntil(() => app.texts().includes("20 / 20 张"), { timeout: 20_000 });
@@ -90,7 +91,7 @@ test("a video tile carries its length, a photo tile none", async () => {
   expect(app.texts()).toContain("0:10");
 
   // Photos have no badge at all.
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.waitFor("id:type-option-0", { timeout: 10_000 });
   await app.press("id:type-option-0");
   await app.waitUntil(() => app.texts().some((text) => text.includes("120 / 220 张")), { timeout: 20_000 });
@@ -100,7 +101,7 @@ test("a video tile carries its length, a photo tile none", async () => {
 
 test("the lightbox plays a video in the platform's own player", async () => {
   const app = await signIn();
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.waitFor("id:type-option-1", { timeout: 10_000 });
   await app.press("id:type-option-1");
   await app.waitUntil(() => app.texts().includes("20 / 20 张"), { timeout: 20_000 });
@@ -141,7 +142,7 @@ test("the lightbox plays a video in the platform's own player", async () => {
 
 test("a video's original opens in the system's player rather than being downloaded", async () => {
   const app = await signIn();
-  await app.press("id:type-toggle");
+  await openFilter(app, "type");
   await app.waitFor("id:type-option-1", { timeout: 10_000 });
   await app.press("id:type-option-1");
   await app.waitUntil(() => app.texts().includes("20 / 20 张"), { timeout: 20_000 });

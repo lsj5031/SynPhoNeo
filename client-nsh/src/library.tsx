@@ -134,8 +134,6 @@ import type { MonthBucket } from "./synology";
 
 const PAD = 16;
 const GAP = 8;
-/** The filter line's height: one thin row that holds the chips and never grows. */
-const FILTER_LINE = 38;
 const MAX_COLUMNS = 10;
 /** The year axis's width: the album grid gives it up before it lays out its tiles. */
 const AXIS_WIDTH = 56;
@@ -488,8 +486,14 @@ export function Library(props: {
   const monthOpen = signal(false);
   /** The search box has the keyboard: `/` goes there, and the field says so. */
   const searchFocused = signal(false);
-  /** The filter bar's height, so a panel opens right under it without taking layout. */
-  const barHeight = signal(0);
+  /** The search box is open: a magnifier until a press or Ctrl+F opens it. */
+  const searchOpen = signal(false);
+  /** Bumped to put the keyboard in the search box when it opens. */
+  const searchWanted = signal(0);
+  /** The 筛选 menu: the choices the old filter row held, behind one entry. */
+  const filterMenuOpen = signal(false);
+  /** The year axis is expanded while the grid scrolls; it folds back afterwards. */
+  const axisActive = signal(false);
   /** The toolbar's own width: the row folds what does not fit, it never clips it. */
   const toolbarWidth = signal(0);
   /** Below this the row keeps only its primary actions (jump, sort, refresh) and 更多. */
@@ -700,6 +704,9 @@ export function Library(props: {
     return list;
   });
 
+  /** The album list: it has no months to jump to, and the back arrow names its parent. */
+  const albumChooser = computed(() => place().kind === "albums" && albumOpen() === null);
+
   /** Where the user is, in one line: the crumbs, the date range, joined by `›`. */
   const pathText = computed(() => {
     const parts = placeCrumbs().map((crumb) => crumb.label);
@@ -789,6 +796,12 @@ export function Library(props: {
     pathOpen.set(false);
     pathQuery.set("");
     pathIndex.set(0);
+  }
+
+  /** The search box: a magnifier until a press or Ctrl+F opens it. */
+  function openSearch() {
+    searchOpen.set(true);
+    searchWanted.update((count) => count + 1);
   }
 
   function togglePath() {
@@ -1119,7 +1132,18 @@ export function Library(props: {
     if (section !== undefined) sticky.set(section.label);
   }
 
+  /** The year axis expands while the grid moves, then folds back to its line. */
+  let axisTimer: ReturnType<typeof setTimeout> | undefined;
+  function touchAxis() {
+    axisActive.set(true);
+    if (axisTimer !== undefined) clearTimeout(axisTimer);
+    axisTimer = setTimeout(() => axisActive.set(false), 800);
+  }
+
   function onScroll(event: { offset: { y: number }; size: { height: number } }) {
+    // The first measurement is not a scroll: it would flash the whole axis open at
+    // launch. Only a moved grid expands it.
+    if (event.offset.y !== scrollY()) touchAxis();
     const all = rows();
     if (all.length === 0) return;
     if (event.size.height > 0 && event.size.height !== viewHeight()) viewHeight.set(event.size.height);
@@ -2832,6 +2856,7 @@ export function Library(props: {
    * both — the same maths the timeline uses.
    */
   function onAlbumScroll(event: { offset: { y: number }; size: { height: number } }) {
+    if (event.offset.y !== albumScrollY()) touchAxis();
     if (event.size.height > 0 && event.size.height !== albumViewHeight()) albumViewHeight.set(event.size.height);
     albumScrollY.set(event.offset.y);
     const all = albumRows();
@@ -3119,7 +3144,7 @@ export function Library(props: {
         end: () => selectIndex(total() - 1),
         pageup: () => moveSelection(0, -rowsPerScreen()),
         pagedown: () => moveSelection(0, rowsPerScreen()),
-        "/": () => keywordInput?.focus(),
+        "/": () => openSearch(),
         // The month box and the refresh sit on a key of their own: every step of the
         // way in — jump, open, retry — is one key from the grid (rule 4).
         m: () => monthInput?.focus(),
@@ -3136,8 +3161,9 @@ export function Library(props: {
     keymap.bind(
       {
         escape: () => {
-          // The toolbar's menu hangs over the grid: Esc takes it first of all.
+          // The toolbar's menus hang over the grid: Esc takes them first of all.
           if (moreOpen()) return moreOpen.set(false);
+          if (filterMenuOpen()) return filterMenuOpen.set(false);
           // An open month list is the nearest thing: Esc puts it away, box emptied.
           if (monthOpen()) return closeMonth();
           // The path's list hangs over the grid: Esc takes it first of all.
@@ -3153,6 +3179,7 @@ export function Library(props: {
           if (panel() !== "none") return panel.set("none");
         },
         "mod+k": () => paletteOpen.set(!paletteOpen()),
+        "mod+f": () => openSearch(),
         "mod+l": () => togglePath(),
         "shift+/": () => helpOpen.set(!helpOpen()),
       },
@@ -3195,6 +3222,12 @@ export function Library(props: {
     pathSearchRef?.focus();
   });
 
+  // Ctrl+F (or the magnifier) opens the search box and puts the keyboard in it.
+  effect(() => {
+    searchWanted();
+    if (searchOpen()) keywordInput?.focus();
+  });
+
   return (
     <View class="flex-1 bg-background">
       <View
@@ -3214,6 +3247,9 @@ export function Library(props: {
             <If when={canGoUp()}>
               <IconButton testID="path-up" label="上一级" icon={ChevronLeft} tone="muted" onPress={() => goUp()} />
             </If>
+            {/* In the album list the breadcrumb is the back arrow: the list itself is
+                the place, and its chevron opened the same list it came from. */}
+            <If when={!albumChooser()}>
             {/* A name too long for the room is cut in the middle, and the whole path
                 is on the tooltip, so no album name is ever out of reach. */}
             <View
@@ -3245,6 +3281,7 @@ export function Library(props: {
               <IconButton testID="path-date-clear" label="取消日期范围" icon={X} tone="muted" onPress={() => clearDate()} />
             </If>
             <IconButton testID="path-open" label="地点 (Ctrl+L)" icon={ChevronDown} tone="muted" onPress={() => togglePath()} />
+            </If>
           </View>
 
           {/* One list, under the path: the library, the albums, the folder tree. */}
@@ -3333,7 +3370,9 @@ export function Library(props: {
             {countLabel()}
           </Text>
         </If>
-        {/* The search takes the free width; an album has no search, so it is not drawn. */}
+        {/* A magnifier until a press or Ctrl+F opens the search; an album has none. */}
+        <If when={place().kind !== "albums"}>
+        <If when={searchOpen() || searchFocused() || keywordDraft() !== ""}>
         <View
           testID={searchFocused() ? "search-focused" : "search-field"}
           style={{
@@ -3341,7 +3380,6 @@ export function Library(props: {
             // The path gives up its width first: a search box too narrow to read is no
             // search box at all.
             minWidth: tight() ? 100 : 132,
-            display: place().kind === "albums" ? "none" : "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
@@ -3350,12 +3388,16 @@ export function Library(props: {
             borderWidth: 1,
             borderColor: searchFocused() ? colors.ring : "transparent",
           }}
-        >
+                  >
             <Glyph icon={Search} tone="muted" />
             <Input
               testID="keyword-input"
               onFocus={() => searchFocused.set(true)}
-              onBlur={() => searchFocused.set(false)}
+              onBlur={() => {
+                searchFocused.set(false);
+                // An empty box folds back into the magnifier; a word stays in view.
+                if (keywordDraft() === "") searchOpen.set(false);
+              }}
               ref={(node) => {
                 keywordInput = node;
               }}
@@ -3369,9 +3411,99 @@ export function Library(props: {
               style={{ flex: 1, width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
             />
           </View>
+        </If>
+        <If when={!(searchOpen() || searchFocused() || keywordDraft() !== "")}>
+          <IconButton testID="search-open" label="搜索 (Ctrl+F)" icon={Search} tone="muted" onPress={openSearch} />
+        </If>
+        </If>
+        {/* One entry for the narrowing choices the filter row used to hold. An album's
+            list takes no filter on this DSM (docs/api-probe.md §15). */}
+        <If when={place().kind !== "albums"}>
+        <View style={{ position: "relative" }}>
+          <Button
+            testID="filter-open"
+            size="sm"
+            variant={
+              filter().cameraId !== undefined ||
+              filter().lensId !== undefined ||
+              filter().itemType !== undefined ||
+              filter().tagIds.length > 0
+                ? "default"
+                : "secondary"
+            }
+            onPress={() => filterMenuOpen.update((open) => !open)}
+          >
+            筛选
+          </Button>
+          <If when={filterMenuOpen()}>
+            <View
+              testID="filter-menu"
+              class="bg-background border border-border"
+              style={{
+                position: "absolute",
+                top: "100%",
+                left: 0,
+                marginTop: 4,
+                width: 160,
+                zIndex: 46,
+                borderWidth: 1,
+                borderRadius: 8,
+                padding: 4,
+                gap: 1,
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+              }}
+            >
+              {[
+                { id: "filter-menu-camera", label: "相机", open: () => panel.set("camera") },
+                { id: "filter-menu-lens", label: "镜头", open: () => panel.set("lens") },
+                { id: "filter-menu-type", label: "类型", open: () => panel.set("type") },
+                ...(tags().length > 0 ? [{ id: "filter-menu-tags", label: "标签", open: () => panel.set("tags") }] : []),
+              ].map((row) => (
+                <Pressable
+                  testID={row.id}
+                  label={row.label}
+                  onPress={() => {
+                    filterMenuOpen.set(false);
+                    row.open();
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}
+                >
+                  <Text class="text-foreground" style={type("body")}>
+                    {row.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </If>
+        </View>
+        <If when={chips().length > 0}>
+          <View
+            testID="filter-chips"
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, overflow: "hidden" }}
+          >
+            {chips().map((chip) => (
+              <Button
+                testID={chip.key === "folder" ? "folder-chip" : `chip-${chip.key}`}
+                size="sm"
+                variant="secondary"
+                onPress={chip.clear}
+              >
+                {chip.label} ×
+              </Button>
+            ))}
+          </View>
+        </If>
+        <If when={hasConditions(filter())}>
+          <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
+            清空
+          </Button>
+        </If>
+        </If>
         {/* A month jump reads pages forward in date order: under any other order it
-            cannot work, so it is not offered (rule 2). */}
-        <If when={byDate(currentSort())}>
+            cannot work, so it is not offered (rule 2). The album list has no months,
+            so it has no box either. */}
+        <If when={byDate(currentSort()) && !albumChooser()}>
         {/* Its key is on the control, as the path's and the close button's are. */}
         <View
           style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
@@ -3484,16 +3616,6 @@ export function Library(props: {
           </View>
         </View>
         </If>
-        {/* One press opens the four orders the NAS honours; one press picks. */}
-        <IconButton
-          testID="sort-open"
-          label={`排序：${sortLabel(currentSort())}`}
-          icon={SortIcon}
-          pressed={sortMenuOpen()}
-          active={sortMenuOpen()}
-          tone="muted"
-          onPress={() => sortMenuOpen.update((open) => !open)}
-        />
         <If when={!compact()}>
         <View style={{ flexDirection: "row", gap: 2 }}>
           <IconButton
@@ -3528,20 +3650,6 @@ export function Library(props: {
             {compact() ? "账号" : "切换账号"}
           </Button>
         </If>
-        <View
-          tooltip={
-            <Tooltip
-              class="bg-foreground"
-              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
-            >
-              <Text style={{ color: colors.background, fontSize: 12 }}>刷新 (R)</Text>
-            </Tooltip>
-          }
-        >
-          <Button testID="refresh" size="sm" variant="secondary" busy={refreshing()} onPress={() => void refreshNow()}>
-            {refreshing() ? "刷新中…" : "刷新"}
-          </Button>
-        </View>
         <If when={!compact()}>
         <IconButton
           testID="command-open"
@@ -3566,18 +3674,17 @@ export function Library(props: {
           onPress={() => settingsOpen.set(true)}
         />
         </If>
-        {/* The row never clips a control: what does not fit folds into this menu, and
-            every row in it is also a command (Ctrl+K), so the keyboard reaches it too. */}
-        <If when={compact()}>
-          <IconButton
-            testID="toolbar-more"
-            label="更多工具"
-            icon={MoreIcon}
-            pressed={moreOpen()}
-            active={moreOpen()}
-            tone="muted"
-            onPress={() => moreOpen.update((open) => !open)}
-          />
+        {/* One ··· for the row's secondary actions: sort and refresh live here at every
+            width, and what does not fit folds in beside them. */}
+        <IconButton
+          testID="toolbar-more"
+          label="更多工具"
+          icon={MoreIcon}
+          pressed={moreOpen()}
+          active={moreOpen()}
+          tone="muted"
+          onPress={() => moreOpen.update((open) => !open)}
+        />
           <If when={moreOpen()}>
             <View
               testID="toolbar-more-menu"
@@ -3598,16 +3705,22 @@ export function Library(props: {
               }}
             >
               {[
-                { id: "more-density-small", label: "缩略图：小", run: () => setDensity("small") },
-                { id: "more-density-medium", label: "缩略图：中", run: () => setDensity("medium") },
-                { id: "more-density-large", label: "缩略图：大", run: () => setDensity("large") },
-                { id: "more-folder", label: "文件夹 (F)", run: () => toggleFolderPanel() },
-                ...(props.onSwitchAccount !== undefined && tight()
-                  ? [{ id: "more-switch", label: "切换账号", run: () => props.onSwitchAccount?.() }]
+                { id: "more-sort", label: "排序", run: () => sortMenuOpen.set(true) },
+                { id: "more-refresh", label: "刷新 (R)", run: () => void refreshNow() },
+                ...(compact()
+                  ? [
+                      { id: "more-density-small", label: "缩略图：小", run: () => setDensity("small") },
+                      { id: "more-density-medium", label: "缩略图：中", run: () => setDensity("medium") },
+                      { id: "more-density-large", label: "缩略图：大", run: () => setDensity("large") },
+                      { id: "more-folder", label: "文件夹 (F)", run: () => toggleFolderPanel() },
+                      ...(props.onSwitchAccount !== undefined && tight()
+                        ? [{ id: "more-switch", label: "切换账号", run: () => props.onSwitchAccount?.() }]
+                        : []),
+                      { id: "more-palette", label: "命令面板 (Ctrl+K)", run: () => paletteOpen.set(true) },
+                      { id: "more-help", label: "快捷键 (?)", run: () => helpOpen.set(true) },
+                      { id: "more-settings", label: "设置", run: () => settingsOpen.set(true) },
+                    ]
                   : []),
-                { id: "more-palette", label: "命令面板 (Ctrl+K)", run: () => paletteOpen.set(true) },
-                { id: "more-help", label: "快捷键 (?)", run: () => helpOpen.set(true) },
-                { id: "more-settings", label: "设置", run: () => settingsOpen.set(true) },
               ].map((row) => (
                 <Pressable
                   testID={row.id}
@@ -3625,7 +3738,6 @@ export function Library(props: {
               ))}
             </View>
           </If>
-        </If>
       </View>
 
       {/* The connection this window is on, on a line of its own under the bar: scheme
@@ -3670,96 +3782,14 @@ export function Library(props: {
         </View>
       </If>
 
-      {/* The bar and the panels sit in one relative box: a panel opens over the grid
-          instead of pushing it down, so nothing under the pointer moves (rule 3). */}
-      <View
-        style={{ position: "relative", zIndex: 30 }}
-        onLayout={(event) => {
-          const height = event.bounds.size.height;
-          if (height > 0 && height !== barHeight()) barHeight.set(height);
-        }}
-      >
-      {/* The 筛选, one thin line: the tools on the left, the active conditions beside
-          them, 清空 on the right. It never wraps, so a chip cannot make it taller. An
-          album's list takes no filter on this DSM (docs/api-probe.md §15). */}
-      <If when={place().kind !== "albums"}>
-      <View
-        testID="filter-bar"
-        class="border-b border-border"
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
-          height: FILTER_LINE,
-          paddingHorizontal: PAD,
-          overflow: "hidden",
-        }}
-      >
-        <Button
-          testID="camera-toggle"
-          size="sm"
-          variant={filter().cameraId !== undefined ? "default" : "secondary"}
-          onPress={() => panel.set(panel() === "camera" ? "none" : "camera")}
-        >
-          相机
-        </Button>
-        <Button
-          testID="lens-toggle"
-          size="sm"
-          variant={filter().lensId !== undefined ? "default" : "secondary"}
-          onPress={() => panel.set(panel() === "lens" ? "none" : "lens")}
-        >
-          镜头
-        </Button>
-        <Button
-          testID="type-toggle"
-          size="sm"
-          variant={filter().itemType !== undefined ? "default" : "secondary"}
-          onPress={() => panel.set(panel() === "type" ? "none" : "type")}
-        >
-          类型
-        </Button>
-        <If when={tags().length > 0}>
-          <Button
-            testID="tag-toggle"
-            size="sm"
-            variant="secondary"
-            onPress={() => panel.set(panel() === "tags" ? "none" : "tags")}
-          >
-            {filter().tagIds.length > 0 ? `标签 (${filter().tagIds.length})` : "标签"}
-          </Button>
-        </If>
-        <If when={chips().length > 0}>
-          <View
-            testID="filter-chips"
-            style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, overflow: "hidden" }}
-          >
-            {chips().map((chip) => (
-              <Button
-                testID={chip.key === "folder" ? "folder-chip" : `chip-${chip.key}`}
-                size="sm"
-                variant="secondary"
-                onPress={chip.clear}
-              >
-                {chip.label} ×
-              </Button>
-            ))}
-          </View>
-        </If>
-        <View style={{ flex: 1 }} />
-        <If when={hasConditions(filter())}>
-          <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
-            清空
-          </Button>
-        </If>
-      </View>
-      </If>
-
+      {/* The panels hang under the connection line, over the grid: opening one moves
+          nothing under the pointer (rule 3). The row they used to sit under is gone. */}
+      <View style={{ position: "relative", zIndex: 30 }}>
       {/* Absolute, so opening a panel moves nothing (rule 3): it hangs under the bar
           and covers the top of the grid instead of pushing it. It carries no border: with
           no panel open it has no size, and a border would still draw a 1 px line. */}
       <View
-        style={{ position: "absolute", top: barHeight(), left: 0, right: 0, zIndex: 40 }}
+        style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 40 }}
         class="bg-background"
       >
       <If when={panel() === "camera" || panel() === "lens" || panel() === "type"}>
@@ -4466,6 +4496,7 @@ export function Library(props: {
             spans={albumSpans()}
             current={albumCurrentYear()}
             preview={albumAxisPreview()}
+            active={axisActive()}
             onPreview={(ratio) => previewAlbumRatio(ratio)}
             onRelease={(moved) => {
               albumAxisPreview.set("");
@@ -4482,6 +4513,7 @@ export function Library(props: {
             spans={spans()}
             current={currentYear()}
             preview={axisPreview()}
+            active={axisActive()}
             onPreview={(ratio) => previewRatio(ratio)}
             onRelease={(moved) => {
               // A drag jumps down the axis; a press that did not move is the year's own.

@@ -4,6 +4,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes } from "./fixtures/dsm";
+import { openFilter } from "./fixtures/nav";
 import { monthChoices, parseMonthText } from "../src/jump";
 
 const VIEWPORT = { width: 1280, height: 860 };
@@ -12,6 +13,8 @@ async function facetsApp() {
   const app = await open("../FixtureFacets.tsx", {
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
+    // The axis opens on hover: a desktop host is what has a pointer.
+    platform: "windows",
   });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
   return app;
@@ -118,6 +121,7 @@ test("a jump puts the month's header under the sticky bar, in one frame", async 
   const firstTile = app.layout("label:IMG_00121.jpg");
   expect(firstTile).not.toBe(null);
   expect(Math.abs((firstTile?.y ?? 0) - ((header?.y ?? 0) + (header?.height ?? 0)))).toBeLessThanOrEqual(0.5);
+  await app.hover("id:timeline-axis");
   expect(app.accessibility("id:axis-2023")?.selected).toBe(true);
 });
 
@@ -125,7 +129,7 @@ test("one line says which subset is on screen: the chip, not a second title", as
   const app = await facetsApp();
   await app.waitUntil(() => app.texts().some((text) => text.includes("全部照片")), { timeout: 10_000 });
 
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
   await app.press("id:camera-option-180");
 

@@ -124,7 +124,9 @@ async function openAlbum(app: App): Promise<void> {
 }
 
 async function pick(app: App, option: string): Promise<void> {
-  await app.press("id:sort-open");
+  await app.press("id:toolbar-more");
+  await app.waitFor("id:more-sort", { timeout: 5000 });
+  await app.press("id:more-sort");
   await app.waitFor("id:sort-menu", { timeout: 5000 });
   await app.press(`id:sort-option-${option}`);
   await app.waitUntil(() => !app.shows("id:sort-menu"), { timeout: 5000 });

@@ -3,6 +3,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes } from "./fixtures/dsm";
+import { openFilter } from "./fixtures/nav";
 
 const VIEWPORT = { width: 1280, height: 860 };
 
@@ -13,7 +14,7 @@ test("清空筛选 says what it did and 撤销 brings the camera back", async ()
   });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
 
-  await app.press("id:camera-toggle");
+  await openFilter(app, "camera");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
   await app.press("id:camera-option-180");
   await app.waitUntil(() => app.texts().some((text) => text.includes("60 / 60 张")), { timeout: 15_000 });
