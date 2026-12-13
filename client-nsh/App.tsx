@@ -1,5 +1,5 @@
 import { effect, mount, signal, Text, View } from "nsh";
-import { currentWindow, Window, windowState } from "nsh/desktop";
+import { Window } from "nsh/desktop";
 import { Input } from "nsh/base";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,30 +21,6 @@ const PAD = 16;
 const GAP = 8;
 
 function App() {
-  /**
-   * The Windows host reports the window and the screen in device pixels while it draws
-   * at the display's scale (2 on a 200% screen). A saved placement of 1849 units then
-   * draws 3698 pixels, and half the window hangs off the screen — a right-hand year axis
-   * included. Fit the window to the screen in the units the drawing uses, once.
-   */
-  let fitted = false;
-  effect(() => {
-    if (fitted) return;
-    const state = windowState();
-    const display = state?.display;
-    if (!state || !display) return;
-    fitted = true;
-    const scale = state.scaleFactor > 0 ? state.scaleFactor : 1;
-    const room = display.visibleBounds;
-    const width = Math.min(state.bounds.size.width, Math.floor(room.size.width / scale));
-    const height = Math.min(state.bounds.size.height, Math.floor(room.size.height / scale));
-    if (width >= state.bounds.size.width - 1 && height >= state.bounds.size.height - 1) return;
-    console.log(`[window] fitting ${state.bounds.size.width}x${state.bounds.size.height} to ${width}x${height} at scale ${scale}`);
-    currentWindow()?.setBounds({
-      origin: { x: room.origin.x, y: room.origin.y },
-      size: { width, height },
-    });
-  });
   const config = signal<NasConfig | null>(null);
   const status = signal<"booting" | "setup" | "ready" | "error">("booting");
   const errorText = signal("");

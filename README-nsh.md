@@ -13,7 +13,7 @@
 
 | 验证项 | 结果 |
 | --- | --- |
-| NSH 能装在这台 Windows 上 | ✅ 机器上原本是 0.6.1，`nsh update` 升到 0.8.1（仓库当前最新稳定版） |
+| NSH 能装在这台 Windows 上 | ✅ 机器上原本是 0.6.1，`nsh update` 升到 0.8.1（当时的最新稳定版；现在是 0.9.0） |
 | 能起一个真实窗口 | ✅ `nsh run client-nsh` 打开原生窗口（进程 `nsh-windows-host.exe`，标题 SynPhoNeo），不是 WebView、不是 Electron |
 | 能加载 shadcn-nsh 组件 | ✅ `npx shadcn-nsh@0.16.1 init/add` 把源码拷进项目，`Button` / `Card` / `Skeleton` 在窗口里正常渲染 |
 
@@ -24,8 +24,9 @@
 2. **shadcn-nsh 需要新 NSH**：0.13/0.16 的组件用了 `nsh/base` 的 `busy`、`expanded`
    等属性，0.6.1 的类型没有，`nsh check` 直接报一串错。升到 0.8.1 + shadcn-nsh 0.16.1
    后类型全过。shadcn-nsh 0.16.x 官方要求就是 NSH v0.8.1。
-3. **`nsh update` 报 Access denied**：运行中的 `nsh.exe` / `nsh-windows-host.exe` 锁着
-   自己的二进制。先关掉 `nsh run`，再 `nsh update`。
+3. **升级 NSH 报 Access denied**：运行中的 `nsh.exe` / `nsh-windows-host.exe` 锁着
+   自己的二进制。先关掉 `nsh run`，再升级。0.9.0 起升级自己的命令是 `nsh upgrade`；
+   `nsh update` 改为只更新应用在 `nsh.lock` 里的依赖（和 `cargo update` 一样）。
 4. **NSH 的 `fileURLToPath` 在 Windows 上留了前导斜杠**（`/D:/...`），`fs` 打不开。
    `src/config.ts` 里自己做了转换。
 
@@ -33,7 +34,7 @@
 
 ## 跑起来
 
-前置：`nsh` 0.8.1 在 PATH 上（`nsh --version`）。
+前置：`nsh` 0.9.0 在 PATH 上（`nsh --version`）。
 
 ```bash
 cd client-nsh
