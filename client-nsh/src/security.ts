@@ -26,6 +26,15 @@ const IMPLIED_HTTP_PORT = 80;
 export const PLAINTEXT_WARNING =
   "这个地址用 http://，DSM 密码会以明文在网络上传输，同一网络里的人可以读到。";
 
+/**
+ * What a certificate the system will not accept means: the senders cannot check that
+ * the machine is this NAS, and this client cannot skip the check, so https cannot
+ * connect. The way on is an http:// address, which carries the password in the clear;
+ * the login page says so and offers no button that looks like a way past it.
+ */
+export const CERTIFICATE_CONSEQUENCE =
+  "https:// 用不了，这个应用不能跳过证书检查。要连这台 NAS 只能用 http:// 地址，那时 DSM 密码会以明文在网络上传输。";
+
 /** One address, read as the app will use it: scheme, host, and the port that results. */
 export interface Connection {
   /** The address as stored, without a trailing slash. */

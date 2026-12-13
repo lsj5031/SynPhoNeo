@@ -3,6 +3,7 @@
 // owns) or the password (refused, blocked IP). None of them is a dead end: the form
 // keeps what was typed and the next press goes out again.
 import { expect, open, test } from "nsh/test";
+import { CERTIFICATE_CONSEQUENCE } from "../src/security";
 import { dsmRoutes, ENDPOINT, loginRequests } from "./fixtures/dsm";
 
 const VIEWPORT = { width: 1280, height: 860 };
@@ -47,27 +48,43 @@ test("a host with nothing behind it says so under the address, and the form stay
   expect(app.shows("id:password-submit")).toBe(true);
 });
 
-test("a certificate the system does not trust names its reason, and https is the way on", async () => {
+test("a certificate the system does not trust says why, and offers no way past it", async () => {
+  // An https address, answered the way the transport refuses an untrusted certificate.
   const app = await open("../FixtureLogin.tsx", {
-    network: failing("tls handshake failed: certificate signed by unknown authority"),
+    network: {
+      ...dsmRoutes({ auth: "no-otp" }),
+      ["POST https://127.0.0.1:5099/webapi/entry.cgi*"]: () => ({
+        error: "tls handshake failed: certificate signed by unknown authority",
+      }),
+    },
     ...VIEWPORT,
   });
 
-  await submit(app);
+  await app.waitFor("id:login-url", { timeout: 20_000 });
+  await app.clear("id:login-url");
+  await app.type("id:login-url", "https://127.0.0.1:5099");
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
   await app.waitFor("id:login-address-error", { timeout: 20_000 });
-  expect(app.texts().some((text) => text.includes("证书不受信任"))).toBe(true);
+
   // The reason, not just the fact.
+  expect(app.texts().some((text) => text.includes("证书不受信任"))).toBe(true);
   expect(app.texts().some((text) => text.includes("签发者不被系统认识"))).toBe(true);
-  // The app never answers a certificate with a downgrade to http://.
+  // And what it means for the password, in plain words: https cannot be used, so the
+  // only way on is an http address, where the password travels in the clear.
+  expect(app.texts().some((text) => text.includes(CERTIFICATE_CONSEQUENCE))).toBe(true);
+
+  // No way past the check: no continue, no trust-this-host, and no nudge to http://.
+  expect(app.shows("id:certificate-continue")).toBe(false);
+  expect(app.shows("id:plaintext-continue")).toBe(false);
+  expect(app.shows("id:plaintext-warning")).toBe(false);
   expect(app.texts().every((text) => !text.includes("改用 http"))).toBe(true);
 
-  // The primary way on is this one machine's certificate, over the same address: the
-  // same login is tried again.
-  expect(app.shows("id:certificate-continue")).toBe(true);
-  await app.press("id:certificate-continue");
-  await app.waitUntil(() => logins(app).length === 2, { timeout: 10_000 });
-  // That choice is remembered for this host, so the offer is not made again.
-  await app.waitUntil(() => !app.shows("id:certificate-continue"), { timeout: 10_000 });
+  // The address stays what was typed, the scheme line keeps saying https, and the
+  // password is still there for the next press.
+  expect(app.value("id:login-url")).toBe("https://127.0.0.1:5099");
+  expect(app.texts()).toContain("https://127.0.0.1:5099 · 加密连接");
+  expect(app.value("id:password-input")).toBe(PASSWORD);
 });
 
 test("a port answered by something else says it is not DSM", async () => {

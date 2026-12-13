@@ -284,7 +284,9 @@ sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monos
   `theme.json` 里有 `cssVars`，Windows 后端会忽略它们并打这条警告。不影响显示——颜色由
   shadcn-nsh 自己的主题层（`lib/ui`）解析，不是走 cssVars。
 - **HTTPS 自签名证书**：NSH 的 `fetch` 没有“忽略证书”的开关。要么 NAS 走 `http://`，
-  要么给 NAS 装一张本机信任的证书，否则请求会失败。
+  要么给 NAS 装一张本机信任的证书，否则请求会失败。登录页因此**不提供**「继续」或「改用 http」的动作：
+  证书不受信任时只写原因与后果（`CERTIFICATE_CONSEQUENCE`）；要用明文连接，得自己把地址写成 `http://`，
+  那时才出现明文警告与一次确认。
 - **热重载 + `capabilities.windows.max`**：改成 1 之后，热重载时旧窗口还占着名额，
   会看到 “windows are open already: the window does not open”。关掉重开即可。
 - **图片缓存看 NAS 的响应头**：DSM 的缩略图响应没有 `Cache-Control` / `Last-Modified`，

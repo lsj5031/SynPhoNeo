@@ -104,6 +104,29 @@ test("an address typed in full signs in, and the pair is kept for the next start
   );
 });
 
+test("a host typed on its own is shown as https, and a plaintext port is shown as http", async () => {
+  const app = await open("../FixtureLogin.tsx", {
+    network: dsmRoutes({ auth: "no-otp" }),
+    ...VIEWPORT,
+  });
+
+  await app.waitFor("id:login-url", { timeout: 20_000 });
+  // A bare host is https on DSM's secure port, and the line under the field says so
+  // before anything is sent.
+  await app.clear("id:login-url");
+  await app.type("id:login-url", "nas.local");
+  expect(app.texts()).toContain("https://nas.local:5001 · 加密连接");
+
+  // A plaintext port is the one way to http from a typed address, and the line names
+  // it, with the warning and its one confirmation beside it.
+  await app.clear("id:login-url");
+  await app.type("id:login-url", "nas.local:5000");
+  expect(app.texts()).toContain("http://nas.local:5000 · 明文连接，密码不加密");
+  expect(app.shows("id:plaintext-warning")).toBe(true);
+  expect(app.shows("id:plaintext-continue")).toBe(true);
+  expect(app.shows("id:plaintext-upgrade")).toBe(true);
+});
+
 test("Enter in the password field signs in, with no press on the button", async () => {
   const app = await open("../FixtureLogin.tsx", {
     network: dsmRoutes({ auth: "no-otp" }),

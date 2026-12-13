@@ -39,12 +39,6 @@ export interface NasConfig {
    * by the app when the user says yes; a password never goes here.
    */
   plaintextHosts?: string[];
-  /**
-   * Hosts whose certificate the user chose to keep using (「继续安全登录」), as
-   * `host:port`. Separate from `plaintextHosts`: trusting a certificate never allows a
-   * plaintext send, and an http:// address never trusts a certificate.
-   */
-  trustedHosts?: string[];
 }
 
 /**
@@ -146,7 +140,6 @@ export function parseConfig(raw: string): NasConfig {
     keepAliveMinutes,
     recentAccounts: parseRecents(source.recentAccounts),
     plaintextHosts: parseHosts(source.plaintextHosts),
-    trustedHosts: parseHosts(source.trustedHosts),
   };
 }
 
@@ -162,19 +155,12 @@ export function configText(config: NasConfig): string {
   if (config.plaintextHosts !== undefined && config.plaintextHosts.length > 0) {
     out.plaintextHosts = config.plaintextHosts;
   }
-  if (config.trustedHosts !== undefined && config.trustedHosts.length > 0) {
-    out.trustedHosts = config.trustedHosts;
-  }
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 
-/** The hosts a config remembers a yes for: http:// sends, and accepted certificates. */
+/** The hosts a config remembers a plaintext yes for. */
 export function plaintextHostsOf(config: NasConfig): string[] {
   return parseHosts(config.plaintextHosts) ?? [];
-}
-
-export function trustedHostsOf(config: NasConfig): string[] {
-  return parseHosts(config.trustedHosts) ?? [];
 }
 
 /**
