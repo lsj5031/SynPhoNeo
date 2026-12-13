@@ -1,6 +1,6 @@
 {
   "name": "SynPhoNeo",
-  "id": "com.example.synphoneo",
+  "id": "io.github.lsj5031.synphoneo",
   "version": "0.1.0",
   "build": 1,
   "icon": "icon.png",
@@ -30,7 +30,8 @@
     "fs": {
       "read": [
         "${pluginDir}",
-        "${dataDir}"
+        "${dataDir}",
+        "${homeDir}/AppData/Roaming/com.example.synphoneo"
       ],
       "write": [
         "${dataDir}"

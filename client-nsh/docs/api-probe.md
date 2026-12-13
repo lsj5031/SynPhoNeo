@@ -4,7 +4,7 @@
 不经过密码与验证码，也不打印地址、账号、sid、did 的任何一位。所有数字都是**真机**上的单次采样，
 不是压测；NAS 忙闲差别很大（同一个 `count` 两次分别 134 ms 和 3,780 ms）。
 
-复现方式：会话文件在 `%APPDATA%\com.example.synphoneo`，用它发 `entry.cgi` 的 POST
+复现方式：会话文件在 `%APPDATA%\io.github.lsj5031.synphoneo`，用它发 `entry.cgi` 的 POST
 （参数见下表）。探测脚本是临时的，没有进仓库。
 
 ## 1. `SYNO.API.Info` 里有什么
@@ -362,7 +362,8 @@ open('SynPhoNeo.exe','rb').read() → subsystem = 2   # 2 = IMAGE_SUBSYSTEM_WIND
 ### 干净环境里的启动（没有 NSH 在 PATH 里）
 
 用 `env -i` 给出一个只有 `C:\Windows\system32` 的 PATH、自己的 `APPDATA` / `LOCALAPPDATA` /
-`USERPROFILE`，然后直接跑 exe（不是 `nsh run`）：
+`USERPROFILE`，然后直接跑 exe（不是 `nsh run`）。下面引的日志是当时的原样记录，那时代应用 id
+还是占位的 `com.example.synphoneo`；现在数据目录叫 `io.github.lsj5031.synphoneo`：
 
 1. **第一次启动，任何地方都没有配置**：窗口标题 `SynPhoNeo`（PowerShell
    `Get-Process SynPhoNeo | Select MainWindowTitle`），日志里
@@ -372,7 +373,7 @@ open('SynPhoNeo.exe','rb').read() → subsystem = 2   # 2 = IMAGE_SUBSYSTEM_WIND
    `[perf] count 23ms=240`、`[perf] first-page 23ms rows=12 total=12`、
    `[perf] first-thumb 232ms`、`[grid] anchor=0 row=1`。数字来自 127.0.0.1 上的打桩 NAS
    （真库一张没要）。
-3. 数据目录就是 `%APPDATA%\com.example.synphoneo`（换 `APPDATA` 就换了数据目录，验证因此不会
+3. 数据目录就是 `%APPDATA%\io.github.lsj5031.synphoneo`（换 `APPDATA` 就换了数据目录，验证因此不会
    碰用户自己的文件）：`nas.config.json`、`session`、`session.key`、`view.json`、`storage.json`、
    `cache/`、`logs/app.log`。
 
@@ -383,6 +384,10 @@ open('SynPhoNeo.exe','rb').read() → subsystem = 2   # 2 = IMAGE_SUBSYSTEM_WIND
 ```
 [config] migrated D:/…/client-nsh/nas.config.json → C:/…/com.example.synphoneo/nas.config.json
 ```
+
+（那一行的目标目录是当时的占位 id；现在是 `io.github.lsj5031.synphoneo`。旧的 id 目录在升级时
+由 `src/upgrade.ts` 整体复制过来，读权限来自 `nsh.json` 的
+`${homeDir}/AppData/Roaming/com.example.synphoneo`。）
 
 新位置写的是 `{url, account, pageSize}`（原文件里的空 `password` 不带过去），旧文件原样留着；
 会话、缓存、`view.json` 都没动。

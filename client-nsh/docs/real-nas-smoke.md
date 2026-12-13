@@ -62,7 +62,7 @@ nsh run            # 真实 Win32 窗口
 
 ## 5. 保活（要等 5 分钟，然后越来越稀）
 
-放着别动，5 分钟后 `%APPDATA%\com.example.synphoneo\heartbeat.log` 末尾多一行：
+放着别动，5 分钟后 `%APPDATA%\io.github.lsj5031.synphoneo\heartbeat.log` 末尾多一行：
 
 ```
 <ISO 时间> ok

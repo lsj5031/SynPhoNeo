@@ -16,7 +16,7 @@ NAS 的 `lens` 行只有 `id` + `name`，没有 `camera_id`，所以「镜头按
 
 ## 2. 持久化
 
-### 2.1 选项与张数：`%APPDATA%\com.example.synphoneo\facets.json`
+### 2.1 选项与张数：`%APPDATA%\io.github.lsj5031.synphoneo\facets.json`
 
 ```json
 {

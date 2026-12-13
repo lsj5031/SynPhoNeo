@@ -202,7 +202,7 @@ nsh test test/timeline.test.tsx --trace    # 20,067 张的滚动、拖动、翻�
 ## 九、缩略图缓存：真机的冷启动与热启动（2026-12-08）
 
 同一份落盘会话、同一台真 NAS、同一次构建，`nsh run .` 各跑 40 秒；跑前删掉
-`%APPDATA%\com.example.synphoneo\cache`，日志里的 `[thumb] net …` 是每一张真正走了网络的缩略图（测量时的开发构建还有这一行；打包版只留 `[perf]`）。
+`%APPDATA%\io.github.lsj5031.synphoneo\cache`，日志里的 `[thumb] net …` 是每一张真正走了网络的缩略图（测量时的开发构建还有这一行；打包版只留 `[perf]`）。
 
 | 指标 | 冷启动（缓存空） | 热启动（缓存里 42 张） |
 | --- | --- | --- |
@@ -294,7 +294,7 @@ export const THUMB_CONCURRENCY = 8;
 5. 滚动时 `retain(窗口内)` 把队列里已经不在窗口内的请求全部丢掉（已经在飞的 8 个会跑完并进
    缓存，不会被浪费）——NSH 这一层没有可靠的 `AbortController`，所以「取消」= 丢掉还没发出去的。
 
-真机（同一天、同一份落盘会话、`nsh run .` 各 40 秒，跑前删 `%APPDATA%\com.example.synphoneo\cache`）：
+真机（同一天、同一份落盘会话、`nsh run .` 各 40 秒，跑前删 `%APPDATA%\io.github.lsj5031.synphoneo\cache`）：
 
 | 指标 | 第九节（旧） | 现在（三次冷启动） | 热启动 |
 | --- | --- | --- | --- |
@@ -337,7 +337,7 @@ export const THUMB_CONCURRENCY = 8;
 
 ### 11.1 文件
 
-`%APPDATA%\com.example.synphoneo\months.json`，与 `nas.config.json`、`view.json` 同目录，
+`%APPDATA%\io.github.lsj5031.synphoneo\months.json`，与 `nas.config.json`、`view.json` 同目录，
 **不塞进** `nas.config.json`。真机 20,067 张 / 116 个月时 **11,999 B**（约 12 KB）：
 
 ```json
@@ -394,10 +394,10 @@ export const THUMB_CONCURRENCY = 8;
 
 ```bash
 # 一个干净的 profile：真机配置 + 落盘会话，但不带 view.json，避免「记住视图」干扰
-# %APPDATA%\com.example.synphoneo 里的 nas.config.json / session / session.key 复制到 $PROF/appdata/com.example.synphoneo
+# %APPDATA%\io.github.lsj5031.synphoneo 里的 nas.config.json / session / session.key 复制到 $PROF/appdata/io.github.lsj5031.synphoneo
 APPDATA=$PROF/appdata LOCALAPPDATA=$PROF/local nsh run > $PROF/cold1.txt 2>&1 & sleep 40
 grep '\[perf\]' $PROF/cold1.txt          # ① 冷：count → provisional → first-page → months/timeline
-rm $PROF/appdata/com.example.synphoneo/months.json   # 清掉缓存，再跑一次 = 冷启动第二次采样
+rm $PROF/appdata/io.github.lsj5031.synphoneo/months.json   # 清掉缓存，再跑一次 = 冷启动第二次采样
 APPDATA=$PROF/appdata LOCALAPPDATA=$PROF/local nsh run > $PROF/warm1.txt 2>&1 & sleep 40
 grep '\[perf\]' $PROF/warm1.txt   # ② 热：months-cache → first-page，后台 months-check
 ```
@@ -490,7 +490,7 @@ grep '\[perf\]' $PROF/warm1.txt   # ② 热：months-cache → first-page，后�
 
 ### 13.1 灯箱：请求是通的，画出来的东西没有
 
-`%APPDATA%\com.example.synphoneo\logs\app.log` 里，那一次打开灯箱**没有任何 HTTP 失败**：请求都成功了，
+`%APPDATA%\io.github.lsj5031.synphoneo\logs\app.log` 里，那一次打开灯箱**没有任何 HTTP 失败**：请求都成功了，
 所以不是鉴权、不是端点。原因在取图这一层：
 
 ```

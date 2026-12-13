@@ -10,7 +10,7 @@ client-nsh/dist/SynPhoNeo.zip              ← 同样的目录压成一个包，
 ```
 
 不需要装 NSH、Node 或 Rust：`SynPhoNeo.exe` 旁边就是它要的全部文件，双击就能开窗。
-大小：`SynPhoNeo/` 目录 **27 MB**（exe 自己 26 MB），`SynPhoNeo.zip` **12 MB**，发人用 zip。
+大小：`SynPhoNeo/` 目录 **30 MB**（exe 自己 30 MB），`SynPhoNeo.zip` **13 MB**，发人用 zip。
 （`dist/` 是构建产物，不进仓库；图标已经嵌进 exe，窗口标题就叫 SynPhoNeo。）
 
 ## 2. 第一次双击
@@ -23,7 +23,7 @@ client-nsh/dist/SynPhoNeo.zip              ← 同样的目录压成一个包，
 2. **登录账号**（DSM 用户名，不是密码）。
 
 点 **「保存并连接」**。这两项会写进
-`%APPDATA%\com.example.synphoneo\nas.config.json`，**密码不在这里**，下一步才输。
+`%APPDATA%\io.github.lsj5031.synphoneo\nas.config.json`，**密码不在这里**，下一步才输。
 
 ## 3. 输密码（和网页版一样）
 
@@ -33,12 +33,23 @@ client-nsh/dist/SynPhoNeo.zip              ← 同样的目录压成一个包，
 ## 4. 以后
 
 再双击同一个 `SynPhoNeo.exe` 就直接进库：窗口大小和位置会记住（平台按窗口 id `main` 保存），
-上次的密度、筛选、看到哪一张也在 `%APPDATA%\com.example.synphoneo\view.json` 里。
+上次的密度、筛选、看到哪一张也在 `%APPDATA%\io.github.lsj5031.synphoneo\view.json` 里。
 换 NAS 或换账号：把 `nas.config.json` 删掉再启动，表单会再出现一次。
 
 在项目目录里用 `nsh run .` 跑过的人：老的 `client-nsh/nas.config.json` 会在下一次开发启动时被读一次、
 复制到上面那个数据目录（旧文件原样留着，不删），不用手抄。
 打包版没有项目目录可继承，第一次启动一律用表单填一次。
+
+## 4.1 从占位 id 的旧版本升级
+
+应用 id 以前是占位的 `com.example.synphoneo`，现在叫 `io.github.lsj5031.synphoneo`，数据目录
+随之换了名字。装着旧版的机器第一次开新版时，会把旧目录
+`%APPDATA%\com.example.synphoneo` 里的配置、会话、视图等复制到新目录（缩略图缓存不复制，会重建），
+**旧目录原样留着**，复制失败可以从那里找回。日志里有一行
+`[upgrade] copied N files from … to …`。
+
+系统密钥库里的密码按 app id 分开存，所以升级后第一次启动如果会话已过期，要再输一次密码；
+之前保存的旧条目不会被删，只是不再读取。
 
 ## 5. 它没有控制台窗口
 

@@ -1,7 +1,9 @@
 // Where the NAS connection lives. The app's own data directory first
-// (%APPDATA%\com.example.synphoneo\nas.config.json), so a packaged app needs no
-// project folder; a config next to the app from the old layout is read once and
-// copied there. No password is stored: the login asks for that.
+// (%APPDATA%\io.github.lsj5031.synphoneo\nas.config.json, or the id's folder on
+// another platform), so a packaged app needs no project folder; a config next to
+// the app from the old layout is read once and copied there. No password is
+// stored: the login asks for that. `upgrade.ts` brings a pre-id-change install's
+// folder forward before this one is read.
 
 import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import process from "process";
@@ -58,7 +60,7 @@ function nativePath(url: string): string {
   return withoutScheme.replace(/^\/([A-Za-z]:)/, "$1");
 }
 
-const DATA_DIR = process.dataDir ?? "";
+export const DATA_DIR = process.dataDir ?? "";
 
 /** The one place the app reads and writes it now. */
 export const CONFIG_PATH = DATA_DIR === "" ? "" : `${DATA_DIR}/nas.config.json`;

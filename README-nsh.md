@@ -74,7 +74,7 @@ bash scripts/package-windows.sh   # = nsh package --target windows --out dist --
 ## 填配置
 
 **用打包好的应用**：第一次双击会停在表单上，填 NAS 地址（`http://…:5000`）与账号即可，
-存到 `%APPDATA%\com.example.synphoneo\nas.config.json`，密码仍然在后面的登录框里输。
+存到 `%APPDATA%\io.github.lsj5031.synphoneo\nas.config.json`，密码仍然在后面的登录框里输。
 
 **从源码跑**：复制模板，填上自己的 NAS：
 
@@ -98,7 +98,7 @@ cp nas.config.example.json nas.config.json
 - `account`：DSM 账号。**密码不写在这里**：启动后由登录框输入，只用内存里的那一份换 sid。
 - `pageSize`：可省略，默认 120。
 - `cacheBytes`：缩略图磁盘缓存的上限（字节），可省略，默认 **2 GiB**；调小就按最近访问淘汰，
-  屏幕上那一屏永远不淘汰。缓存目录是 `%APPDATA%\com.example.synphoneo\cache\`；同一账号重新登录不清它，
+  屏幕上那一屏永远不淘汰。缓存目录是 `%APPDATA%\io.github.lsj5031.synphoneo\cache\`；同一账号重新登录不清它，
   换成另一个账号（地址或账号变了）时清空，新账号的格子不会拿到旧账号的图。
 
 `nas.config.json` 已经在 `client-nsh/.gitignore` 里，仓库里只有 `nas.config.example.json`
@@ -126,7 +126,7 @@ cp nas.config.example.json nas.config.json
 
 1. **存放位置**：网关存在进程内存 + `SESSION_STORE_FILE` + did cookie；客户端只有一份 entry，
    存在用户数据目录（`process.dataDir`；这台机器上是
-   `C:\Users\<用户>\AppData\Roaming\com.example.synphoneo`，卸载重装、换容器都不会清）。
+   `C:\Users\<用户>\AppData\Roaming\io.github.lsj5031.synphoneo`，卸载重装、换容器都不会清）。
 2. **密钥**：网关的 secret 来自配置；客户端没有可下发 secret 的地方，首次运行随机生成一个存在
    `session.key` 旁边。这挡住的是“随手 grep 到 sid”，不是一个真正的保险箱——能读 `session.key`
    的程序也能读快照，和网关自己那个文件的信任级别一样。
@@ -339,7 +339,7 @@ sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monos
   count 与时间线的桶一起重算），再加一个关键词框（独占，单独走 `Search.Search`，输入即显示“搜索中…”）。
   相机 / 镜头 / 类型的选项来自 `SYNO.Foto.Search.Filter list`，每项后面是它的张数（每项一次
   `count_with_filter`）；选了相机后镜头下拉只剩这台相机用过的镜头（NAS 自己收窄，真机 4 个 → 1 个）。
-  选项与张数第一次拉完就写进 `%APPDATA%\com.example.synphoneo\facets.json`（带 NAS 指纹与时间戳），
+  选项与张数第一次拉完就写进 `%APPDATA%\io.github.lsj5031.synphoneo\facets.json`（带 NAS 指纹与时间戳），
   下次打开面板**先读盘再后台刷新**，右下角写「清单 N 分钟前」。默认按张数降序、可切按名称；相机按品牌
   分组（`Canon` / `FUJIFILM` / …）；超过 8 个折叠成「更多（+N）」；面板里有搜索框；选中的那项永远置顶。
   规则写在 `client-nsh/specs/synphoneo-filters.md`。
@@ -372,12 +372,12 @@ sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monos
   探测记录见 `docs/api-probe.md` 第十一节。
 - 网格密度：顶栏三档（目标格宽 120 / 168 / 240 pt），切换后刚才在看的那张仍在第一行；图标按钮都有悬浮
   提示（「缩略图小 / 中 / 大」），第一次用也不需要猜。
-- 缩略图磁盘缓存：键是 `unit_id` + 尺寸 + DSM 的 `cache_key`，存 `%APPDATA%\com.example.synphoneo\cache\`
+- 缩略图磁盘缓存：键是 `unit_id` + 尺寸 + DSM 的 `cache_key`，存 `%APPDATA%\io.github.lsj5031.synphoneo\cache\`
   （两级分片，临时文件 + rename 原子写入，截断的图丢弃重下）；默认 2 GiB、按最近访问淘汰，
   屏幕上那一屏不淘汰；清空在「设置」里（`齿轮`），日常工具栏不出现。**第二次启动缩略图请求为 0**。
 - 记住上次视图：`view.json` 现在写到 **version 2**——密度、筛选条件、滚到哪个月的第几张，加上**视图**
   （时间线/相册）与**筛选面板排序**；关掉再开原样回来，version 1 的旧文件也照样读得进来（缺的字段取默认）。
-  位置在 `%APPDATA%\com.example.synphoneo\view.json`（与会话同目录）。照片被删了（筛选后总数变小）也能恢复筛选，
+  位置在 `%APPDATA%\io.github.lsj5031.synphoneo\view.json`（与会话同目录）。照片被删了（筛选后总数变小）也能恢复筛选，
   退回该月第一张而不是白屏。
 - 切换账号：顶栏右上角「切换账号」→ 回到登录表单，底部提示条「已退出登录 · 5 秒内可撤销」，撤销即恢复会话
   （为此 NAS 侧的 `logout` 推迟到这 5 秒之后，不是立刻发）；窗口之外的部分同下：删会话文件（sid 与 did 一起清）、

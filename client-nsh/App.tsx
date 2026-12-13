@@ -7,12 +7,14 @@ import { AuthGate } from "./src/auth";
 import {
   CONFIG_HINT,
   ConfigMissingError,
+  DATA_DIR,
   loadConfig,
   parseConfig,
   resolveAddress,
   saveConfig,
   type NasConfig,
 } from "./src/config";
+import { upgradeDataDir } from "./src/upgrade";
 import { messageOf } from "./src/shared";
 import { sweepThumbCache } from "./src/thumbs";
 import { FONT_SANS, type } from "./src/typography";
@@ -35,6 +37,13 @@ function App() {
       // A clear cache whose five seconds never finished left a directory aside:
       // this start is what throws it away, so they cannot pile up.
       await sweepThumbCache();
+      // The id changed once; this brings an older install's folder forward. A
+      // copy that fails must not cost the start: the form is still there.
+      try {
+        await upgradeDataDir(DATA_DIR);
+      } catch (error) {
+        console.error(`[upgrade] ${messageOf(error)}`);
+      }
       config.set(await loadConfig());
       status.set("ready");
     } catch (error) {

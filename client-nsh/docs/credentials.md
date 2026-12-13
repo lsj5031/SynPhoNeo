@@ -24,6 +24,9 @@ macOS Keychain / Windows Credential Manager / Linux Secret Service / Android Key
 Windows 上 `nsh-secure-storage` 只把 **AES-256 密钥**放进 Credential Manager，值用 AES-GCM 加密后
 写在 `%LOCALAPPDATA%\nsh-secure-storage\<sha256(app id)>\<sha256(account)>.values`。
 
+条目按应用 id 分开：id 变了之后，旧 id 下的密码不再被读到（升级后第一次启动可能要再输一次密码，
+旧条目留着不删，见 `docs/install.md` 第 4.1 节）。数据目录的迁移不碰密钥库。
+
 ## 密钥库不可用时
 
 `LOCKED` / `NOT_AVAILABLE` / `CORRUPT` / `AUTH_*` / `MISSING_ENTITLEMENT` 等任何拒绝都不会让应用崩：
@@ -49,7 +52,8 @@ Local machine persistence
 ```
 
 `bnNoX3NlY3VyZV9zdG9yYWdl` 是 `nsh_secure_storage` 的 base64url，`Y29tLmV4YW1wbGUuc3lucGhvbmVv`
-是应用 id `com.example.synphoneo`。加密值文件：
+是探针当时那个占位应用 id `com.example.synphoneo`（现在的 id 是 `io.github.lsj5031.synphoneo`，
+base64url 与下面的哈希都跟着变）。加密值文件：
 
 ```
 %LOCALAPPDATA%\nsh-secure-storage\d5555c6a…4773\ab7c59e2…dc99.values
