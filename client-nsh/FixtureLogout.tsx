@@ -5,7 +5,7 @@ import { AuthGate } from "./src/auth";
 import { SessionStore } from "./src/session";
 import { memoryDisk } from "./test/fixtures/memory-disk";
 
-const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120, plaintextHosts: ["127.0.0.1:5099"] };
 
 const store = new SessionStore("/fixture/session", "/fixture/session.key", memoryDisk());
 const state = signal("saved");

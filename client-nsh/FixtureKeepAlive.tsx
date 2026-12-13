@@ -15,7 +15,7 @@ import { SystemVault } from "./src/vault";
 import { stubThumbLoad } from "./test/fixtures/jpeg";
 import { memoryDisk } from "./test/fixtures/memory-disk";
 
-const CONFIG: NasConfig = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+const CONFIG: NasConfig = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120, plaintextHosts: ["127.0.0.1:5099"] };
 
 const session = new SessionStore("/fixture/session", "/fixture/session.key", memoryDisk());
 const months = new MonthStore("/fixture/months.json", {

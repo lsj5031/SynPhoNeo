@@ -71,7 +71,7 @@ test("a slow login says it is working, is disabled, and is sent once", async () 
   expect(app.texts()).not.toContain("登录中…");
 });
 
-test("a host typed without its scheme is understood, and the pair is kept for the next start", async () => {
+test("an address typed in full signs in, and the pair is kept for the next start", async () => {
   const app = await open("../FixtureLogin.tsx", {
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
@@ -83,8 +83,9 @@ test("a host typed without its scheme is understood, and the pair is kept for th
   await app.press("id:login-other-account");
   expect(app.value("id:login-url")).toBe("");
 
-  // A host and a port, no scheme: http is what a 5000-series port means.
-  await app.type("id:login-url", "127.0.0.1:5099");
+  // An http:// address names its own scheme, which is the one the fixture NAS answers.
+  // (A bare host resolves to https now: test/connection.test.tsx holds that rule.)
+  await app.type("id:login-url", "http://127.0.0.1:5099");
   await app.type("id:login-account", "alpha");
   await app.type("id:password-input", PASSWORD);
   await app.press("id:password-submit");

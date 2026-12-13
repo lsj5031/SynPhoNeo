@@ -20,7 +20,7 @@ const vault: PasswordVault = {
   forget: async () => true,
 };
 
-const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120, plaintextHosts: ["127.0.0.1:5099"] };
 
 mount(() => (
   <Window id="main" title="SynPhoNeo fixture">

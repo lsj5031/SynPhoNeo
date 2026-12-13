@@ -8,7 +8,7 @@ import { SessionStore } from "../../src/session";
 import { memoryDisk } from "./memory-disk";
 import { memoryTextDisk } from "./memory-text-disk";
 
-const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120, plaintextHosts: ["127.0.0.1:5099"] };
 
 /** A file the last version of the app wrote: version 1 has no view or facet order. */
 export type SeededView = RememberedView | (Omit<RememberedView, "version" | "view" | "facetSort"> & { version: 1 });

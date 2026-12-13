@@ -12,6 +12,9 @@ const CONFIG: NasConfig = {
   url: "http://127.0.0.1:5099",
   account: "alpha",
   pageSize: 120,
+  // Both fixture NASes were confirmed once each: the tests about the list and the
+  // fields are not the place for the warning (test/plaintext.test.tsx is).
+  plaintextHosts: ["127.0.0.1:5099", "nas2.local:5001"],
   recentAccounts: [
     { url: "http://127.0.0.1:5099", account: "alpha" },
     { url: "http://nas2.local:5001", account: "beta" },

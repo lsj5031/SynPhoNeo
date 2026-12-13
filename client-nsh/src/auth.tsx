@@ -10,12 +10,26 @@ import { Library } from "./library";
 import {
   CONFIG_PATH,
   parseConfig,
+  plaintextHostsOf,
   recentAccountsOf,
-  resolveAddress,
   saveConfig,
+  trustedHostsOf,
   withRecentAccount,
   type RecentAccount,
 } from "./config";
+import {
+  addressLabel,
+  connectionOf,
+  hostKey,
+  hostRemembered,
+  maySendCredentials,
+  PLAINTEXT_WARNING,
+  PlaintextRefusedError,
+  rememberHost,
+  resolveAddress,
+  secureAddress,
+  type CredentialPolicy,
+} from "./security";
 import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
@@ -34,7 +48,13 @@ import {
 } from "./session";
 import { messageOf, startedAt } from "./shared";
 import { FONT_SANS, type } from "./typography";
-import { AuthError, SessionExpiredError, SynologyPhotos, UnreachableError } from "./synology";
+import {
+  AuthError,
+  CertificateError,
+  SessionExpiredError,
+  SynologyPhotos,
+  UnreachableError,
+} from "./synology";
 import { systemVault, type PasswordVault, type VaultState } from "./vault";
 
 type Phase = "checking" | "password" | "otp" | "ready" | "error" | "switch";
@@ -120,6 +140,12 @@ export function AuthGate(props: {
   /** The saved-account list is arriving this frame: it fades in rather than appear. */
   /** Counts the returns to the first screen: the picker takes the keyboard after each. */
   const focusPicker = signal(0);
+  /** Hosts whose plaintext http:// login the user confirmed; one yes per host. */
+  const plaintextHosts = signal<string[]>(plaintextHostsOf(props.config));
+  /** Hosts whose certificate the user chose to keep using; its own list, per host. */
+  const trustedHosts = signal<string[]>(trustedHostsOf(props.config));
+  /** The host a certificate decision is on screen for; empty when there is none. */
+  const certificateAsk = signal("");
 
   let saved: StoredSession | null = null;
   /** Memory only, for this session; never written by us (the store keeps it, if it can). */
@@ -138,6 +164,84 @@ export function AuthGate(props: {
    * answer to an abandoned attempt cannot put the code step back on screen.
    */
   let loginRun = 0;
+
+  /**
+   * The one credential gate. Every SynologyPhotos this screen makes asks it before a
+   * password goes out, so no screen, retry or quiet re-login can skip the rule.
+   */
+  const credentials: CredentialPolicy = {
+    allows: (url: string) => maySendCredentials(url, plaintextHosts()),
+  };
+
+  /** The address the forms would use now: what is typed, else what is saved. */
+  function shownUrl(): string {
+    const typed = resolveAddress(urlDraft());
+    return typed === "" ? active().url : typed;
+  }
+
+  /** The scheme and port in use, written out: an http:// address is never hidden. */
+  function connectionText(): string {
+    const connection = connectionOf(shownUrl());
+    return `${addressLabel(connection.url)} · ${connection.plaintext ? "明文连接，密码不加密" : "加密连接"}`;
+  }
+
+  /** http:// and not yet confirmed for this host: nothing is sent until the user says yes. */
+  function plaintextAsk(): boolean {
+    const url = shownUrl();
+    return /^http:\/\//i.test(url) && !maySendCredentials(url, plaintextHosts());
+  }
+
+  /**
+   * 「仍然用明文发送密码」: the user's yes for this host, and only this host. It is
+   * written with the config, and the password that was waiting goes out now — the
+   * stored one, or the one typed.
+   */
+  async function approvePlaintext() {
+    const hosts = rememberHost(plaintextHosts(), shownUrl());
+    plaintextHosts.set(hosts);
+    // The config on screen carries the yes too, so every later write of it keeps it.
+    active.set({ ...active(), plaintextHosts: hosts, trustedHosts: trustedHosts() });
+    errorText.set("");
+    certificateAsk.set("");
+    try {
+      await save(active());
+    } catch (error) {
+      console.error(`[config] save plaintext host failed: ${messageOf(error)}`);
+    }
+    if (password === "" && vault !== undefined) {
+      const stored = await vault.load(identityOf(active().url, active().account));
+      if (stored !== null) password = stored;
+    }
+    if (password !== "" && resolveAddress(urlDraft()) === active().url) void signIn();
+    else notice.set("已确认这台 NAS 的明文连接。输入密码后按登录。");
+  }
+
+  /** 「改用 https://」: the same machine over DSM's secure port; nothing is sent. */
+  function upgradeToSecure() {
+    urlDraft.set(secureAddress(shownUrl()));
+    errorText.set("");
+    certificateAsk.set("");
+    notice.set("");
+  }
+
+  /**
+   * 「继续安全登录」: this one machine's certificate is accepted from now on, and the
+   * same https address is tried again. Its own list, per host: it never allows a
+   * plaintext send, and it never speaks for another machine.
+   */
+  async function continueSecurely() {
+    const hosts = rememberHost(trustedHosts(), active().url);
+    trustedHosts.set(hosts);
+    active.set({ ...active(), plaintextHosts: plaintextHosts(), trustedHosts: hosts });
+    certificateAsk.set("");
+    errorText.set("");
+    try {
+      await save(active());
+    } catch (error) {
+      console.error(`[config] save trusted host failed: ${messageOf(error)}`);
+    }
+    if (password !== "") void signIn();
+  }
 
   function stopHeartbeat() {
     keepAlive?.stop();
@@ -228,6 +332,9 @@ export function AuthGate(props: {
    * not give the password up, or a NAS that could not be reached.
    */
   async function reloginSilently(): Promise<SilentLogin> {
+    // A stored password is still a password: an unconfirmed http:// host gets no quiet
+    // try. The form asks, and the yes it gets goes out through `signIn`.
+    if (!credentials.allows(active().url)) return { ok: false, reason: "" };
     const identity = identityOf(active().url, active().account);
     let candidate = password;
     if (candidate === "" && vault !== undefined) {
@@ -239,7 +346,7 @@ export function AuthGate(props: {
       return { ok: false, reason: vaultState() === "unavailable" ? vaultReason() : "" };
     }
     const startedAtLogin = Date.now();
-    const fresh = new SynologyPhotos(active(), { did: saved?.did });
+    const fresh = new SynologyPhotos(active(), { did: saved?.did }, credentials);
     try {
       const result = await fresh.login({ password: candidate, deviceId: saved?.did });
       const now = Date.now();
@@ -347,6 +454,7 @@ export function AuthGate(props: {
     forgetArmed.set(false);
     forgotten.set("");
     errorOn.set("password");
+    certificateAsk.set("");
     reLogin.set(keepsView);
     // The old address and account stay in the fields, editable: a typo is one
     // character away, and another account is one edit away.
@@ -370,7 +478,7 @@ export function AuthGate(props: {
     }
     saved = keep;
     await store.save(keep);
-    client.set(new SynologyPhotos(active(), { sid: keep.sid, did: keep.did }));
+    client.set(new SynologyPhotos(active(), { sid: keep.sid, did: keep.did }, credentials));
     errorText.set("");
     notice.set("");
     // As everywhere: the epoch moves first, so the library mounts once.
@@ -392,9 +500,16 @@ export function AuthGate(props: {
     errorText.set("");
     let parsed: NasConfig;
     try {
+      // The page size, the cache ceiling, the keep-alive step and the two remembered
+      // host lists carry over: this form is the address and the account.
       parsed = parseConfig(
-        JSON.stringify({ url: resolveAddress(urlDraft()), account: accountDraft().trim() }),
+        JSON.stringify({
+          ...active(),
+          url: resolveAddress(urlDraft()),
+          account: accountDraft().trim(),
+        }),
       );
+      parsed = { ...parsed, plaintextHosts: plaintextHosts(), trustedHosts: trustedHosts() };
     } catch (error) {
       errorText.set(messageOf(error));
       errorOn.set("address");
@@ -475,13 +590,21 @@ export function AuthGate(props: {
   async function signIn() {
     if (busy) return;
     if (phase() === "otp" && codeDraft().trim() === "") return;
+    // Nothing goes out over an unconfirmed http:// link: the form asks for the yes,
+    // and the same gate refuses a quiet re-login, so no path around it exists.
+    if (!credentials.allows(active().url)) {
+      errorText.set("这条连接用 http://：先确认明文发送，密码才会发出去。");
+      errorOn.set("address");
+      return;
+    }
     const run = ++loginRun;
     busy = true;
     signingIn.set(true);
     errorText.set("");
     errorOn.set("password");
     forgetArmed.set(false);
-    const current = new SynologyPhotos(active(), { did: saved?.did });
+    certificateAsk.set("");
+    const current = new SynologyPhotos(active(), { did: saved?.did }, credentials);
     try {
       const result = await current.login({
         password,
@@ -518,6 +641,19 @@ export function AuthGate(props: {
       });
     } catch (error) {
       if (run !== loginRun) return;
+      if (error instanceof CertificateError) {
+        // The machine's certificate is not trusted. The answer is this one machine's
+        // certificate over https — never a downgrade to http.
+        errorText.set(error.message);
+        errorOn.set("address");
+        certificateAsk.set(hostRemembered(trustedHosts(), active().url) ? "" : hostKey(active().url));
+        return;
+      }
+      if (error instanceof PlaintextRefusedError) {
+        errorText.set("这条连接用 http://：先确认明文发送，密码才会发出去。");
+        errorOn.set("address");
+        return;
+      }
       if (error instanceof AuthError) {
         errorText.set(error.message);
         errorOn.set("password");
@@ -604,7 +740,7 @@ export function AuthGate(props: {
       askForPassword("");
       return;
     }
-    const current = new SynologyPhotos(active(), { sid: saved.sid, did: saved.did });
+    const current = new SynologyPhotos(active(), { sid: saved.sid, did: saved.did }, credentials);
     try {
       await current.heartbeat();
       client.set(current);
@@ -651,7 +787,8 @@ export function AuthGate(props: {
       parsed = parseConfig(
         JSON.stringify({
           ...before,
-          // A host typed without a scheme is understood: its port says which one.
+          // A host typed without a scheme is understood: it becomes https on 5001,
+          // and a typed port decides (see `resolveAddress` in security.ts).
           url: resolveAddress(urlDraft()),
           account: accountDraft().trim(),
         }),
@@ -661,6 +798,8 @@ export function AuthGate(props: {
       errorOn.set("address");
       return;
     }
+    // The remembered yeses are the config's, and these signals are the truth of them.
+    parsed = { ...parsed, plaintextHosts: plaintextHosts(), trustedHosts: trustedHosts() };
     if (identityOf(parsed.url, parsed.account) !== identityOf(before.url, before.account)) {
       await thumbs()?.clear();
       if (props.thumbs === undefined) {
@@ -819,6 +958,54 @@ export function AuthGate(props: {
               <Text testID="login-address-error" class="text-destructive" style={type("body")}>
                 {errorText()}
               </Text>
+            </If>
+
+            {/* The scheme and the port in use, always written out: an http:// address
+                is on screen, not hidden. */}
+            <Text testID="login-scheme" class="text-muted-foreground" style={type("muted")}>
+              {connectionText()}
+            </Text>
+
+            {/* A password on http:// travels in the clear. The address still works, but
+                nothing is sent until this host is confirmed once, and the safe answer —
+                the same machine over https — is the one that comes first. */}
+            <If when={plaintextAsk()}>
+              <View
+                testID="plaintext-warning"
+                class="bg-card border border-border"
+                style={{ borderRadius: 8, padding: 10, gap: 8 }}
+              >
+                <Text testID="plaintext-warning-text" class="text-destructive" style={type("body")}>
+                  {PLAINTEXT_WARNING}
+                </Text>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Button testID="plaintext-upgrade" size="sm" onPress={upgradeToSecure}>
+                    改用 https://
+                  </Button>
+                  <Button
+                    testID="plaintext-continue"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => void approvePlaintext()}
+                  >
+                    仍然用明文发送密码
+                  </Button>
+                </View>
+              </View>
+            </If>
+
+            {/* A certificate the system does not trust: the answer is this one machine's
+                certificate over https — never a downgrade — and it is remembered for
+                this host alone. */}
+            <If when={certificateAsk() !== ""}>
+              <View testID="certificate-offer" style={{ gap: 6 }}>
+                <Text class="text-muted-foreground" style={type("muted")}>
+                  继续安全登录会用 https:// 再连一次，并记住这台 NAS 的证书。
+                </Text>
+                <Button testID="certificate-continue" size="sm" onPress={() => void continueSecurely()}>
+                  继续安全登录
+                </Button>
+              </View>
             </If>
 
             <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
@@ -1010,6 +1197,48 @@ export function AuthGate(props: {
               <Text testID="switch-address-error" class="text-destructive" style={type("body")}>
                 {errorText()}
               </Text>
+            </If>
+
+            {/* The same two things the login page says, on the same rules: the scheme and
+                port in use, the plaintext yes, the certificate offer. */}
+            <Text testID="switch-scheme" class="text-muted-foreground" style={type("muted")}>
+              {connectionText()}
+            </Text>
+
+            <If when={plaintextAsk()}>
+              <View
+                testID="switch-plaintext-warning"
+                class="bg-card border border-border"
+                style={{ borderRadius: 8, padding: 10, gap: 8 }}
+              >
+                <Text class="text-destructive" style={type("body")}>
+                  {PLAINTEXT_WARNING}
+                </Text>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Button testID="switch-plaintext-upgrade" size="sm" onPress={upgradeToSecure}>
+                    改用 https://
+                  </Button>
+                  <Button
+                    testID="switch-plaintext-continue"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => void approvePlaintext()}
+                  >
+                    仍然用明文发送密码
+                  </Button>
+                </View>
+              </View>
+            </If>
+
+            <If when={certificateAsk() !== ""}>
+              <View testID="switch-certificate-offer" style={{ gap: 6 }}>
+                <Text class="text-muted-foreground" style={type("muted")}>
+                  继续安全登录会用 https:// 再连一次，并记住这台 NAS 的证书。
+                </Text>
+                <Button testID="switch-certificate-continue" size="sm" onPress={() => void continueSecurely()}>
+                  继续安全登录
+                </Button>
+              </View>
             </If>
             <Text class="text-muted-foreground" style={type("body")}>
               登录账号

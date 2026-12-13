@@ -6,7 +6,7 @@ import { SessionStore } from "./src/session";
 
 const store = new SessionStore("", "");
 
-const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 60 };
+const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 60, plaintextHosts: ["127.0.0.1:5099"] };
 
 mount(() => (
   <Window id="main" title="SynPhoNeo fixture">

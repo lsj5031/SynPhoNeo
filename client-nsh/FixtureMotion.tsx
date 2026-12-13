@@ -13,7 +13,7 @@ import { sweepThumbCache, ThumbService } from "./src/thumbs";
 import photo from "./test/fixtures/photo-png-b64.json";
 import { memoryDisk } from "./test/fixtures/memory-disk";
 
-const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120, plaintextHosts: ["127.0.0.1:5099"] };
 
 const bytes = (() => {
   const raw = atob(photo.bytes);

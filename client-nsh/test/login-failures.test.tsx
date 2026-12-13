@@ -47,7 +47,7 @@ test("a host with nothing behind it says so under the address, and the form stay
   expect(app.shows("id:password-submit")).toBe(true);
 });
 
-test("a certificate the system does not trust has its own reason", async () => {
+test("a certificate the system does not trust names its reason, and https is the way on", async () => {
   const app = await open("../FixtureLogin.tsx", {
     network: failing("tls handshake failed: certificate signed by unknown authority"),
     ...VIEWPORT,
@@ -56,6 +56,18 @@ test("a certificate the system does not trust has its own reason", async () => {
   await submit(app);
   await app.waitFor("id:login-address-error", { timeout: 20_000 });
   expect(app.texts().some((text) => text.includes("证书不受信任"))).toBe(true);
+  // The reason, not just the fact.
+  expect(app.texts().some((text) => text.includes("签发者不被系统认识"))).toBe(true);
+  // The app never answers a certificate with a downgrade to http://.
+  expect(app.texts().every((text) => !text.includes("改用 http"))).toBe(true);
+
+  // The primary way on is this one machine's certificate, over the same address: the
+  // same login is tried again.
+  expect(app.shows("id:certificate-continue")).toBe(true);
+  await app.press("id:certificate-continue");
+  await app.waitUntil(() => logins(app).length === 2, { timeout: 10_000 });
+  // That choice is remembered for this host, so the offer is not made again.
+  await app.waitUntil(() => !app.shows("id:certificate-continue"), { timeout: 10_000 });
 });
 
 test("a port answered by something else says it is not DSM", async () => {

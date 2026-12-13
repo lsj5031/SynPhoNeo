@@ -9,7 +9,7 @@ import { sweepThumbCache, ThumbService } from "./src/thumbs";
 import { stubThumbLoad } from "./test/fixtures/jpeg";
 import { memoryDisk } from "./test/fixtures/memory-disk";
 
-const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+const config = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120, plaintextHosts: ["127.0.0.1:5099"] };
 
 const session = new SessionStore("/fixture/session", "/fixture/session.key", memoryDisk());
 // The stub's JPEG is 600 bytes; five of them is the whole cache.

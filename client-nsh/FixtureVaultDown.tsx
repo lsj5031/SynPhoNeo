@@ -10,7 +10,7 @@ import { SessionStore } from "./src/session";
 import type { PasswordVault, VaultState } from "./src/vault";
 import { memoryDisk } from "./test/fixtures/memory-disk";
 
-const CONFIG: NasConfig = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+const CONFIG: NasConfig = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120, plaintextHosts: ["127.0.0.1:5099"] };
 
 /** Every call refuses, the way a store without a keyring answers. */
 const down: PasswordVault = {

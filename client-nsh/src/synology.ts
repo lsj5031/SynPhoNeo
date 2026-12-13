@@ -4,6 +4,13 @@
 // Only the transport (fetch instead of the pooled DSM client) and the session store differ.
 
 import type { NasConfig } from "./config";
+import {
+  certificateFailure,
+  certificateReasonText,
+  PlaintextRefusedError,
+  type CertificateProblem,
+  type CredentialPolicy,
+} from "./security";
 import { DEFAULT_SORT, sortParams, type SortKey } from "./sort";
 import {
   filterParams,
@@ -106,13 +113,25 @@ export class UnreachableError extends SynologyError {
 }
 
 /**
+ * A certificate the system would not accept. It is its own failure because the answer
+ * is its own: the machine's certificate is not trusted, for one of a few reasons — and
+ * never "use http instead", which would put the password on the wire in the clear.
+ */
+export class CertificateError extends UnreachableError {
+  readonly problem: CertificateProblem;
+
+  constructor(problem: CertificateProblem) {
+    super(`这台 NAS 的证书不受信任：${certificateReasonText(problem)}`);
+    this.name = "CertificateError";
+    this.problem = problem;
+  }
+}
+
+/**
  * A request that got no answer, in the form's words: the first clause names what to
  * change, and the system's own detail stays at the end for whoever reads a log.
  */
 function unreachableCopy(detail: string): string {
-  if (/certificate|cert\b|ssl|tls|handshake|self.signed|unknown issuer|hostname/i.test(detail)) {
-    return `这台 NAS 的证书不受信任：检查地址与端口，或改用 http://（${detail}）`;
-  }
   return `连不上这台 NAS：检查地址与端口，或确认 NAS 已经开机（${detail}）`;
 }
 
@@ -334,6 +353,11 @@ export class SynologyPhotos {
   constructor(
     private readonly config: NasConfig,
     session: { sid?: string; did?: string } = {},
+    /**
+     * Asked before a password leaves the app, and only then: an http:// address, and a
+     * host the user has not confirmed, is refused here rather than in a screen.
+     */
+    private readonly credentials?: CredentialPolicy,
   ) {
     this.sid = session.sid ?? "";
     this.did = session.did;
@@ -365,6 +389,11 @@ export class SynologyPhotos {
    * once with the submitted OTP — never brute-forced.
    */
   async login(request: LoginRequest): Promise<LoginResult> {
+    // One gate for every way in: a password over an unconfirmed http:// link never
+    // reaches `fetch`, and no screen has to remember the rule.
+    if (this.credentials !== undefined && !this.credentials.allows(this.config.url)) {
+      throw new PlaintextRefusedError();
+    }
     if (request.deviceId !== undefined) {
       try {
         return await this.authLogin(request.password, {
@@ -732,6 +761,8 @@ export class SynologyPhotos {
       // not a failure to show.
       if (signal?.aborted) throw error;
       const detail = error instanceof Error ? error.message : String(error);
+      const problem = certificateFailure(detail);
+      if (problem !== null) throw new CertificateError(problem);
       throw new UnreachableError(unreachableCopy(detail));
     }
 

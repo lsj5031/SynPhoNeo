@@ -12,7 +12,7 @@ import { SessionStore } from "./src/session";
 import { SystemVault } from "./src/vault";
 import { memoryDisk } from "./test/fixtures/memory-disk";
 
-const CONFIG: NasConfig = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120 };
+const CONFIG: NasConfig = { url: "http://127.0.0.1:5099", account: "fixture", pageSize: 120, plaintextHosts: ["127.0.0.1:5099"] };
 export const PASSWORD = "fixture-password";
 /** The album the app was left in, and how far down it was. */
 const ALBUM_ID = 500;

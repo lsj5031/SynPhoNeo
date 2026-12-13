@@ -33,24 +33,27 @@ export interface NasConfig {
    * 「选择账号」 list. Two fields only — a password never goes here.
    */
   recentAccounts?: RecentAccount[];
+  /**
+   * Hosts whose plaintext http:// connection the user confirmed, as `host:port`: the
+   * login sends a DSM password to one of these and to no other http address. Written
+   * by the app when the user says yes; a password never goes here.
+   */
+  plaintextHosts?: string[];
+  /**
+   * Hosts whose certificate the user chose to keep using (「继续安全登录」), as
+   * `host:port`. Separate from `plaintextHosts`: trusting a certificate never allows a
+   * plaintext send, and an http:// address never trusts a certificate.
+   */
+  trustedHosts?: string[];
 }
 
 /**
- * An address typed into a form, in the shape the app stores it. A host on its own
- * gets the scheme its port implies — DSM serves https on 5001 and 443, http
- * everywhere else — and a trailing slash goes. So `nas.local:5001` is understood,
- * and the form never answers a typed host with a rule about schemes.
+ * An address typed into a form, in the shape the app stores it. The rule itself lives
+ * in `security.ts`, beside the gate that reads the scheme back: a host on its own
+ * becomes https on DSM's secure port, and only an explicit http:// or plaintext port
+ * gets http. Re-exported here because a config is what the forms resolve.
  */
-export function resolveAddress(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, "");
-  if (trimmed === "") return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  // Another scheme is left as typed, for the check to name it rather than guess.
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
-  const port = /:(\d+)$/.exec(trimmed)?.[1];
-  const scheme = port === "5001" || port === "443" ? "https" : "http";
-  return `${scheme}://${trimmed}`;
-}
+export { resolveAddress } from "./security";
 
 /**
  * A file URL as a native path. NSH's `fileURLToPath` keeps a leading slash on Windows
@@ -142,6 +145,8 @@ export function parseConfig(raw: string): NasConfig {
     cacheBytes,
     keepAliveMinutes,
     recentAccounts: parseRecents(source.recentAccounts),
+    plaintextHosts: parseHosts(source.plaintextHosts),
+    trustedHosts: parseHosts(source.trustedHosts),
   };
 }
 
@@ -154,7 +159,22 @@ export function configText(config: NasConfig): string {
   if (config.recentAccounts !== undefined && config.recentAccounts.length > 0) {
     out.recentAccounts = config.recentAccounts;
   }
+  if (config.plaintextHosts !== undefined && config.plaintextHosts.length > 0) {
+    out.plaintextHosts = config.plaintextHosts;
+  }
+  if (config.trustedHosts !== undefined && config.trustedHosts.length > 0) {
+    out.trustedHosts = config.trustedHosts;
+  }
   return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+/** The hosts a config remembers a yes for: http:// sends, and accepted certificates. */
+export function plaintextHostsOf(config: NasConfig): string[] {
+  return parseHosts(config.plaintextHosts) ?? [];
+}
+
+export function trustedHostsOf(config: NasConfig): string[] {
+  return parseHosts(config.trustedHosts) ?? [];
 }
 
 /**
@@ -179,6 +199,24 @@ export function withRecentAccount(config: NasConfig, url: string, account: strin
     (entry) => entry.url !== newest.url || entry.account !== newest.account,
   );
   return { ...config, recentAccounts: [newest, ...rest].slice(0, MAX_RECENT_ACCOUNTS) };
+}
+
+/**
+ * Raw JSON → a list of host keys: each entry a non-empty string, trimmed and folded to
+ * one case, repeats dropped. Anything else is ignored rather than failing the config.
+ */
+function parseHosts(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const host = entry.trim().toLowerCase();
+    if (host === "" || seen.has(host)) continue;
+    seen.add(host);
+    out.push(host);
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /**

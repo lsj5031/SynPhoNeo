@@ -20,7 +20,7 @@ cp nas.config.example.json nas.config.json
 ```
 
 ```json
-{ "url": "http://你的NAS:5000", "account": "你的账号", "pageSize": 120 }
+{ "url": "https://你的NAS:5001", "account": "你的账号", "pageSize": 120 }
 ```
 
 **不要**把密码写进去，也不要提交这个文件（`.gitignore` 已忽略）。地址、账号、did、sid

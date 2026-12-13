@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { alpha, colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
 import { Pressable } from "./pressable";
+import { addressLabel, connectionOf } from "./security";
 import {
   ChevronDown,
   ChevronLeft,
@@ -516,6 +517,14 @@ export function Library(props: {
   let albumDragSection: TimelineSection | undefined;
 
   const base = computed(() => props.client().baseUrl);
+  /**
+   * The address in use, with the scheme and the port written out: while a window is
+   * open, an http:// connection is on screen, not hidden behind the login page.
+   */
+  const connectionLine = computed(() => {
+    const connection = connectionOf(base());
+    return `${addressLabel(connection.url)} · ${connection.plaintext ? "明文连接，密码不加密" : "加密连接"}`;
+  });
   const sid = computed(() => props.client().sessionId);
   const pageSize = computed(() => props.client().pageSize);
   const columns = computed(() =>
@@ -3486,13 +3495,30 @@ export function Library(props: {
         </If>
       </View>
 
+      {/* The connection this window is on, on a line of its own under the bar: scheme
+          and port are written out, so a plaintext http:// link is never hidden. */}
+      <View
+        testID="connection-line"
+        class="border-b border-border"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          paddingVertical: 4,
+          paddingHorizontal: PAD,
+        }}
+      >
+        <Text testID="connection-address" class="text-muted-foreground" style={type("muted")}>
+          {connectionLine()}
+        </Text>
+      </View>
+
       {/* Offline is one line of its own under the bar, centred. In the toolbar row it
           was the last thing standing, so a narrow window pushed its first characters
           off the right edge (the start-up text Leo saw at the right, not the middle). */}
       <If when={errorText() !== ""}>
         <View
           testID="offline-banner"
-          class="border-b border-border"
           style={{
             flexDirection: "row",
             alignItems: "center",

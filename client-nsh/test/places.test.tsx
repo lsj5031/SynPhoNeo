@@ -104,8 +104,12 @@ test("the path is one line in the toolbar, and the filter is the line under it",
   expect(app.shows("id:main-toolbar >> id:path-current")).toBe(true);
   expect(app.shows("id:place-bar")).toBe(false);
   expect(app.texts()).toContain("全部照片");
-  // The filter line sits between the toolbar and the grid.
-  if (bar !== null && filters !== null) expect(filters.y).toBe(bar.y + bar.height);
+  // The connection line sits right under the toolbar (the scheme and port in use),
+  // and the filter line right under it: nothing else between the two.
+  const connection = app.layout("id:connection-line");
+  expect(connection).not.toBe(null);
+  if (bar !== null && connection !== null) expect(connection.y).toBe(bar.y + bar.height);
+  if (connection !== null && filters !== null) expect(filters.y).toBe(connection.y + connection.height);
   // The search box takes the free width of the toolbar.
   expect(app.layout("id:search-field")?.width ?? 0).toBeGreaterThan(300);
   expect(app.shows("id:main-toolbar >> id:folder-toggle")).toBe(true);
@@ -144,13 +148,14 @@ test("the toolbar keeps its height, and the album grid starts right under it", a
   await app.waitFor("id:album-photos", { timeout: 20_000 });
   await app.waitUntil(() => app.shows("id:tile"), { timeout: 20_000 });
 
-  // Same toolbar, same height; no filter line in an album, so the grid starts
-  // right under the toolbar and the wasted row is gone.
+  // Same toolbar, same height; no filter line in an album, so right under the
+  // connection line is the album's first row and no other bar is in between.
   const barInAlbum = app.layout("id:main-toolbar");
   const albumGrid = app.layout("id:album-photos");
+  const connectionInAlbum = app.layout("id:connection-line");
   expect(barInAlbum?.height).toBe(bar?.height);
   expect(barInAlbum?.y).toBe(bar?.y);
-  expect(albumGrid?.y).toBe((barInAlbum?.y ?? 0) + (barInAlbum?.height ?? 0));
+  expect(albumGrid?.y).toBe((connectionInAlbum?.y ?? 0) + (connectionInAlbum?.height ?? 0));
   expect(albumGrid?.y ?? 0).toBeLessThan(top);
   expect(app.shows("id:filter-bar")).toBe(false);
 
