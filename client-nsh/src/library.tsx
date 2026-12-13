@@ -361,6 +361,9 @@ export function Library(props: {
   const viewerScope = signal<"timeline" | "album">("timeline");
   /** Numbers each album request, so a page for an album no longer open is dropped. */
   let albumRequest = 0;
+  /** The album page on the wire, so a jump waits for it instead of reading past it. */
+  let albumPageDone: Promise<void> | null = null;
+  let releaseAlbumPage: (() => void) | null = null;
   /** The lightbox's zoom: 1 shows the photo whole, up to MAX_ZOOM. */
   const viewerZoom = signal(1);
   /** Why the `<Image>` itself refused the source (no cache, a dead URL). */
@@ -473,8 +476,12 @@ export function Library(props: {
   const helpOpen = signal(false);
   /** The lightbox's 信息 panel: the EXIF and the path are collapsed by default (rule 2). */
   const infoOpen = signal(false);
-  /** What was typed into the month jump box. */
+  /** The month box's text: the month in view, or what a person is writing now. */
   const monthDraft = signal("");
+  /** True while a person's keys own the box; false: it names the month on screen. */
+  const monthTyping = signal(false);
+  /** The month the box is showing as a name, before a person types over it. */
+  const monthShown = signal("");
   /** The row of the month list Enter takes; -1 is "nothing highlighted". */
   const monthChoice = signal(-1);
   /** The list of months under the box: open while there is something to match. */
@@ -512,6 +519,8 @@ export function Library(props: {
   let albumScrollRef: ScrollRef | null = null;
   /** Pages on the wire, so one page is asked for once and can be cancelled. */
   const pendingPages = new Map<number, AbortController>();
+  /** How many of those pages are still asked for: a pending jump waits on this. */
+  const pagesOnWire = signal(0);
   let dragSection: TimelineSection | undefined;
   /** The album's own month under an axis drag there. */
   let albumDragSection: TimelineSection | undefined;
@@ -1048,12 +1057,14 @@ export function Library(props: {
       if (page < first - 6 || page > last + 6) {
         controller.abort();
         pendingPages.delete(page);
+        pagesOnWire.update((count) => Math.max(0, count - 1));
       }
     }
     for (let page = first; page <= last; page++) {
       if (pages()[page] !== undefined || pendingPages.has(page)) continue;
       const controller = new AbortController();
       pendingPages.set(page, controller);
+      pagesOnWire.update((count) => count + 1);
       void (async () => {
         const offset = page * pageSize();
         const askedAt = Date.now();
@@ -1078,7 +1089,10 @@ export function Library(props: {
           errorText.set(messageOf(error));
           console.error(`[synphoneo] 加载失败: ${messageOf(error)}`);
         } finally {
-          if (pendingPages.get(page) === controller) pendingPages.delete(page);
+          if (pendingPages.get(page) === controller) {
+            pendingPages.delete(page);
+            pagesOnWire.update((count) => Math.max(0, count - 1));
+          }
         }
       })();
     }
@@ -1184,12 +1198,23 @@ export function Library(props: {
     return Math.max(1, Math.floor((viewHeight() > 0 ? viewHeight() : 700) / (tileSize() + GAP)));
   }
 
+  /** A jump that was issued before the load it needs had finished. */
+  const pendingTimelineJump = signal<{ key: string; sort: string; query: string } | null>(null);
+
+  /**
+   * Asks for a month's own header. A page that is still on the wire is waited for,
+   * and a jump whose order or place changed after it was issued is dropped.
+   */
+  function jumpToSection(key: string) {
+    pendingTimelineJump.set({ key, sort: librarySort(), query: loadedQuery });
+  }
+
   /**
    * Takes the grid to a month's own header, one frame, no animation. The header sits
    * right under the sticky bar, so the bar names it and its first photo row is the
    * first one on screen. The first section clamps to 0, the last to the grid's end.
    */
-  function jumpToSection(key: string) {
+  function landOnSection(key: string) {
     const all = rows();
     const sectionIndex = sections().findIndex((section) => section.key === key);
     if (sectionIndex < 0 || all.length === 0) return;
@@ -1207,10 +1232,54 @@ export function Library(props: {
     scheduleSave();
   }
 
+  // The load the jump met, then the jump: the page it names is here before the scroll
+  // is sent, so the rows do not move under it afterwards. A new album, order or
+  // filter after the press means the jump is not what the view is any more: drop it.
+  effect(() => {
+    const jump = pendingTimelineJump();
+    if (jump === null) return;
+    if (albumOpen() !== null || librarySort() !== jump.sort || loadedQuery !== jump.query) {
+      pendingTimelineJump.set(null);
+      return;
+    }
+    if (loading() || pagesOnWire() > 0) return;
+    const chapters = sections();
+    const index = chapters.findIndex((section) => section.key === jump.key);
+    const all = rows();
+    if (index < 0 || all.length === 0) return;
+    const section = chapters[index];
+    // A page this month needs that has not arrived: ask for it and wait, unless the
+    // NAS already said it will not come (then the jump lands on what is here).
+    if (pages()[pageOf(section.offset)] === undefined && errorText() === "") {
+      ensureItems(section.offset, section.offset + pageSize() * 2 - 1);
+      return;
+    }
+    pendingTimelineJump.set(null);
+    landOnSection(jump.key);
+  });
+
   /** The month the grid is on now: what "上方/下方" counts from. */
   const monthHere = computed(() => {
     if (albumOpen() !== null) return albumSections().find((section) => section.label === albumSticky())?.key ?? "";
     return sections().find((section) => section.label === sticky())?.key ?? "";
+  });
+
+  /** The month in view in the box's own writing (`2026-10`), or "" when it has none. */
+  const monthHereText = computed(() => {
+    const chapters = albumOpen() !== null ? albumSections() : sections();
+    const section = chapters.find((entry) => entry.key === monthHere());
+    if (section === undefined || section.year === 0 || section.month === 0) return "";
+    return `${section.year}-${String(section.month).padStart(2, "0")}`;
+  });
+
+  // The box names the month the view is on whenever nobody is writing in it: a jump
+  // that lands, a scroll that settles and a jump that is dropped all leave the text
+  // saying the month the grid is really on, never one it is not on yet.
+  effect(() => {
+    if (monthTyping() || monthOpen()) return;
+    const here = monthHereText();
+    monthShown.set(here);
+    if (monthDraft() !== here) monthDraft.set(here);
   });
 
   /**
@@ -1221,11 +1290,26 @@ export function Library(props: {
   const monthList = computed(() => {
     const chapters = albumOpen() !== null ? albumSections() : sections();
     const list = monthChoices(monthDraft(), chapters, monthHere());
-    if (albumOpen() === null || list.rows.length > 0) return list;
-    if (list.query.kind !== "month" && list.query.kind !== "year") return list;
+    if (albumOpen() === null) return list;
+    // A month the album has already read is the month it lists (or the nearest one
+    // with photos, for a gap): no page still on its way can change that answer.
+    const query = list.query;
+    const read =
+      query.kind === "month"
+        ? chapters.some((entry) => entry.year === query.year && entry.month === query.month)
+        : list.rows.length > 0;
+    if (read) return list;
+    if (query.kind !== "month" && query.kind !== "year") return list;
     if (albumPhotos().length >= albumTotal()) return list;
-    const year = list.query.year;
-    const month = list.query.kind === "month" ? list.query.month : 0;
+    // The album runs newest first: a month above what is read cannot be further down,
+    // but an older one may still sit on a page nobody has asked for yet.
+    if (query.kind === "month" && chapters.length > 0) {
+      const oldest = chapters[chapters.length - 1];
+      const target = query.year * 12 + query.month;
+      if (target >= oldest.year * 12 + oldest.month) return list;
+    }
+    const year = query.year;
+    const month = query.kind === "month" ? query.month : 0;
     const here = chapters.find((section) => section.key === monthHere());
     const distance = here === undefined ? 0 : year * 12 + (month === 0 ? 1 : month) - (here.year * 12 + here.month);
     // The grid runs newest first: a later month is above the one in view.
@@ -1275,10 +1359,11 @@ export function Library(props: {
     return rows[Math.min(Math.max(monthChoice(), 0), rows.length - 1)];
   }
 
-  /** Puts the list away and empties the box, so the next jump needs no delete. */
+  /** Puts the list away; the box goes back to naming the month the view is on. */
   function closeMonth() {
     monthOpen.set(false);
     monthChoice.set(-1);
+    monthTyping.set(false);
     monthDraft.set("");
   }
 
@@ -1854,7 +1939,7 @@ export function Library(props: {
     albumSticky.set("");
     albumAxisPreview.set("");
     pendingAlbumJump.set(null);
-    albumRequest += 1;
+    invalidateAlbumPage();
     albumScrollRef?.scrollTo({ y: 0, animated: false });
     await loadAlbumPhotos(0);
   }
@@ -2292,7 +2377,7 @@ export function Library(props: {
     albumPhotosError.set("");
     albumSticky.set("");
     albumAxisPreview.set("");
-    albumRequest += 1;
+    invalidateAlbumPage();
     albumRestoreTo.set(0);
     viewerScope.set("timeline");
     facetCachedAt.set(0);
@@ -2546,7 +2631,7 @@ export function Library(props: {
     pendingAlbumJump.set(null);
     albumTotal.set(album?.itemCount ?? 0);
     // A page still on the wire belongs to the album that was open before.
-    albumRequest += 1;
+    invalidateAlbumPage();
     viewerScope.set("timeline");
     shutViewer();
     albumScrollY.set(0);
@@ -2621,6 +2706,12 @@ export function Library(props: {
     albumPhotosBusy.set(true);
     albumPhotosError.set("");
     const request = ++albumRequest;
+    let release: () => void = () => undefined;
+    const pageDone = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    albumPageDone = pageDone;
+    releaseAlbumPage = release;
     let more = false;
     try {
       const page = await props.client().albumPage(
@@ -2669,11 +2760,29 @@ export function Library(props: {
       albumPhotosError.set(messageOf(error));
       console.error(`[albums] ${messageOf(error)}`);
     } finally {
+      release();
+      if (albumPageDone === pageDone) {
+        albumPageDone = null;
+        releaseAlbumPage = null;
+      }
       if (request === albumRequest) {
         albumPhotosBusy.set(false);
         if (more) void loadAlbumPhotos(albumPhotos().length);
       }
     }
+  }
+
+  /**
+   * A page on the wire belongs to the album, the order and the passphrase it was
+   * asked under. A new album, order or passphrase lets the next load start at once,
+   * and a jump waiting on that page wakes instead of reading past it.
+   */
+  function invalidateAlbumPage() {
+    albumRequest += 1;
+    albumPhotosBusy.set(false);
+    releaseAlbumPage?.();
+    albumPageDone = null;
+    releaseAlbumPage = null;
   }
 
   /**
@@ -2692,7 +2801,7 @@ export function Library(props: {
     albumPassphraseError.set("");
     albumPhotos.set([]);
     albumTotal.set(openAlbum()?.itemCount ?? albumTotal());
-    albumRequest += 1;
+    invalidateAlbumPage();
     void loadAlbumPhotos(0);
   }
 
@@ -2816,16 +2925,25 @@ export function Library(props: {
    *
    * An album is `takentime desc` and takes no filter the NAS honours (api-probe.md
    * §15), so a month has no offset to ask for: the pages in front of it are read and
-   * the grid keeps drawing while they come in. Nothing waits on this, and a page
-   * that does not arrive ends the walk instead of holding the window.
+   * the grid keeps drawing while they come in. A page already on the wire is waited
+   * for, so the jump lands on the month it named; a page that does not arrive ends
+   * the walk instead of holding the window.
    */
-  async function readAlbumUntil(done: () => boolean): Promise<boolean> {
+  async function readAlbumUntil(done: () => boolean, stop: () => boolean = () => false): Promise<boolean> {
     const limit = Math.ceil(Math.max(albumTotal(), 1) / Math.max(1, pageSize())) + 2;
     for (let step = 0; step < limit; step++) {
+      if (stop()) return false;
       if (done()) return true;
       if (albumPhotos().length >= albumTotal()) return done();
+      // A page already on the wire is waited for, not stepped over: stepping over it
+      // finds the month the album is not on yet and lands the jump there instead.
+      if (albumPhotosBusy()) {
+        if (albumPageDone !== null) await albumPageDone;
+        continue;
+      }
       const before = albumPhotos().length;
       await loadAlbumPhotos(before);
+      if (stop()) return false;
       if (albumPhotos().length === before && !albumPhotosBusy()) return done();
     }
     return done();
@@ -2833,11 +2951,17 @@ export function Library(props: {
 
   /** A typed month inside an album: read forward to it, then go there. */
   async function jumpAlbumToMonth(jump: { year: number; month: number }, asked = jumpLabel(jump)): Promise<void> {
+    const album = albumOpen();
+    if (album === null) return;
+    const sort = openAlbumSort();
+    // Another album or another order opened after the press: this jump is not that view.
+    const dropped = () => albumOpen() !== album || openAlbumSort() !== sort;
     const wanted = (section: TimelineSection) =>
       jump.month === 0
         ? section.year === jump.year
         : section.year === jump.year && section.month === jump.month;
-    const found = await readAlbumUntil(() => albumSections().some(wanted));
+    const found = await readAlbumUntil(() => albumSections().some(wanted), dropped);
+    if (dropped()) return;
     const section = found ? albumSections().find(wanted) : undefined;
     if (section !== undefined) {
       scrollAlbumToSection(section);
@@ -3272,15 +3396,24 @@ export function Library(props: {
               }}
               accessibilityLabel="跳到月份 (M)"
               value={monthDraft()}
-              placeholder="跳到 2026-11"
+              placeholder="跳到月份"
               submitBehavior="submit"
               autoCapitalize="none"
               autoCorrect={false}
               onChange={(event) => {
-                monthDraft.set(event.value);
+                // A box naming the month in view is a new month on the first key: the
+                // month there is replaced, not appended to. The prefix goes on every
+                // key until the box draws the typed text instead.
+                let text = event.value;
+                const shown = monthShown();
+                if (shown !== "" && text.startsWith(shown)) text = text.slice(shown.length);
+                else monthShown.set("");
+                monthTyping.set(true);
+                monthDraft.set(text);
                 monthChoice.set(-1);
-                monthOpen.set(event.value.trim() !== "");
+                monthOpen.set(text.trim() !== "");
               }}
+              onBlur={() => monthTyping.set(false)}
               onSubmit={() => submitMonth()}
               // The hint is secondary text, so it takes the same colour as every other
               // secondary label (`faint` was 3.5:1 on the dark bar: too dim to read).
