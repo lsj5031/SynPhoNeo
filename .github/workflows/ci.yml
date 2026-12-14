@@ -65,10 +65,14 @@ jobs:
         shell: bash
         run: nsh check client-nsh
 
-      # The suite runs the app itself. It passed on all three hosted runners in run
-      # 49272668656, so it is a gate like `nsh check`: a failing test fails the leg.
-      - name: nsh test (Windows and macOS)
-        if: matrix.target != 'linux'
+      # The suite runs the app itself and asserts what a person sees, so it needs a
+      # screen that paints at a steady frame rate. The Mac leg has none: runs
+      # 49284715120, 49291054642 and 49296817575 failed four, three and four *different*
+      # timing tests each (album-viewer, facets, filter, login-form, motion, thumbs), so
+      # it is build-only - `nsh check` above is its gate. macos-14 is not available to
+      # this repository, and a larger runner needs a paid plan.
+      - name: nsh test (Windows)
+        if: matrix.target == 'windows'
         shell: bash
         run: nsh test client-nsh
 

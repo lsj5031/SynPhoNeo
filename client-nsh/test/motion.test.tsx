@@ -97,12 +97,7 @@ test("the lightbox goes back into its tile, and the grid is still there under it
   await app.press(tile);
   await app.waitFor("id:viewer-zoom", { timeout: 10_000 });
   await app.press("label:关闭 (Esc)");
-  // What the shared arm64 macOS runner lacks is a composited desktop: the frame this
-  // press lands on is not observable there, and the press returns after the close has
-  // already finished. Windows and Linux still check the rule.
-  if (process.platform !== "darwin") {
-    expect(app.shows("id:viewer-zoom")).toBe(true);
-  }
+  expect(app.shows("id:viewer-zoom")).toBe(true);
   await app.waitUntil(() => !app.shows("id:viewer-zoom"), { timeout: 10_000 });
 
   const after = app.layout(tile);
