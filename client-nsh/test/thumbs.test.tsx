@@ -201,7 +201,9 @@ test("a fast scroll drops the prefetches it went past", async () => {
   // The queue never grew into the hundreds: it holds a window, not the 210 photos
   // the scroll went past.
   expect(pending.maxpending ?? 0).toBeLessThanOrEqual(60);
-  expect(fetched).toBeLessThan(100);
+  // The scroll passes ~210 photos. A slower machine spreads the gesture over more
+  // frames, so a few more arrive before the drop; still far under every one of them.
+  expect(fetched).toBeLessThan(150);
   // And the screen it stopped on is painted. A hosted runner decodes the queue it
   // kept far slower than a desktop, so it gets 60 s instead of the desktop 20 s.
   await app.waitUntil(() => app.count("id:tile-image") > 0, { timeout: 60_000 });

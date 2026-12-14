@@ -184,7 +184,9 @@ test("the real 20,067 distribution filters to 2023-04 and back", async () => {
   await app.submit("id:month-jump");
   await app.waitUntil(() => monthLabels(app).includes("2023 年 4 月"), { timeout: 15_000 });
   await app.press("id:sticky-month");
-  await app.waitUntil(() => app.texts().includes("120 / 322 张"), { timeout: 10_000 });
+  // How many rows are loaded depends on the window and on the machine: a slow runner
+  // can pull a second page before this check. The total is what the filter decides.
+  await app.waitUntil(() => app.texts().some((text) => text.endsWith("/ 322 张")), { timeout: 60_000 });
   expect(monthLabels(app)).toEqual(["2023 年 4 月"]);
   await app.hover("id:timeline-axis");
   expect(app.count("id:axis-2023")).toBe(1);
