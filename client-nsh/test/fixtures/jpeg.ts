@@ -40,8 +40,8 @@ export function unitOf(url: string): number {
 
 /** The fixture's loader: ask the stub, decode its base64 body. */
 export function stubThumbLoad(base: () => string, sid: () => string): ThumbLoad {
-  return async (item: PhotoItem, size: ThumbSize) => {
-    const response = await fetch(thumbUrl(base(), sid(), item, size));
+  return async (item: PhotoItem, size: ThumbSize, signal?: AbortSignal) => {
+    const response = await fetch(thumbUrl(base(), sid(), item, size), signal === undefined ? undefined : { signal });
     if (!response.ok) throw new Error(`缩略图 HTTP ${response.status}`);
     return decodeBase64(await response.text());
   };

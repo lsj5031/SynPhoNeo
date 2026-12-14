@@ -42,8 +42,11 @@ export function sharedThumbs(config: { url: string; cacheBytes?: number }, sid: 
   return shared;
 }
 
-/** How a thumbnail's bytes arrive. Production fetches; a test may decode a stub. */
-export type ThumbLoad = (item: PhotoItem, size: ThumbSize) => Promise<Uint8Array>;
+/**
+ * How a thumbnail's bytes arrive. Production fetches; a test may decode a stub. The
+ * signal ends the request when the tile leaves the screen, so its slot frees at once.
+ */
+export type ThumbLoad = (item: PhotoItem, size: ThumbSize, signal?: AbortSignal) => Promise<Uint8Array>;
 
 /**
  * Where one thumbnail is: here (`ready`), on the wire (`loading`), refused
@@ -97,7 +100,7 @@ export function fetchThumbBytes(
   sid: () => string,
   timeoutMs: number = THUMB_TIMEOUT_MS,
 ): ThumbLoad {
-  return async (item, size) =>
+  return async (item, size, cancel) =>
     runBeforeDeadline(
       async (signal) => {
         const response = await fetch(thumbUrl(base(), sid(), item, size), { signal });
@@ -106,6 +109,7 @@ export function fetchThumbBytes(
       },
       timeoutMs,
       () => new Error("缩略图请求超时：NAS 没有响应"),
+      cancel,
     );
 }
 
@@ -123,7 +127,16 @@ export class ThumbService implements ThumbSource {
   /** Set by the grid: a tile's URL became available, redraw. */
   notify: (() => void) | null = null;
   private readonly urls = new Map<string, string>();
-  private readonly inflight = new Map<string, Promise<void>>();
+  /** What each slot is doing: its priority, its size, and the switch that ends it. */
+  private readonly inflight = new Map<
+    string,
+    { item: PhotoItem; size: ThumbSize; priority: 0 | 1; controller: AbortController }
+  >();
+  /**
+   * Prefetches stopped to make room for the screen. They go back to the queue at their
+   * own priority, so no tile is left waiting on a placeholder for ever.
+   */
+  private readonly again = new Set<string>();
   private readonly failed = new Map<string, number>();
   private   readonly protectedKeys = new Set<string>();
   /** Why a request failed, by key: the viewer shows it instead of a black frame. */
@@ -187,6 +200,7 @@ export class ThumbService implements ThumbSource {
   }
 
   want(items: PhotoItem[], size: ThumbSize, priority: 0 | 1 = 0): void {
+    let waiting = 0;
     for (const item of items) {
       const key = thumbKey(item, size);
       if (this.urls.has(key) || this.inflight.has(key)) continue;
@@ -196,8 +210,29 @@ export class ThumbService implements ThumbSource {
       // A photo that scrolled into view jumps ahead of the prefetch queue.
       if (queued !== undefined && queued.priority <= priority) continue;
       this.queue.set(key, { item, size, priority });
+      if (priority === 0) waiting += 1;
     }
+    // The screen comes first: a slot a prefetch is holding goes to it now.
+    if (priority === 0) this.handOver(waiting);
     this.pump();
+  }
+
+  /**
+   * Frees slots for work on screen by stopping prefetches: their bytes are for a tile
+   * nobody is looking at. Each key goes back to the queue at the prefetch's own
+   * priority, to be read after the screen has what it needs.
+   */
+  private handOver(waiting: number): void {
+    const limit = this.options.limit ?? THUMB_CONCURRENCY;
+    let free = limit - this.active;
+    if (waiting <= 0 || free >= waiting) return;
+    for (const [key, running] of this.inflight) {
+      if (free >= waiting) return;
+      if (running.priority !== 1) continue;
+      this.again.add(key);
+      free += 1;
+      running.controller.abort();
+    }
   }
 
   /**
@@ -208,6 +243,12 @@ export class ThumbService implements ThumbSource {
     const keep = new Set(items.map((item) => thumbKey(item, size)));
     for (const key of [...this.queue.keys()]) {
       if (!keep.has(key)) this.queue.delete(key);
+    }
+    // A request for a tile the window has left is not worth a slot either: it holds
+    // one the screen's own tiles are waiting for.
+    for (const [key, running] of this.inflight) {
+      if (running.size !== size || keep.has(key)) continue;
+      running.controller.abort();
     }
   }
 
@@ -226,10 +267,14 @@ export class ThumbService implements ThumbSource {
       if (chosen === null) return;
       const [key, entry] = chosen;
       this.queue.delete(key);
+      const controller = new AbortController();
       this.active += 1;
       if (this.active > this.peakActive) this.peakActive = this.active;
-      const load = this.ensure(entry.item, entry.size, key)
+      const load = this.ensure(entry.item, entry.size, key, controller.signal)
         .catch((error: unknown) => {
+          // Stopped for the screen, or left behind by it: not a failure to show, and
+          // not a wait that ends in `tile-broken`.
+          if (controller.signal.aborted) return;
           // A tile that will not load says so (the grid draws `tile-broken`) instead of
           // looking like a wait that never ends; it is retried later.
           this.failed.set(key, this.options.now?.() ?? Date.now());
@@ -239,19 +284,26 @@ export class ThumbService implements ThumbSource {
         .finally(() => {
           this.active -= 1;
           this.inflight.delete(key);
+          // A prefetch that stepped aside for the screen waits its turn again.
+          if (this.again.delete(key)) this.queue.set(key, { item: entry.item, size: entry.size, priority: 1 });
           this.pump();
         });
-      this.inflight.set(key, load);
+      this.inflight.set(key, {
+        item: entry.item,
+        size: entry.size,
+        priority: entry.priority,
+        controller,
+      });
     }
   }
 
-  private async ensure(item: PhotoItem, size: ThumbSize, key: string): Promise<void> {
+  private async ensure(item: PhotoItem, size: ThumbSize, key: string, signal: AbortSignal): Promise<void> {
     const cached = await this.options.cache.get(key);
     if (cached !== null) {
       this.publish(key, cached);
       return;
     }
-    const bytes = await this.options.load(item, size);
+    const bytes = await this.options.load(item, size, signal);
     await this.options.cache.put(key, bytes);
     this.publish(key, bytes);
   }
