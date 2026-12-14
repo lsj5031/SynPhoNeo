@@ -46,12 +46,19 @@ Your photos never leave your own network. The app talks to your NAS and to nothi
 - A **Synology NAS** with the **Synology Photos** package installed and your photos
   added to it.
 - A DSM account that can open Synology Photos. Read access is enough.
-- **Windows 10 or 11, 64-bit.**
 - The PC and the NAS on the same network (a home LAN is the normal case).
+
+**Only Windows is published.** macOS and Linux are built from source.
+
+| System | Path |
+|---|---|
+| **Windows 10 or 11, 64-bit** | Download the portable `SynPhoNeo.zip`. Unzip it and double-click `SynPhoNeo.exe`. |
+| **macOS 14 or later** | No download. Build it on a Mac: `nsh package --target macos --out dist` in `client-nsh/` writes `dist/SynPhoNeo.app`, then open it. |
+| **Linux, 64-bit** | No download. Build it on Linux: `nsh package --target linux --out dist` in `client-nsh/` writes `dist/SynPhoNeo/`, then run the `SynPhoNeo` file in it. |
 
 You do not need Node, .NET, a browser, or Administrator rights.
 
-## Get the app
+## Get the app (Windows)
 
 The app is one folder and one file to double-click:
 
@@ -79,10 +86,17 @@ once a month. The password is still needed after a restart that outlives the ses
 
 Then the timeline opens: your newest photos first, one month under another.
 
-The app keeps its own files in `%APPDATA%\io.github.lsj5031.synphoneo\` — the NAS
-address, the encrypted session, the thumbnail cache and your last view. The password
-itself is in Windows Credential Manager, not in any of those files. To point the app at
-another NAS or account, use **切换账号** (switch account) in the top right.
+Where the app keeps its files, and where the password goes:
+
+| System | Start it | Its files | The password |
+|---|---|---|---|
+| **Windows** | Double-click `SynPhoNeo.exe`. | `%APPDATA%\io.github.lsj5031.synphoneo\` | Windows Credential Manager |
+| **macOS** | Open `SynPhoNeo.app`. The first launch needs **right-click → Open**, because the app is ad hoc signed, not notarized. | `~/Library/Application Support/io.github.lsj5031.synphoneo/` | Keychain |
+| **Linux** | Run the `SynPhoNeo` file in the build folder. | `~/.local/share/io.github.lsj5031.synphoneo/`, or the same folder under `$XDG_DATA_HOME` | Secret Service (GNOME Keyring, KWallet). With no keyring the app asks for the password at each start. |
+
+Those files hold the NAS address, the encrypted session, the thumbnail cache and your
+last view. The password is in none of them. To point the app at another NAS or account,
+use **切换账号** (switch account) in the top right.
 
 ## What you will do with it
 
@@ -272,3 +286,11 @@ SynPhoNeo is made for your own network. Please keep it there.
 
 See [`client-nsh/docs/install.md`](client-nsh/docs/install.md) (Chinese) for the build
 and packaging script, and [`README-nsh.md`](README-nsh.md) for the development notes.
+
+The Windows build is `bash scripts/package-windows.sh` in `client-nsh/`. For macOS and
+Linux, package on that system with the nsh toolchain:
+
+- **macOS 14 or later**, on a Mac: `nsh package --target macos --out dist` in
+  `client-nsh/` writes `dist/SynPhoNeo.app`.
+- **Linux**, on Linux, with GTK 4.14 or later, Pango and WebKitGTK 6.0 installed:
+  `nsh package --target linux --out dist` in `client-nsh/` writes `dist/SynPhoNeo/`.
