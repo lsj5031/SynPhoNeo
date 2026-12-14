@@ -26,7 +26,7 @@ runs), [`API_MAP.md`](../API_MAP.md) (official-API ground truth),
 |---|---|---|
 | Library | **20,066 items** seeded (20,003 photo + 63 video; per D29 the 3 synthetic live pairs never merge on this build — every seeded file is one item). During final sessions the live NAS total read 20,067–20,068 because of probe-image uploads (each exact-path-deleted after its probe) | seeding verification; probe summaries |
 | Thumbnail readiness | `sm` thumbs confirmed ready across sampled offsets 0/6000/12000/19900 before every measurement session (probe + gateway-served 200s) | `thumbnail-status` probe, `docs/PERF.md` standard |
-| Network | LAN, wired gigabit (NAS at `192.168.1.23:5000` over the local network) | environment |
+| Network | LAN, wired gigabit (NAS at `192.168.1.10:5000` over the local network) | environment |
 | Browser / viewport | Headless Chrome for Testing (Playwright chromium build) via raw CDP, `--headless=new`; 1920×1080, deviceScaleFactor 1, default density (160px cells verified in-DOM); cold browser cache per timed run (`Network.clearBrowserCache` + `setCacheDisabled`) | `docs/PERF.md` |
 | Gateway state | Warm — `/health` OK, session established via device-token login, prior requests served in-session; fresh gateway start delimits the VAL-PERF-007 log window | `docs/PERF.md` |
 | **NAS model** | **Synology DS420j** — user-supplied (2026-09-10). Not discoverable with the read-only test account (`SYNO.API.Info` / UserInfo expose no model; FileStation `getinfo` not privileged), hence recorded from the user rather than probed | user input; VAL-DEL-006 deferred note (now resolved) |

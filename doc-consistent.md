@@ -24,7 +24,7 @@ Status: original audit retained below as historical review. See [reviewed resolu
 - **Location**: `docs/OPERATIONS.md:29` vs `gateway/src/server.ts:133-135`
 - **Evidence**:
   - *Doc Claim*: `PORT=3100 WEB_DIST_DIR=../web/dist node gateway/dist/main.js` — presented under "Build + production-style start".
-  - *Code Reality*: the path is resolved against `process.cwd()` via `join(candidate, 'index.html')` and, when that check fails, `webRoot` becomes `undefined` and static serving is **silently skipped**. From the repo root, `../web/dist` resolves to `/Users/liu/Code/web/dist`, which does not exist.
+  - *Code Reality*: the path is resolved against `process.cwd()` via `join(candidate, 'index.html')` and, when that check fails, `webRoot` becomes `undefined` and static serving is **silently skipped**. From the repo root, `../web/dist` resolves to `/Users/you/Code/web/dist`, which does not exist.
   - *Executed proof*:
     ```
     $ PORT=3199 NAS_URL=http://127.0.0.1:9 WEB_DIST_DIR=../web/dist node gateway/dist/main.js &

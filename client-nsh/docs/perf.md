@@ -582,7 +582,7 @@ wheelLineHeight = 一个 notch / 3          （3 行 = 1 notch）
 
 ### 15.1 测法
 
-打包后的 `dist/SynPhoNeo/SynPhoNeo.exe`，真实 NAS（`192.168.1.23:5000`，87,733 张，116 个月），
+打包后的 `dist/SynPhoNeo/SynPhoNeo.exe`，真实 NAS（`192.168.1.10:5000`，87,733 张，116 个月），
 `view.json` 的 `itemIndex` 就是「跳过去」那条路径：恢复到一个很深的照片序号，应用会用同样的
 `ensureItems` 去要那一页，不经过任何从顶部开始的遍历。每次启动读 `<dataDir>/perf.log`。
 

@@ -37,3 +37,11 @@ logs/
 
 # Python caches from the build scripts
 __pycache__/
+
+# Local secrets and NAS config overrides
+.env.nas
+*.local
+
+# Large demo media (keep future clones light)
+docs/demo/*.webp
+docs/demo/*.mp4

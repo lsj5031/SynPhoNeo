@@ -5,7 +5,7 @@
   "arch": "arm64",
   "cpu": "Apple M5",
   "node": "v26.7.0",
-  "directory": "/Users/liu/.openclaw/tmp/synphoneo-checkpoint-profile-Jd8UbE",
+  "directory": "/tmp/synphoneo-checkpoint-profile-Jd8UbE",
   "method": "Public SessionStore.flush(); synchronous JSON + AES-GCM + mkdir + write + rename; 20 warmups then 200 timed flushes; synthetic data only; local temporary storage; no fsync or power-loss durability measurement",
   "results": [
     {
