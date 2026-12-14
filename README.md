@@ -8,7 +8,7 @@ A faster way to browse the photos on your Synology NAS.
 search](docs/demo/synphoneo-demo.webp)
 
 **A 19-second tour** — the timeline, a typed month jump, the year rail, the lightbox and
-a narrowed folder. ([MP4](docs/demo/synphoneo-demo.mp4), 4.8 MB)
+a narrowed folder. ([MP4](docs/demo/synphoneo-demo.mp4), 4.9 MB)
 
 SynPhoNeo is a private, read-only web app for **Synology Photos**. It shows your
 whole library as a fast, scrollable photo grid with a timeline, and it stays
@@ -27,8 +27,9 @@ nothing is uploaded anywhere.
 
 - **Fast photo grid** — scroll through your whole library; only what's visible
   gets loaded, so huge libraries stay responsive.
-- **Timeline** — photos are grouped by month, with a year rail down the side you
-  can drag to jump around, and density bars showing which months are busiest.
+- **Timeline** — photos are grouped by month, with a year rail down the side. The
+  rail opens as soon as the pointer is anywhere over the grid, and each year is as
+  tall as its share of the photos; drag it to jump around.
 - **Search and filters** — search by keyword, or narrow down by date, person,
   camera, lens, tag, star rating, folder, and photo/video type. Filters combine;
   keyword search uses its own mode and temporarily disables the other conditions.
@@ -52,7 +53,8 @@ A short tour, in the order you meet the app.
 
 ![The timeline: one month's photos under its header, the year rail on the right](docs/screenshots/01-timeline.png)
 
-**The timeline.** A month's photos under its header, with the year rail on the right.
+**The timeline.** A month's photos under its header, with the year rail on the right
+(take the pointer over the grid and it lists the years).
 
 ![The album list](docs/screenshots/02-albums.png)
 
@@ -65,7 +67,8 @@ grid scrolls, and the toolbar has a box to jump to a month.
 
 ![The month jump, landed on a month in an album](docs/screenshots/04-month-jump.png)
 
-**The month jump.** The box takes a month in any shape a person writes it.
+**The month jump.** The box takes a month in any shape a person writes it, and
+clears itself once the jump lands.
 
 ![One photo in the lightbox](docs/screenshots/05-lightbox.png)
 
