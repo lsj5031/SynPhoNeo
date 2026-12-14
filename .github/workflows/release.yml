@@ -40,6 +40,12 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
+      # `embed-icon.py` draws the exe's icon group from icon.svg with Pillow.
+      - name: Python dependencies (Windows)
+        if: matrix.target == 'windows'
+        shell: bash
+        run: python -m pip install --disable-pip-version-check --quiet pillow
+
       # GTK 4.14+, Pango and WebKitGTK 6.0: what the Linux runner builds and links
       # against. ubuntu-latest is 24.04, whose GTK 4 is 4.14.
       - name: Linux build dependencies

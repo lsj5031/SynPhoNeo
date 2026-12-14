@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A fast Windows app for the photos on your Synology NAS.
+A fast desktop app for the photos on your Synology NAS.
 
 ![A 19-second tour: a scroll, the year rail, a month jump, the lightbox, a folder
 search](docs/demo/synphoneo-demo.webp)
@@ -24,7 +24,7 @@ turns. The [MP4](docs/demo/synphoneo-album.mp4) is 2560 × 1520.
 The Synology Photos page in a browser is made for every device, so it asks the NAS for
 things a desktop window does not need, and it keeps only a little of what it gets.
 
-SynPhoNeo is a native Windows window that reads the same library:
+SynPhoNeo is a native desktop window that reads the same library:
 
 - **The whole library scrolls.** Photos are drawn as you reach them, so a library of
   tens of thousands of photos does not stall the window.
@@ -48,29 +48,23 @@ Your photos never leave your own network. The app talks to your NAS and to nothi
 - A DSM account that can open Synology Photos. Read access is enough.
 - The PC and the NAS on the same network (a home LAN is the normal case).
 
-**Only Windows is published.** macOS and Linux are built from source.
-
-| System | Download or build here |
-|---|---|
-| **Windows 10 or 11, 64-bit** | Download `SynPhoNeo.zip`, unzip it, double-click `SynPhoNeo.exe`. To build it: `bash client-nsh/scripts/package.sh` on Windows writes `client-nsh/dist/SynPhoNeo.zip`. |
-| **macOS 14 or later** | No download. On a Mac: `bash client-nsh/scripts/package.sh` writes `client-nsh/dist/SynPhoNeo.zip`; unzip it and open `SynPhoNeo.app` (first launch: right-click → Open). |
-| **Linux, 64-bit** | No download. With GTK 4.14 or later, Pango and WebKitGTK 6.0: `bash client-nsh/scripts/package.sh` on Linux writes `client-nsh/dist/SynPhoNeo.zip`; unzip it and run `SynPhoNeo/SynPhoNeo`. |
+| System | Download | Build from source |
+|---|---|---|
+| **Windows 10 or 11, 64-bit** | `SynPhoNeo-windows.zip` from [Releases](../../releases): unzip it, double-click `SynPhoNeo.exe`. | `bash client-nsh/scripts/package.sh` on Windows writes `client-nsh/dist/SynPhoNeo.zip`. |
+| **macOS 14 or later, Apple silicon** | `Synphoneo-macos-arm64.zip` from [Releases](../../releases): unzip it, open `SynPhoNeo.app` (first launch: right-click → Open). | The same command on a Mac writes `client-nsh/dist/SynPhoNeo.zip`. |
+| **Linux, 64-bit** | `SynPhoNeo-linux-x64.zip` from [Releases](../../releases): unzip it, run `SynPhoNeo/SynPhoNeo`. Needs GTK 4.14 or later, Pango and WebKitGTK 6.0. | The same command on Linux (same libraries) writes `client-nsh/dist/SynPhoNeo.zip`. |
 
 You do not need Node, .NET, a browser, or Administrator rights.
 
-## Get the app (Windows)
+## Get the app
 
-The app is one folder and one file to double-click:
+Every system gets one zip and no installer. Unzip it anywhere — the Desktop, a folder on
+a USB stick — and start the app the way the table says. The whole app is inside that
+folder: to remove it, delete the folder; to move it to another computer, copy the folder.
 
-1. Take `SynPhoNeo.zip` (about 13 MB) from the release you were given.
-2. Unzip it anywhere — the Desktop, a folder on `D:`, a USB stick.
-3. Open the folder and double-click **`SynPhoNeo.exe`**.
-
-There is no installer and nothing to set up. The whole app is inside that folder: to
-remove it, delete the folder. To move it to another PC, copy the folder.
-
-Windows may ask whether you trust an app from an unknown publisher. That is normal for
-an app that is not signed with a paid certificate.
+Windows may ask whether you trust an app from an unknown publisher, and macOS asks the
+same on the first launch. That is normal for an app that is not signed with a paid
+certificate. On macOS, right-click the app and choose **Open**.
 
 ## The first run
 
@@ -252,7 +246,8 @@ it on disk. Scrolling back through the same month afterwards is fast. **设置**
 (settings) shows the thumbnail cache and can clear it.
 
 **Where are the logs?**
-`%APPDATA%\io.github.lsj5031.synphoneo\logs\app.log`. The app opens no console window.
+`%APPDATA%\io.github.lsj5031.synphoneo\logs\app.log` on Windows; the same `logs/app.log`
+in the folder the table above gives for your system. The app opens no console window.
 
 ## What it will not do
 
@@ -276,7 +271,7 @@ filtered by date on this DSM build.
 SynPhoNeo is made for your own network. Please keep it there.
 
 - The app sends your DSM password to your NAS, and it keeps the session (not the
-  password) encrypted in `%APPDATA%`. Windows Credential Manager holds the password.
+  password) encrypted in its own folder. Your system's key store holds the password.
 - Over plain `http://` the password crosses your network unencrypted. That is normal on
   a home LAN and is not safe over the internet. Do not expose DSM to the internet for
   this app; use a VPN if you need to reach it from outside.

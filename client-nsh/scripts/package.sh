@@ -76,8 +76,9 @@ rm -rf dist
 case "$os" in
   windows)
     nsh package --target windows --out dist --icon icon.png --name SynPhoNeo
-    # Portable zip only, no installer: drop the Inno Setup script `nsh package` writes.
-    rm -f dist/*.iss
+    # Portable zip only, no installer: `nsh package` writes the Inno Setup script and,
+    # when Inno Setup is installed (the Windows CI runner has it), the installer too.
+    rm -f dist/*.iss dist/*-setup.exe
     py scripts/embed-manifest.py dist/SynPhoNeo/SynPhoNeo.exe
     py scripts/embed-icon.py dist/SynPhoNeo/SynPhoNeo.exe
     py scripts/zip-dist.py dist/SynPhoNeo dist/SynPhoNeo.zip
@@ -112,6 +113,12 @@ esac
 }
 [ -e dist/SynPhoNeo.zip ] || {
   echo "error: no dist/SynPhoNeo.zip" >&2
+  exit 1
+}
+
+leftover=$(ls dist/*-setup.exe dist/*.iss 2>/dev/null || true)
+[ -z "$leftover" ] || {
+  echo "error: an installer is still in dist/: $leftover" >&2
   exit 1
 }
 
