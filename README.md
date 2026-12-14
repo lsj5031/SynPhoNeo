@@ -173,10 +173,21 @@ or fewer photos in a row. The photo you were looking at stays in view.
 | 拍摄时间 / 文件名 | Shooting time / file name |
 | 相机 / 镜头 / 类型 / 标签 | Camera / lens / type / tag |
 | 照片 / 视频 | Photos / videos |
-| 清空筛选 | Clear filters |
-| 记住此设备 | Remember this device |
+| 清空所有筛选 | Clear all filters |
 | 切换账号 | Switch account |
 | 设置 | Settings |
+| 排序 / 刷新 | Sort / refresh |
+| 更多工具 | More tools |
+| 命令面板 / 快捷键 | Command palette / keyboard shortcuts |
+| 撤销 | Undo |
+| 未知日期 | Unknown date |
+| 信息 | Info (the photo's EXIF) |
+| 关闭 | Close |
+| 登录 | Log in |
+| 登录账号 / DSM 密码 | Login account / DSM password |
+| 记住这台 NAS 的密码 | Remember this NAS's password |
+| 选择账号 / 使用另一个账号 | Choose an account / use another account |
+| 验证 | Verify (the 6-digit code) |
 
 ## Screenshots
 
