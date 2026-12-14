@@ -2,20 +2,32 @@ name: Release
 
 # Pushing a tag `v*` builds the three packages and publishes them as a GitHub release
 # named after the tag. A manual run (workflow_dispatch) builds the same three zips and
-# keeps them as workflow artifacts, with no release.
+# keeps them as workflow artifacts. A manual run never publishes: if it runs on a ref that
+# carries a `v*` tag it stops with a message, because a release comes from a new tag.
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      # Kept so the intent is in the file, but a manual run cannot publish, so this is
+      # always false where it is read. A tag push carries no inputs either. The result is
+      # that no run replaces assets that a release already holds.
+      replace_assets:
+        description: "A manual run cannot publish. Push a new tag instead."
+        type: boolean
+        default: false
 
+# Read-only for the whole workflow; the publish job asks for the one write scope it needs.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   package:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -93,18 +105,93 @@ jobs:
           path: client-nsh/dist/${{ matrix.asset }}
           if-no-files-found: error
 
+  # A manual run on a `v*` tag must not touch the release that tag already published.
+  # Nothing else in this workflow publishes on `workflow_dispatch`, so this job is the
+  # one place that has to say so out loud.
+  refuse-manual-publish:
+    name: Refuse to publish from a manual run
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Say why
+        shell: bash
+        run: |
+          echo "::error::A manual run cannot publish a release for $GITHUB_REF_NAME. Push a new tag to publish, or run on a branch to build the zips as artifacts only."
+          exit 1
+
   release:
     name: Publish the release
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A tag push, and nothing else. `workflow_dispatch` is absent from this condition, so a
+    # manual run cannot reach any step below that writes the release or its assets.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its assets
+      actions: read # read the CI run for the tagged commit
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: assets
           merge-multiple: true
 
+      # A release is only built from a commit whose CI passed on main. `needs: package`
+      # says the zips built; it says nothing about the test suite, which runs in ci.yml for
+      # a different event.
+      - name: Check that CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          sha="$GITHUB_SHA"
+          runs=$(gh api "/repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs')
+          echo "$runs" | jq -c '.[] | {event, head_branch, status, conclusion, url: .html_url}'
+
+          passed=$(echo "$runs" | jq '[.[] | select(.event == "push" and .head_branch == "main" and .status == "completed" and .conclusion == "success")] | length')
+          failed=$(echo "$runs" | jq '[.[] | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped")] | length')
+
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::CI has no successful push-to-main run for $sha, so this commit is not proven ($failed failed run(s) for it). Push the commit to main, wait for CI to pass, then tag it."
+            exit 1
+          fi
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::CI has $failed failed run(s) for $sha. Fix them on main, then tag a commit that is green."
+            exit 1
+          fi
+          echo "CI passed for $sha ($passed green push-to-main run(s))."
+
+      # A published release is not a scratch space. If it already holds assets, stop and
+      # name them instead of overwriting them with whatever this run built.
+      - name: Check the release for existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPLACE_ASSETS: ${{ inputs.replace_assets }}
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "No release for $tag yet; this run creates it."
+            exit 0
+          fi
+          existing=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          if [ -z "$existing" ]; then
+            echo "Release $tag has no assets yet; this run adds them."
+            exit 0
+          fi
+          echo "Release $tag already holds:"
+          printf '%s\n' "$existing"
+          if [ "${REPLACE_ASSETS:-false}" != "true" ]; then
+            names=$(printf '%s' "$existing" | paste -sd ',' - | sed 's/,/, /g')
+            echo "::error::Release $tag already holds assets ($names). This run will not replace them. Push a new tag for a new release."
+            exit 1
+          fi
+          echo "Replacement was asked for; the next step overwrites these assets."
+
       - name: Write the notes
+        shell: bash
         run: |
           cat > notes.md <<EOF
           SynPhoNeo $GITHUB_REF_NAME — a fast, read-only desktop window onto the photos on your Synology NAS.
@@ -128,11 +215,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # No checkout in this job, so name the repository explicitly.
           GH_REPO: ${{ github.repository }}
+          REPLACE_ASSETS: ${{ inputs.replace_assets }}
+        shell: bash
         run: |
           tag="$GITHUB_REF_NAME"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" assets/*.zip --clobber
+            # The asset check above stopped unless replacement was asked for.
+            if [ "${REPLACE_ASSETS:-false}" = "true" ]; then
+              gh release upload "$tag" assets/*.zip --clobber
+            else
+              gh release upload "$tag" assets/*.zip
+            fi
           else
             gh release create "$tag" assets/*.zip --title "SynPhoNeo $tag" --notes-file notes.md
           fi
-          gh release view "$tag" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[] | {name, size}]}'
+          gh release view "$tag" --json tagName,isDraft,isPrerelease,assets --jq '{tag: .tagName, draft: .isDraft, prerelease: .isPrerelease, assets: [.assets[] | {name, size}]}'
