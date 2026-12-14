@@ -71,12 +71,22 @@ certificate. On macOS, right-click the app and choose **Open**.
 1. **NAS address.** Type the address of your NAS, for example
    `https://192.168.1.10:5001`. If you leave out `https://` the app adds it and uses
    port `5001`. You can find the port in DSM under **Control Panel → Login Portal**.
-2. **Account.** Your DSM user name. Not your password.
-3. Press **「保存并连接」** (save and connect), then type the **password**.
-
-If the account uses two-factor authentication, a box for the 6-digit code appears.
-Tick **「记住此设备」** (remember this device) and the NAS asks for a code only about
-once a month. The password is still needed after a restart that outlives the session.
+2. **Account.** Your DSM user name, in **登录账号** (login account). On a first run a
+   short form asks for the address and the account only: press **「保存并连接」** (save
+   and connect), and the login form opens with both filled in. **选择账号** (choose an
+   account) opens the accounts this computer has used; picking one fills both fields.
+3. **Password.** Type it in **DSM 密码** (DSM password), on the same form as the address
+   and the account. One press of **「登录」** (log in) sends all three to the NAS. No
+   later screen asks for the password again.
+4. **「记住这台 NAS 的密码」** (remember this NAS's password) is the box under the button,
+   and it is ticked already. It decides one thing only, the password: ticked, the app
+   keeps it in your system's key store and the next start opens without asking; not
+   ticked, the app deletes the copy it saved and the next start asks again.
+5. **Two-factor code, if the account uses one.** When the NAS asks, the form swaps the
+   password field for **「输入认证器里的 6 位验证码」** (the 6-digit code from your
+   authenticator app). Type the code and press **「验证」** (verify). There is no
+   "remember this device" box: the app sends its saved device token with each login, so
+   the NAS usually skips the code, and the app stops using that token after 30 days.
 
 Then the timeline opens: your newest photos first, one month under another.
 
