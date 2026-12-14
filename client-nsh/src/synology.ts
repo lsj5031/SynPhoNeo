@@ -383,6 +383,19 @@ export function mapRow(row: unknown): PhotoItem {
   };
 }
 
+/**
+ * The word `SYNO.Foto.Search.Search` gets. The NAS reads `keyword` as a typed
+ * value, not as text: an all-digit word is refused with
+ * `120 keyword reason=type` (probed 2026-12-14 against DSM 7.4: `keyword=2026`
+ * → 120, `keyword=2026 ` → count 531). One trailing space is what turns the
+ * digits back into a string; it does not change what matches. Every other word
+ * goes out trimmed, as typed.
+ */
+export function searchTerm(keyword: string): string {
+  const term = keyword.trim();
+  return /^\d+$/.test(term) ? `${term} ` : term;
+}
+
 /** The login form's parameters, in the gateway's order: account, passwd, format, then extras. */
 export function loginParams(
   account: string,
@@ -606,14 +619,14 @@ export class SynologyPhotos {
   /** Keyword mode is a different API, and it is slow (2–5 s on the real NAS). */
   async searchCount(keyword: string): Promise<number> {
     const data = (await this.request("SYNO.Foto.Search.Search", SEARCH_VERSION, "count_item", {
-      keyword: keyword.trim(),
+      keyword: searchTerm(keyword),
     })) as { count?: unknown } | null;
     return asNumber((data ?? {}).count) ?? 0;
   }
 
   async searchPage(offset: number, limit: number, keyword: string): Promise<PhotoItem[]> {
     const data = (await this.request("SYNO.Foto.Search.Search", SEARCH_VERSION, "list_item", {
-      keyword: keyword.trim(),
+      keyword: searchTerm(keyword),
       offset: String(offset),
       limit: String(limit),
       additional: JSON.stringify(PAGE_ADDITIONAL),
