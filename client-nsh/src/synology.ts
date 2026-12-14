@@ -39,6 +39,14 @@ const DEVICE_NAME = "SynPhoNeo";
 const USER_AGENT = "SynPhoNeo-Native";
 
 /**
+ * How long the NAS may take to answer one API call (login, list, heartbeat) before
+ * the app gives up. Generous: a NAS may be waking a disk that has been idle.
+ */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** A thumbnail is small and the grid asks for many, so it gives up sooner. */
+export const THUMB_TIMEOUT_MS = 10_000;
+
+/**
  * What a page asks the NAS to add to each row. `video_meta` only comes back for
  * videos (its `duration` is in milliseconds; `duration` as a field of its own
  * is refused with 120), and costs nothing for photos.
@@ -162,6 +170,55 @@ export class PassphraseError extends SynologyError {
   constructor() {
     super(610, "密码不对，再试一次");
     this.name = "PassphraseError";
+  }
+}
+
+/**
+ * The NAS accepted the connection and then stopped answering: the request's own
+ * deadline passed. It is its own failure, not an `UnreachableError` (an address that
+ * answered, but not like DSM) and not a `CertificateError`: the way on is to check
+ * that the NAS is awake, then retry.
+ */
+export class NasTimeoutError extends SynologyError {
+  constructor() {
+    super(undefined, "NAS 没有响应（等待超时）。请确认 NAS 已开机并连上网络，然后重试。");
+    this.name = "NasTimeoutError";
+  }
+}
+
+/**
+ * Runs one request under a deadline. The fetch is aborted at the deadline, and the
+ * timer also settles the race, so a runtime or a stub that ignores the signal still
+ * ends the wait instead of leaving the screen loading.
+ *
+ * `cancel` is the caller's own signal (a page the window left): it aborts the same
+ * controller, so that request ends the way the caller expects and is not a timeout.
+ */
+export async function runBeforeDeadline<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => Error,
+  cancel?: AbortSignal,
+): Promise<T> {
+  const controller = new AbortController();
+  const forward = () => controller.abort();
+  if (cancel?.aborted === true) controller.abort();
+  else cancel?.addEventListener("abort", forward);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(onTimeout());
+    }, timeoutMs);
+  });
+  const work = run(controller.signal);
+  // The loser of the race still settles: never an unhandled rejection.
+  void work.catch(() => undefined);
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    cancel?.removeEventListener("abort", forward);
   }
 }
 
@@ -349,10 +406,11 @@ export interface LoginResult {
 export class SynologyPhotos {
   private sid: string;
   private did: string | undefined;
+  private readonly timeoutMs: number;
 
   constructor(
     private readonly config: NasConfig,
-    session: { sid?: string; did?: string } = {},
+    session: { sid?: string; did?: string; timeoutMs?: number } = {},
     /**
      * Asked before a password leaves the app, and only then: an http:// address, and a
      * host the user has not confirmed, is refused here rather than in a screen.
@@ -361,6 +419,7 @@ export class SynologyPhotos {
   ) {
     this.sid = session.sid ?? "";
     this.did = session.did;
+    this.timeoutMs = session.timeoutMs ?? REQUEST_TIMEOUT_MS;
   }
 
   get baseUrl(): string {
@@ -745,33 +804,40 @@ export class SynologyPhotos {
     const body = new URLSearchParams({ api, version: String(version), method, ...params });
     const query = signedIn && this.sid !== "" ? `?_sid=${encodeURIComponent(this.sid)}` : "";
 
-    let response: Response;
+    let envelope: { success?: unknown; data?: unknown; error?: { code?: unknown } };
     try {
-      response = await fetch(`${this.config.url}${ENTRY}${query}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": USER_AGENT,
+      envelope = await runBeforeDeadline(
+        async (deadline) => {
+          const response = await fetch(`${this.config.url}${ENTRY}${query}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded",
+              "User-Agent": USER_AGENT,
+            },
+            body: body.toString(),
+            signal: deadline,
+          });
+          try {
+            return await response.json();
+          } catch {
+            // A port another service owns, or a proxy page: not DSM's JSON envelope.
+            throw new UnreachableError(`这个地址回答的不是 DSM（HTTP ${response.status}）：检查端口`);
+          }
         },
-        body: body.toString(),
+        this.timeoutMs,
+        () => new NasTimeoutError(),
         signal,
-      });
+      );
     } catch (error) {
       // A page the window has scrolled away from: the caller cancelled it, and it is
       // not a failure to show.
       if (signal?.aborted) throw error;
+      // The deadline, or an answer that was not DSM's: both already name the failure.
+      if (error instanceof SynologyError) throw error;
       const detail = error instanceof Error ? error.message : String(error);
       const problem = certificateFailure(detail);
       if (problem !== null) throw new CertificateError(problem);
       throw new UnreachableError(unreachableCopy(detail));
-    }
-
-    let envelope: { success?: unknown; data?: unknown; error?: { code?: unknown } };
-    try {
-      envelope = await response.json();
-    } catch {
-      // A port another service owns, or a proxy page: not DSM's JSON envelope.
-      throw new UnreachableError(`这个地址回答的不是 DSM（HTTP ${response.status}）：检查端口`);
     }
 
     if (envelope.success === true) return envelope.data ?? null;

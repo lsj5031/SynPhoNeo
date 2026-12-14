@@ -80,6 +80,8 @@ export function AuthGate(props: {
   vault?: PasswordVault;
   /** The keep-alive timer; a fixture compresses minutes into milliseconds. */
   timer?: (fn: () => void, ms: number) => () => void;
+  /** The NAS request deadline; a fixture shortens it so a hung request fails fast. */
+  requestTimeoutMs?: number;
 }) {
   const save = props.save ?? saveConfig;
   // The password goes in the operating system's store, and only its hash-named entry
@@ -320,7 +322,7 @@ export function AuthGate(props: {
       return { ok: false, reason: vaultState() === "unavailable" ? vaultReason() : "" };
     }
     const startedAtLogin = Date.now();
-    const fresh = new SynologyPhotos(active(), { did: saved?.did }, credentials);
+    const fresh = new SynologyPhotos(active(), { did: saved?.did, timeoutMs: props.requestTimeoutMs }, credentials);
     try {
       const result = await fresh.login({ password: candidate, deviceId: saved?.did });
       const now = Date.now();
@@ -451,7 +453,9 @@ export function AuthGate(props: {
     }
     saved = keep;
     await store.save(keep);
-    client.set(new SynologyPhotos(active(), { sid: keep.sid, did: keep.did }, credentials));
+    client.set(
+      new SynologyPhotos(active(), { sid: keep.sid, did: keep.did, timeoutMs: props.requestTimeoutMs }, credentials),
+    );
     errorText.set("");
     notice.set("");
     // As everywhere: the epoch moves first, so the library mounts once.
@@ -576,7 +580,7 @@ export function AuthGate(props: {
     errorText.set("");
     errorOn.set("password");
     forgetArmed.set(false);
-    const current = new SynologyPhotos(active(), { did: saved?.did }, credentials);
+    const current = new SynologyPhotos(active(), { did: saved?.did, timeoutMs: props.requestTimeoutMs }, credentials);
     try {
       const result = await current.login({
         password,
@@ -713,7 +717,11 @@ export function AuthGate(props: {
       askForPassword("");
       return;
     }
-    const current = new SynologyPhotos(active(), { sid: saved.sid, did: saved.did }, credentials);
+    const current = new SynologyPhotos(
+      active(),
+      { sid: saved.sid, did: saved.did, timeoutMs: props.requestTimeoutMs },
+      credentials,
+    );
     try {
       await current.heartbeat();
       client.set(current);
