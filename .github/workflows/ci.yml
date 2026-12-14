@@ -1,0 +1,73 @@
+name: CI
+
+# Every push to main and every pull request: typecheck, then run the app's test suite on
+# all three systems. The tests run the app, not a mock of it, so the Linux leg needs a
+# display: it runs under Xvfb. macOS and Windows runners have one.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-test:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows
+          - os: macos-14
+            target: macos
+          - os: ubuntu-latest
+            target: linux
+    steps:
+      - uses: actions/checkout@v4
+
+      # The password store is a Rust module; `nsh check` and `nsh test` build it.
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # The same libraries the app links against on Linux, plus Xvfb for the display.
+      - name: Linux dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev pkg-config clang xvfb
+          pkg-config --modversion gtk4
+
+      - name: Install nsh (Linux and macOS)
+        if: matrix.target != 'windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install nsh (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: nsh check
+        shell: bash
+        run: nsh check client-nsh
+
+      - name: nsh test (Windows, macOS)
+        if: matrix.target != 'linux'
+        shell: bash
+        run: nsh test client-nsh
+
+      # GTK opens a window even for a test run, so the headless runner gets a virtual one.
+      - name: nsh test (Linux, under Xvfb)
+        if: matrix.target == 'linux'
+        run: xvfb-run -a nsh test client-nsh

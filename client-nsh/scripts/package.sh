@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Packages SynPhoNeo for the system this script runs on, into client-nsh/dist/.
 #
-#   bash scripts/package.sh          # Windows, macOS or Linux
+#   bash scripts/package.sh                    # the system this runs on
+#   bash scripts/package.sh --target macos     # or windows, linux
+#
+# `--target` exists for CI: the release workflow gives each runner its matrix target, so
+# the job runs this script as it is instead of a copy of it.
 #
 # One portable zip per run and nothing else: dist/ is emptied first, so an old package
 # and `nsh package`'s Inno Setup script never stay behind. On every system the result is
@@ -18,7 +22,8 @@
 # Build on the system you ship to: the Linux runner is built for the machine it is built
 # on, and macOS needs a Mac (`codesign`, `sips`) for macOS 14 or later.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+cd "$(dirname "$self")/.."
 
 command -v nsh >/dev/null 2>&1 || {
   echo "error: nsh is not on PATH; see https://nsh.dev" >&2
@@ -38,14 +43,31 @@ py() {
   fi
 }
 
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) os=windows ;;
-  Darwin) os=macos ;;
-  Linux) os=linux ;;
-  *)
-    echo "error: this script packages on Windows, macOS and Linux only, not $(uname -s)" >&2
-    exit 1
-    ;;
+os=auto
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --target) os="${2:?--target needs windows, macos or linux}"; shift 2 ;;
+    --target=*) os="${1#*=}"; shift ;;
+    -h|--help) sed -n '2,20p' "$self"; exit 0 ;;
+    *) echo "error: unknown argument: $1" >&2; exit 1 ;;
+  esac
+done
+
+if [ "$os" = auto ]; then
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) os=windows ;;
+    Darwin) os=macos ;;
+    Linux) os=linux ;;
+    *)
+      echo "error: this script packages on Windows, macOS and Linux only, not $(uname -s)" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+case "$os" in
+  windows|macos|linux) ;;
+  *) echo "error: --target must be windows, macos or linux, not $os" >&2; exit 1 ;;
 esac
 
 # The newest package only: no old folder, no old zip, no installer script.

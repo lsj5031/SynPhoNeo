@@ -1,0 +1,130 @@
+name: Release
+
+# Pushing a tag `v*` builds the three packages and publishes them as a GitHub release
+# named after the tag. A manual run (workflow_dispatch) builds the same three zips and
+# keeps them as workflow artifacts, with no release.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows
+            asset: SynPhoNeo-windows.zip
+          - os: macos-14
+            target: macos
+            asset: Synphoneo-macos-arm64.zip
+          - os: ubuntu-latest
+            target: linux
+            asset: SynPhoNeo-linux-x64.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      # The password store (nsh-secure-storage) is a Rust module, so `nsh package` runs
+      # cargo. The runners ship rustup; this makes the stable toolchain the default one.
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # GTK 4.14+, Pango and WebKitGTK 6.0: what the Linux runner builds and links
+      # against. ubuntu-latest is 24.04, whose GTK 4 is 4.14.
+      - name: Linux build dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev pkg-config clang
+          pkg-config --modversion gtk4
+
+      # The install script puts `nsh` in ~/.local/bin; the next steps need it on PATH.
+      - name: Install nsh (Linux and macOS)
+        if: matrix.target != 'windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install nsh (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install nsh (check)
+        shell: bash
+        run: nsh --version
+
+      # The same script a person runs locally, given the matrix target.
+      - name: Package
+        shell: bash
+        run: bash client-nsh/scripts/package.sh --target ${{ matrix.target }}
+
+      # `dist/` holds only the newest package, under one name; the release asset carries
+      # the platform. No installer is written by the script for any target.
+      - name: Name the release asset
+        shell: bash
+        run: |
+          cp client-nsh/dist/SynPhoNeo.zip "client-nsh/dist/${{ matrix.asset }}"
+          ls -l "client-nsh/dist/${{ matrix.asset }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: client-nsh/dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Write the notes
+        run: |
+          cat > notes.md <<EOF
+          SynPhoNeo $GITHUB_REF_NAME — a fast, read-only desktop window onto the photos on your Synology NAS.
+
+          **Pick the zip for your system:**
+
+          - \`SynPhoNeo-windows.zip\` — Windows 10 or 11, 64-bit. Unzip it, double-click \`SynPhoNeo.exe\`.
+          - \`Synphoneo-macos-arm64.zip\` — macOS 14 or later on Apple silicon. Unzip it, open \`SynPhoNeo.app\`; the first launch needs right-click → Open.
+          - \`SynPhoNeo-linux-x64.zip\` — Linux x86_64 with GTK 4.14 or later, Pango and WebKitGTK 6.0. Unzip it, run \`SynPhoNeo/SynPhoNeo\`.
+
+          **What it does:** browse the whole library, albums, folders, filters, search by file name and a lightbox, without the DSM web page. Thumbnails stay on your computer, the app opens where you left off, and the DSM password goes into your system's key store (Windows Credential Manager, macOS Keychain, Linux Secret Service). It only reads: nothing in the library is renamed, moved or deleted.
+
+          **Needs:** a Synology NAS with Synology Photos installed, and a DSM account that can open it. Keep the app on your own network.
+
+          The full guide, the keyboard shortcuts and troubleshooting are in the repository's README.
+          EOF
+          cat notes.md
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" assets/*.zip --clobber
+          else
+            gh release create "$tag" assets/*.zip --title "SynPhoNeo $tag" --notes-file notes.md
+          fi
+          gh release view "$tag" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[] | {name, size}]}'
