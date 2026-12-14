@@ -32,6 +32,8 @@ const FOLDER_VERSION = 2;
 const FILTER_VERSION = 4;
 const TAG_VERSION = 2;
 const ALBUM_VERSION = 5;
+/** How many albums one `Browse.Album list` answer carries at most. */
+const ALBUM_PAGE = 200;
 const DOWNLOAD_VERSION = 2;
 const THUMB_VERSION = 2;
 const USER_INFO_VERSION = 1;
@@ -74,6 +76,15 @@ export interface AlbumNode {
   /** The cover's thumbnail unit id; undefined when the album has no cover yet. */
   coverUnitId?: number;
   coverCacheKey?: string;
+}
+
+/**
+ * What `albums()` read of the NAS's album list. `stoppedBy` is set when a later page
+ * failed: the albums here are real, but the list is not the whole library.
+ */
+export interface AlbumList {
+  albums: AlbumNode[];
+  stoppedBy?: Error;
 }
 
 export interface PhotoItem {
@@ -678,37 +689,60 @@ export class SynologyPhotos {
    * The albums `Browse.Album list` reports. Probed 2026-12-08 (docs/api-probe.md §14):
    * name, the NAS's own `item_count`, and a cover thumbnail shaped exactly like a
    * photo's. What is inside one is `albumPage` below.
+   *
+   * One answer carries at most `ALBUM_PAGE` rows, so a library with more albums takes
+   * several: the loop asks the next offset until the NAS answers short, and hands the
+   * albums back in the order the NAS gave them. A later page that fails does not empty
+   * the list — the albums already read stay, and `stoppedBy` says why the rest is not
+   * here.
    */
-  async albums(): Promise<AlbumNode[]> {
-    const data = (await this.request("SYNO.Foto.Browse.Album", ALBUM_VERSION, "list", {
-      offset: "0",
-      limit: "200",
-      additional: JSON.stringify(["thumbnail"]),
-    })) as { list?: unknown } | null;
-
-    const list = (data ?? {}).list;
-    if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的相册列表格式不对");
+  async albums(): Promise<AlbumList> {
     const out: AlbumNode[] = [];
-    for (const entry of list as {
-      id?: unknown;
-      name?: unknown;
-      item_count?: unknown;
-      shared?: unknown;
-      additional?: { thumbnail?: { unit_id?: unknown; cache_key?: unknown } } | null;
-    }[]) {
-      const id = asNumber(entry?.id);
-      if (id === undefined) continue;
-      const thumb = entry?.additional?.thumbnail;
-      out.push({
-        id,
-        name: asString(entry?.name),
-        shared: entry?.shared === true,
-        itemCount: asNumber(entry?.item_count) ?? 0,
-        coverUnitId: asNumber(thumb?.unit_id),
-        coverCacheKey: asString(thumb?.cache_key) || undefined,
-      });
+    for (let offset = 0; ; offset += ALBUM_PAGE) {
+      let list: unknown;
+      try {
+        const data = (await this.request("SYNO.Foto.Browse.Album", ALBUM_VERSION, "list", {
+          offset: String(offset),
+          limit: String(ALBUM_PAGE),
+          additional: JSON.stringify(["thumbnail"]),
+        })) as { list?: unknown } | null;
+        list = (data ?? {}).list;
+      } catch (error) {
+        // Nothing read yet is not a list, so the first page's failure is the whole read.
+        if (offset === 0) throw error;
+        // A swept session is the app's business, not a short list.
+        if (error instanceof SessionExpiredError) throw error;
+        return { albums: out, stoppedBy: error instanceof Error ? error : new SynologyError(undefined, String(error)) };
+      }
+      if (!Array.isArray(list)) {
+        const bad = new SynologyError(undefined, "NAS 返回的相册列表格式不对");
+        if (offset === 0) throw bad;
+        return { albums: out, stoppedBy: bad };
+      }
+      const before = out.length;
+      for (const entry of list as {
+        id?: unknown;
+        name?: unknown;
+        item_count?: unknown;
+        shared?: unknown;
+        additional?: { thumbnail?: { unit_id?: unknown; cache_key?: unknown } } | null;
+      }[]) {
+        const id = asNumber(entry?.id);
+        if (id === undefined) continue;
+        const thumb = entry?.additional?.thumbnail;
+        out.push({
+          id,
+          name: asString(entry?.name),
+          shared: entry?.shared === true,
+          itemCount: asNumber(entry?.item_count) ?? 0,
+          coverUnitId: asNumber(thumb?.unit_id),
+          coverCacheKey: asString(thumb?.cache_key) || undefined,
+        });
+      }
+      // A short page is the last one, and a page that adds nothing stops a NAS that
+      // ignores `offset` from asking for ever.
+      if (list.length < ALBUM_PAGE || out.length === before) return { albums: out };
     }
-    return out;
   }
 
   /**

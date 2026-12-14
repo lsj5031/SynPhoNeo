@@ -2658,14 +2658,23 @@ export function Library(props: {
     }
   }
 
-  /** The album list: asked once per session, and only when the 相册 view is opened. */
+  /**
+   * The album list: asked once per session, and only when the 相册 view is opened. A
+   * list that stopped before its last page is still the list: it stays on screen, and
+   * the line above the grid says how far it got, with the retry beside it.
+   */
   async function loadAlbums() {
     if (albumsLoaded() || albumsLoading()) return;
     albumsLoading.set(true);
     albumError.set("");
     try {
-      albums.set(await props.client().albums());
-      albumsLoaded.set(true);
+      const read = await props.client().albums();
+      albums.set(read.albums);
+      if (read.stoppedBy === undefined) {
+        albumsLoaded.set(true);
+      } else {
+        albumError.set(`相册只读到 ${read.albums.length} 个：${messageOf(read.stoppedBy)}`);
+      }
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
@@ -4146,7 +4155,7 @@ export function Library(props: {
               <Notice
                 testID="album-error"
                 tone="error"
-                title="相册读不到"
+                title={albums().length === 0 ? "相册读不到" : "相册没有读完"}
                 detail={albumError()}
                 action={{
                   label: "重试",
