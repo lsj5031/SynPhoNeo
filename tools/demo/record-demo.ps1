@@ -302,7 +302,7 @@ $webp = Join-Path $out "synphoneo-demo.webp"
 $mp4 = Join-Path $out "synphoneo-demo.mp4"
 $poster = Join-Path $out "synphoneo-demo-poster.png"
 
-& ffmpeg -y -t $take -i $raw -vf "fps=12,scale=1200:-2:flags=lanczos" -c:v libwebp -lossless 0 -q:v 20 -loop 0 -an $webp
+& ffmpeg -y -t $take -i $raw -vf "fps=12,scale=1200:-2:flags=lanczos" -c:v libwebp -lossless 0 -q:v 18 -loop 0 -an $webp
 & ffmpeg -y -t $take -i $raw -vf "scale=1200:-2:flags=lanczos" -c:v libx264 -profile:v high -crf 24 -preset slow -pix_fmt yuv420p -movflags +faststart -an $mp4
 & ffmpeg -y -t $take -ss 1.2 -i $raw -frames:v 1 -vf "scale=1200:-2:flags=lanczos" $poster
 
