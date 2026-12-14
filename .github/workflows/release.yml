@@ -23,7 +23,7 @@ jobs:
           - os: windows-latest
             target: windows
             asset: SynPhoNeo-windows.zip
-          - os: macos-14
+          - os: macos-15
             target: macos
             asset: Synphoneo-macos-arm64.zip
           - os: ubuntu-latest

@@ -22,7 +22,7 @@ jobs:
         include:
           - os: windows-latest
             target: windows
-          - os: macos-14
+          - os: macos-15
             target: macos
           - os: ubuntu-latest
             target: linux
