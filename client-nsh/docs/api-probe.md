@@ -333,8 +333,8 @@ nsh package --target windows --out dist --icon icon.png --name SynPhoNeo
 ```
 
 它把预编译的 Windows runner 拷成 `<name>.exe`（图标嵌进 exe）、bundle 放在旁边的 `nsh/` 里，
-再压一份 `<name>.zip`。目标机器上不需要 NSH、Node 或 Rust。仓库里的 `scripts/package-windows.sh`
-就是这一行；`dist/` 已进 `.gitignore`。
+再压一份 `<name>.zip`。目标机器上不需要 NSH、Node 或 Rust。仓库里的 `scripts/package.sh`
+的 Windows 分支就是这几行；`dist/` 已进 `.gitignore`。
 
 | 产物 | 大小 |
 | --- | --- |

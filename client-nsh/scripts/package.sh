@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Packages SynPhoNeo for the system this script runs on, into client-nsh/dist/.
+#
+#   bash scripts/package.sh          # Windows, macOS or Linux
+#
+# One portable zip per run and nothing else: dist/ is emptied first, so an old package
+# and `nsh package`'s Inno Setup script never stay behind. On every system the result is
+# `dist/SynPhoNeo.zip` with one top-level item:
+#
+#   Windows  dist/SynPhoNeo/SynPhoNeo.exe + nsh/   double-click the exe
+#   macOS    dist/SynPhoNeo.app                    open it (first launch: right-click → Open)
+#   Linux    dist/SynPhoNeo/                       run the `SynPhoNeo` executable inside
+#
+# Windows needs the extra steps: `nsh package` copies the prebuilt runner without the DPI
+# manifest or the icon of `icon.svg`, so both are written into the exe afterwards and the
+# zip is rebuilt from the patched files. macOS and Linux need nothing after `nsh package`.
+#
+# Build on the system you ship to: the Linux runner is built for the machine it is built
+# on, and macOS needs a Mac (`codesign`, `sips`) for macOS 14 or later.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+command -v nsh >/dev/null 2>&1 || {
+  echo "error: nsh is not on PATH; see https://nsh.dev" >&2
+  exit 1
+}
+
+# The Windows runner is patched by the Python scripts in this folder. `python3` is a
+# Microsoft Store stub on a stock Windows, so the first interpreter that really runs wins.
+py() {
+  if python3 -c "" >/dev/null 2>&1; then
+    python3 "$@"
+  elif python -c "" >/dev/null 2>&1; then
+    python "$@"
+  else
+    echo "error: python 3 is needed for this step" >&2
+    exit 1
+  fi
+}
+
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) os=windows ;;
+  Darwin) os=macos ;;
+  Linux) os=linux ;;
+  *)
+    echo "error: this script packages on Windows, macOS and Linux only, not $(uname -s)" >&2
+    exit 1
+    ;;
+esac
+
+# The newest package only: no old folder, no old zip, no installer script.
+rm -rf dist
+
+case "$os" in
+  windows)
+    nsh package --target windows --out dist --icon icon.png --name SynPhoNeo
+    # Portable zip only, no installer: drop the Inno Setup script `nsh package` writes.
+    rm -f dist/*.iss
+    py scripts/embed-manifest.py dist/SynPhoNeo/SynPhoNeo.exe
+    py scripts/embed-icon.py dist/SynPhoNeo/SynPhoNeo.exe
+    py scripts/zip-dist.py dist/SynPhoNeo dist/SynPhoNeo.zip
+    package=dist/SynPhoNeo/SynPhoNeo.exe
+    ;;
+  macos)
+    # Ad hoc signed without `--sign`: Gatekeeper needs right-click → Open the first time.
+    nsh package --target macos --out dist --name SynPhoNeo
+    rm -f dist/*.iss
+    # `ditto` keeps the bundle's modes, symlinks and extended attributes; plain `zip`
+    # does not, and an unzipped `.app` can lose the executable bit.
+    ditto -c -k --keepParent dist/SynPhoNeo.app dist/SynPhoNeo.zip
+    package=dist/SynPhoNeo.app
+    ;;
+  linux)
+    # Needs GTK 4.14 or later, Pango and WebKitGTK 6.0 where it runs.
+    nsh package --target linux --out dist --name SynPhoNeo
+    rm -f dist/*.iss
+    if command -v zip >/dev/null 2>&1; then
+      ( cd dist && zip -qry SynPhoNeo.zip SynPhoNeo )
+    else
+      # No zip on this machine: the same archive, with the executable's mode kept.
+      py scripts/zip-dir.py dist/SynPhoNeo dist/SynPhoNeo.zip
+    fi
+    package=dist/SynPhoNeo/SynPhoNeo
+    ;;
+esac
+
+[ -e "$package" ] || {
+  echo "error: nsh package did not write $package" >&2
+  exit 1
+}
+[ -e dist/SynPhoNeo.zip ] || {
+  echo "error: no dist/SynPhoNeo.zip" >&2
+  exit 1
+}
+
+echo "→ $(pwd)/$package"
+echo "→ $(pwd)/dist/SynPhoNeo.zip"
+du -h dist/SynPhoNeo.zip 2>/dev/null || ls -lh dist/SynPhoNeo.zip

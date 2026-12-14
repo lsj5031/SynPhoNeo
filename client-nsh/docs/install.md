@@ -2,7 +2,8 @@
 
 ## 1. 拿到产物
 
-`bash scripts/package-windows.sh` 会在 `client-nsh/dist/` 下生成两样东西：
+`bash scripts/package.sh` 按当前系统打包，会在 `client-nsh/dist/` 下生成一个 zip 和解开的目录
+（macOS 和 Linux 的打包与验证见 `docs/verify-platforms.md`）：
 
 ```
 client-nsh/dist/SynPhoNeo/SynPhoNeo.exe    ← 运行时 + 应用都在这个目录里
@@ -11,7 +12,8 @@ client-nsh/dist/SynPhoNeo.zip              ← 同样的目录压成一个包，
 
 不需要装 NSH、Node 或 Rust：`SynPhoNeo.exe` 旁边就是它要的全部文件，双击就能开窗。
 大小：`SynPhoNeo/` 目录 **30 MB**（exe 自己 30 MB），`SynPhoNeo.zip` **13 MB**，发人用 zip。
-（`dist/` 是构建产物，不进仓库；图标已经嵌进 exe，窗口标题就叫 SynPhoNeo。）
+（`dist/` 是构建产物，不进仓库；图标已经嵌进 exe，窗口标题就叫 SynPhoNeo。脚本每次先清空
+`dist/`，只留这一次的产物，也不会写安装包。）
 
 ## 2. 第一次双击
 

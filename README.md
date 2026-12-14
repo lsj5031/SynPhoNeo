@@ -50,11 +50,11 @@ Your photos never leave your own network. The app talks to your NAS and to nothi
 
 **Only Windows is published.** macOS and Linux are built from source.
 
-| System | Path |
+| System | Download or build here |
 |---|---|
-| **Windows 10 or 11, 64-bit** | Download the portable `SynPhoNeo.zip`. Unzip it and double-click `SynPhoNeo.exe`. |
-| **macOS 14 or later** | No download. Build it on a Mac: `nsh package --target macos --out dist` in `client-nsh/` writes `dist/SynPhoNeo.app`, then open it. |
-| **Linux, 64-bit** | No download. Build it on Linux: `nsh package --target linux --out dist` in `client-nsh/` writes `dist/SynPhoNeo/`, then run the `SynPhoNeo` file in it. |
+| **Windows 10 or 11, 64-bit** | Download `SynPhoNeo.zip`, unzip it, double-click `SynPhoNeo.exe`. To build it: `bash client-nsh/scripts/package.sh` on Windows writes `client-nsh/dist/SynPhoNeo.zip`. |
+| **macOS 14 or later** | No download. On a Mac: `bash client-nsh/scripts/package.sh` writes `client-nsh/dist/SynPhoNeo.zip`; unzip it and open `SynPhoNeo.app` (first launch: right-click → Open). |
+| **Linux, 64-bit** | No download. With GTK 4.14 or later, Pango and WebKitGTK 6.0: `bash client-nsh/scripts/package.sh` on Linux writes `client-nsh/dist/SynPhoNeo.zip`; unzip it and run `SynPhoNeo/SynPhoNeo`. |
 
 You do not need Node, .NET, a browser, or Administrator rights.
 
@@ -287,10 +287,7 @@ SynPhoNeo is made for your own network. Please keep it there.
 See [`client-nsh/docs/install.md`](client-nsh/docs/install.md) (Chinese) for the build
 and packaging script, and [`README-nsh.md`](README-nsh.md) for the development notes.
 
-The Windows build is `bash scripts/package-windows.sh` in `client-nsh/`. For macOS and
-Linux, package on that system with the nsh toolchain:
-
-- **macOS 14 or later**, on a Mac: `nsh package --target macos --out dist` in
-  `client-nsh/` writes `dist/SynPhoNeo.app`.
-- **Linux**, on Linux, with GTK 4.14 or later, Pango and WebKitGTK 6.0 installed:
-  `nsh package --target linux --out dist` in `client-nsh/` writes `dist/SynPhoNeo/`.
+`bash client-nsh/scripts/package.sh` packages for the system it runs on and writes one
+zip to `client-nsh/dist/`. It needs the nsh toolchain, and on Linux also GTK 4.14 or
+later, Pango and WebKitGTK 6.0. The steps for a Mac and for Linux are in
+[`client-nsh/docs/verify-platforms.md`](client-nsh/docs/verify-platforms.md).

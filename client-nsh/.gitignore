@@ -6,7 +6,7 @@ out/
 # thumbnail cache (lives in %APPDATA%; never commit the images)
 cache/
 
-# the packaged app (scripts/package-windows.sh): a build product, not source
+# the packaged app (scripts/package.sh): a build product, not source
 dist/
 
 # the motion grab is built, not committed

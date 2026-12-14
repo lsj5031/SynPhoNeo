@@ -62,7 +62,7 @@ client-nsh/scripts/visual.sh                   # 重拍 README 的七张截图
 
 ```bash
 cd client-nsh
-bash scripts/package-windows.sh   # = nsh package --target windows --out dist --icon icon.png --name SynPhoNeo
+bash scripts/package.sh   # 按当前系统打包：Windows / macOS / Linux，产物都是 dist/SynPhoNeo.zip
 ```
 
 产物在 `client-nsh/dist/SynPhoNeo/SynPhoNeo.exe`（目录 27 MB，`dist/SynPhoNeo.zip` 12 MB）：
@@ -242,7 +242,7 @@ cp nas.config.example.json nas.config.json
 四处都是同一套：`nsh.json` 的 `"icon": "icon.png"` 管 `nsh run`；`nsh package --icon icon.png`
 管 exe。`nsh package` 只会把那张 PNG 缩成一张嵌进去，所以打包后 `scripts/embed-icon.py` 用
 `BeginUpdateResource` 把 exe 的图标组改写成 `icon.svg` 直接渲染的 16/32/48/64/128/256，
-`scripts/zip-dist.py` 再把 zip 重打一遍（`scripts/package-windows.sh` 里依次做）。
+`scripts/zip-dist.py` 再把 zip 重打一遍（`scripts/package.sh` 的 Windows 分支里依次做）。
 
 校验（逐像素）：`ExtractAssociatedIcon(SynPhoNeo.exe)` 取出的 32×32 与 `icons/icon-32.png`
 **0 像素不同**；打包应用窗口的 `GCLP_HICON` 64×64 与 `icons/icon-64.png` 也 **0 像素不同**。
@@ -411,6 +411,6 @@ sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monos
 3. 首屏还可以更快：先只拉 40 张上屏，再在后台补到 120；`List` 的 `estimatedItemSize`
    已按列宽算好，滚动时不用再估。
 4. 分页失败重试与断线提示现在只有一行红字，值得做成可重试的错误态。
-5. 分发已经能双击了（`scripts/package-windows.sh` → `dist/SynPhoNeo.zip`）；还缺安装包：
+5. 分发已经能双击了（`scripts/package.sh` → `dist/SynPhoNeo.zip`）；还缺安装包：
    `nsh package --format msix` 或 `winget install JRSoftware.InnoSetup` 后用 `dist/SynPhoNeo.iss`，
    两者都还没有签名（SmartScreen 会提示）。
