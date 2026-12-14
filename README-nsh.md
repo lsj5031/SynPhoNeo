@@ -4,8 +4,8 @@
 [Native Shell (NSH)](https://nsh.dev/) 写：Windows 上是原生 Win32 窗口 + Direct2D，
 样式层是 [shadcn-nsh](https://shadcn-nsh.aning.dev/)。
 
-代码在 `client-nsh/`，和原来的 Web 版（`web/` + `gateway/`）完全分开，互不影响。
-分支 `nsh-client`，未推远端。
+代码在 `client-nsh/`，是这个仓库唯一的应用。原来的 Web 版（`web/` + `gateway/`）
+已于 2026-12-14 从仓库删除，下面提到它的地方都是当时的对照记录。
 
 ## 可行性验证结论
 
@@ -316,8 +316,8 @@ sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monos
 
 - **真 NAS 上的首屏时间：没测。** 这台机器上没有可用的 NAS 凭据，我也没有把任何地址或
   账号写进仓库。
-- **原 Web 版 vs 这个客户端的对比：没测。** 要比就得把 Web 版（gateway + web）在本机
-  跑起来对着同一份数据测，这次没做。
+- **原 Web 版 vs 这个客户端的对比：没测。** 要比就得把已删除的 Web 版在本机跑起来对着
+  同一份数据测，这次没做。
 
 想自己补这两个数：填好 `nas.config.json` 后 `nsh run`，日志里的
 `[perf] login` / `[perf] login+count` / `[perf] first-page` / `[perf] first-thumb`

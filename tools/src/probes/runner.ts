@@ -1,7 +1,7 @@
 /**
  * M0 probe-kit runner (PRD §9 + research §16) — runs every probe SERIALY
  * against the REAL seeded NAS, records sanitized JSON fixtures into
- * `gateway/test/fixtures/` and a sanitized session log into
+ * `.fixtures/probe-fixtures/` and a sanitized session log into
  * `.fixtures/probe-runs/<ts>/`, and prints the measurements that API_MAP.md
  * documents. Read-only discipline: the only writes are the two
  * mission-sanctioned FileStation operations (CreateFolder empty-folder
@@ -96,7 +96,7 @@ async function main(): Promise<void> {
 
   // Secrets scrubbed from every output; sid/did appended right after login.
   const secrets: string[] = [cfg.password, cfg.totpSecret]
-  const fixturesDir = join(import.meta.dirname, '..', '..', '..', 'gateway', 'test', 'fixtures')
+  const fixturesDir = join(import.meta.dirname, '..', '..', '..', '.fixtures', 'probe-fixtures')
   const runDir = join(import.meta.dirname, '..', '..', '..', '.fixtures', 'probe-runs', new Date().toISOString().replace(/[:.]/g, '-'))
   mkdirSync(fixturesDir, { recursive: true })
   mkdirSync(runDir, { recursive: true })
@@ -203,7 +203,7 @@ async function main(): Promise<void> {
   }
 
   console.log(`\n== done == ${calls.length} calls in ${Math.round((Date.now() - t0) / 1000)}s`)
-  console.log(`fixtures written → gateway/test/fixtures/: ${writtenFixtures.join(', ') || 'NONE'}`)
+  console.log(`fixtures written → .fixtures/probe-fixtures/: ${writtenFixtures.join(', ') || 'NONE'}`)
   console.log(`session log → ${runDir}`)
   if (failures.length > 0) {
     console.error(`FAILURES (${failures.length}): ${failures.join(' | ')}`)

@@ -1,7 +1,7 @@
 /**
  * Output sanitization for recorded probe data (mission invariant #6).
  *
- * Every JSON value written to `gateway/test/fixtures/` or printed goes through
+ * Every JSON value written to `.fixtures/probe-fixtures/` or printed goes through
  * `sanitizeJson`: the serialized text is scrubbed of every live secret value
  * (sid, did, password, TOTP secret) plus credential-shaped URL fragments.
  * Fixture files must be commit-safe.

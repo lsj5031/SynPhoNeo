@@ -1,6 +1,4 @@
 packages:
-  - gateway
-  - web
   - tools
 
 # pnpm 11 blocks dependency build scripts by default; esbuild's postinstall is

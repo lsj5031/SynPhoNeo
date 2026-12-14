@@ -29,8 +29,8 @@ pnpm --filter synphoneo-tools probe -- --only apiInfo,facets
 ```
 
 Runs every PRD §9 + research §16 probe against the REAL NAS with the verified
-login recipe, records sanitized JSON fixtures into `gateway/test/fixtures/`
-(unit-test inputs) and a sanitized session log into
+login recipe, records sanitized JSON fixtures into `.fixtures/probe-fixtures/`
+(gitignored, for comparison against `API_MAP.md`) and a sanitized session log into
 `.fixtures/probe-runs/<ts>/`, then logs out. Read-only except the two
 mission-sanctioned FileStation writes (empty-folder fixture
 `/home/Photos/zz-probe-empty` — kept for validators — and one probe image that
@@ -124,9 +124,9 @@ pnpm --filter synphoneo-tools forwarder -- [--listen 3150] [--target http://<hos
 # default target: NAS_URL from .env.nas; listens on 127.0.0.1:3150
 ```
 
-Raw TCP front-door used by user-testing: point a throwaway gateway's
-`NAS_URL` at `http://127.0.0.1:3150`, then kill the forwarder (by PID) to
-simulate a NAS outage mid-session. Never touch the real NAS.
+Raw TCP front-door for outage testing: point a client at `http://127.0.0.1:3150`
+in place of the NAS address, then kill the forwarder (by PID) to simulate a NAS
+outage mid-session. Never touch the real NAS.
 
 ## Tests
 

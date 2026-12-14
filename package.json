@@ -2,7 +2,7 @@
   "name": "synphoneo",
   "version": "0.0.0",
   "private": true,
-  "description": "SynPhoNeo \u2014 read-only fast photo-browsing frontend for Synology Photos (PRD.md)",
+  "description": "SynPhoNeo — read-only fast photo browsing for Synology Photos, native Windows client (client-nsh/)",
   "packageManager": "pnpm@11.1.0",
   "engines": {
     "node": ">=22"
@@ -12,6 +12,6 @@
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
     "build": "pnpm -r build",
-    "test:integration": "pnpm --filter synphoneo-gateway test:integration && pnpm --filter synphoneo-tools test:integration"
+    "test:integration": "pnpm --filter synphoneo-tools test:integration"
   }
 }
