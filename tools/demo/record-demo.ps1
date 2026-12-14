@@ -359,8 +359,6 @@ function Centre-Of($table, [string]$name) {
   $r = $table[$name]
   return @(($r.X + $r.W / 2), ($r.Y + $r.H / 2))
 }
-$pathPoint = Centre-Of $rects "path"
-
 # The album clip starts on the album list, but its first photo is a tile of the album's
 # own grid, which sits where the first tile of the timeline sits.
 $tilePoint = Centre-Of $rects "tile"
@@ -410,12 +408,8 @@ try {
   Pause 520
   Key 0x0D 0              # enter: the first row, the 2024 folder
   Pause 1600            # the folder's first page
-  # The list stays where it was over the grid after a folder is picked (Esc does not
-  # put it away while its search box has the keyboard), so the path button is pressed
-  # again, the way a person does, and the narrowed grid is what the clip ends on.
-  Move-Smooth $pathPoint[0] $pathPoint[1] 380 0.02
-  Click $pathPoint[0] $pathPoint[1]
-  Pause 620
+  # The list puts itself away once a folder is chosen, so no press is needed to hide
+  # it: the pointer just comes to rest off the narrowed grid the clip ends on.
   Move-Smooth 300 430 320 0.02
   Pause 560
 

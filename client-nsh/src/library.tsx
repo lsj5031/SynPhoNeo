@@ -756,10 +756,7 @@ export function Library(props: {
         label: "全部照片",
         group: "",
         depth: 0,
-        run: () => {
-          showTimeline();
-          closePath();
-        },
+        run: () => showTimeline(),
       });
     }
     if (hit("相册")) {
@@ -768,10 +765,7 @@ export function Library(props: {
         label: "相册",
         group: "",
         depth: 0,
-        run: () => {
-          showAlbums();
-          closePath();
-        },
+        run: () => showAlbums(),
       });
     }
     for (const album of albums()) {
@@ -781,10 +775,7 @@ export function Library(props: {
         label: album.name,
         group: "相册",
         depth: 1,
-        run: () => {
-          closePath();
-          void openAlbumAt(album.id);
-        },
+        run: () => void openAlbumAt(album.id),
       });
     }
     for (const row of treeRowsNow()) {
@@ -828,9 +819,17 @@ export function Library(props: {
     pathIndex.set((pathIndex() + delta + length) % length);
   }
 
+  /**
+   * Chooses a row. The list is a picker, so a row ends it: it goes away by itself,
+   * pressed by the mouse or taken with Enter. Every row runs through here — the
+   * library, the albums and the folders — so a chosen place never sits under the list
+   * it was chosen from.
+   */
   function runPath(index: number) {
     const entry = pathEntries()[index];
-    if (entry !== undefined) entry.run();
+    if (entry === undefined) return;
+    entry.run();
+    closePath();
   }
 
   /** A month header: the month's own range, and the same header again lets it go. */
@@ -3254,7 +3253,10 @@ export function Library(props: {
     );
   });
 
-  // The path's list takes the arrows and Enter while it is open; Esc is above.
+  // The path's list takes the arrows, Enter and Esc while it is open. Its search box
+  // takes the keyboard as soon as the list opens, so the binding has to go over a
+  // focused field (`overFocused`): without that the field keeps the key and the list
+  // cannot be put away.
   effect(() => {
     if (!pathOpen()) return;
     return keymap.bind(
@@ -3262,6 +3264,7 @@ export function Library(props: {
         down: () => movePath(1),
         up: () => movePath(-1),
         enter: () => runPath(pathIndex()),
+        escape: () => closePath(),
       },
       { when: "always", overFocused: true },
     );

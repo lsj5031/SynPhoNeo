@@ -73,7 +73,7 @@ the DPI itself. `[demo] rect …` from the prep prints the live ones.
 | Month box | — | `M` focuses it, so no click can miss it |
 | First photo | 112, 207 | click |
 | Path list | — | `Ctrl+L` focuses its search box |
-| Folder | — | `Enter` on the first row, then `Esc` puts the list away |
+| Folder | — | `Enter` on the first row; the list puts itself away |
 | Album row | — | click, from the prep's `path-albums` |
 | Album cover | — | click, from the album prep's `album-cover` |
 

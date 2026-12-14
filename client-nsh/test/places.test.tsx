@@ -221,6 +221,44 @@ test("one list under the path, and Esc puts it away", async () => {
   expect(app.shows("id:photo-grid")).toBe(true);
 });
 
+test("a chosen place ends the path's list, and Esc takes it from its search box", async () => {
+  const app = await signIn();
+
+  // A pressed folder row is a place chosen: the list goes away with it, and the grid
+  // under it is the one the row picked.
+  await openPath(app);
+  await app.waitFor("id:path-folder-102", { timeout: 10_000 });
+  await app.press("id:path-folder-102");
+  await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("文件夹 › 2026 › 旅行")), { timeout: 15_000 });
+  expect(app.texts()).toContain("80 / 80 张");
+
+  // The list opens with its search box holding the keyboard: typing narrows the rows,
+  // and Enter on the match chooses it and ends the list the same way.
+  await app.keyboard.press("mod+l");
+  await app.waitFor("id:path-popover", { timeout: 10_000 });
+  await app.type("id:path-search", "家庭照片");
+  await app.waitFor("id:path-folder-101", { timeout: 10_000 });
+  expect(app.shows("id:path-folder-102")).toBe(false);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("文件夹 › 2026 › 家庭照片")), {
+    timeout: 15_000,
+  });
+
+  // Esc puts the list away even with the keyboard in that box…
+  await app.press("id:path-open");
+  await app.waitFor("id:path-search", { timeout: 10_000 });
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
+  // …and the next Esc belongs to whatever is under it. Nothing here, so the grid and
+  // the folder stay, and no second layer was swallowed on the way.
+  await app.keyboard.press("escape");
+  expect(app.shows("id:photo-grid")).toBe(true);
+  expect(app.shows("id:path-popover")).toBe(false);
+  expect(app.texts().some((text) => text.includes("文件夹 › 2026 › 家庭照片"))).toBe(true);
+});
+
 test("a month header sets the date range, and its × lets it go", async () => {
   const app = await signIn();
 
