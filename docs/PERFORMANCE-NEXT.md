@@ -1,5 +1,7 @@
 # Further performance work
 
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
 Updated 2026-09-27, after the scheduling/cancellation/media pass. The user reports that the current local app feels much faster. That is useful qualitative feedback, not a measured speedup. [PERFORMANCE-IMPLEMENTATION.md](PERFORMANCE-IMPLEMENTATION.md) records what shipped and its verification; [PERFORMANCE-PLAN.md](PERFORMANCE-PLAN.md) preserves the original review.
 
 The next goal is to make repeated browsing feel immediate, keep visible photos ready on slower links, and preserve responsiveness when the NAS is busy. Start with the existing engine, caches and request telemetry. Each candidate below is an experiment with a retention criterion, not a commitment to add another cache or scheduler.
@@ -33,7 +35,7 @@ Use the original plan's budgets as provisional goals: ≤100 ms p95 control feed
 
 ## 2. Ranked experiments
 
-Experiment A has an initial implementation: see [PERFORMANCE-RECENT-QUERIES.md](PERFORMANCE-RECENT-QUERIES.md) for the 30-second bounded query history, controlled browser comparison, and remaining live-NAS measurement limits. It preserves scroll-to-top on filter changes; per-query scroll restoration remains deferred.
+Experiment A has an initial implementation: a 30-second bounded query history, a controlled browser comparison, and remaining live-NAS measurement limits. It preserves scroll-to-top on filter changes; per-query scroll restoration remains deferred.
 
 ### A. Restore recent result sets without another cold wait
 

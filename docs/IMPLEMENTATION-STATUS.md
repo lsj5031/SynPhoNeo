@@ -1,5 +1,7 @@
 # Implementation Status
 
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
 Release scope against PRD §3 and §5.5. “Implemented” describes the code path;
 it does not imply a fresh acceptance run against a populated NAS. See
 `ACCEPTANCE.md` for environment-specific validation limits. The performance

@@ -1,5 +1,7 @@
 # Performance implementation — 2026-09-27
 
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
 Implemented against the existing working tree (base `969d32a`), preserving earlier feature changes. The plan is [PERFORMANCE-PLAN.md](PERFORMANCE-PLAN.md). This document distinguishes shipped mechanisms from measured performance; historical `PERF.md` timings are not current-build acceptance.
 
 ## Implemented
@@ -20,7 +22,7 @@ Implemented against the existing working tree (base `969d32a`), preserving earli
 
 ## Validation
 
-These counts and sizes describe the first implementation tranche (`9e5fe55`), not the current suite. [Recent-query validation](PERFORMANCE-RECENT-QUERIES.md) records the following tranche. The fixture browser smoke is now reproducible with `pnpm --filter synphoneo-web test:smoke` after building the frontend; see [OPERATIONS.md](OPERATIONS.md).
+These counts and sizes describe the first implementation tranche (`9e5fe55`), not the current suite. The fixture browser smoke is now reproducible with `pnpm --filter synphoneo-web test:smoke` after building the frontend; see [OPERATIONS.md](OPERATIONS.md).
 
 Before implementation, all 671 unit tests passed. Integrated workspace typecheck, lint and production build pass. Final unit results total **742 tests** (57 tools, 296 gateway, 389 web); the final full web run includes the visibility, re-login and stale-bucket race regressions. The old real-time TTL test is now deterministic under parallel load. Chrome-dependent measurement tests live in an explicit project: all 12 pass, while the default unit command requires no browser. The independent targeted review cleared all findings after verifying both successful recovery and bounded terminal failure.
 

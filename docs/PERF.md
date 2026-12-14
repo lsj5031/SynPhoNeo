@@ -1,5 +1,7 @@
 # SynPhoNeo — Performance Measurements (PRD §1.1 / §6.7)
 
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
 Artifact availability: the September 9–10 raw files formerly under `/tmp/spn-perf-artifacts/` and the mission validation state were not retained in this repository and are unavailable in the current workspace. Their filenames below are historical identifiers, not downloadable evidence; the summaries survive. Newer checked-in evidence lives in [performance/](performance/).
 
 > **2026-09-27 implementation update:** the historical results below predate

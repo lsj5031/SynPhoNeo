@@ -1,5 +1,7 @@
 # Documentation Consistency Audit — SynPhoNeo
 
+> **Historical record.** This audit reviews the web + gateway version, which was removed in `42a0cd5`. The paths it cites no longer exist; the app is now the native client in `client-nsh/`.
+
 Status: original audit retained below as historical review. See [reviewed resolutions and qualifications](docs/DOC-CONSISTENCY-RESOLUTION.md) before treating findings as current.
 
 **Auditor scope:** `README.md` + all 15 files under `docs/` and `tools/README.md`, compared against 191 TypeScript/TSX sources, 4 package manifests, `.env.nas.example`, `Dockerfile`, and the vitest/playwright configs.

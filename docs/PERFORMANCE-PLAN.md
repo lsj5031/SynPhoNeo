@@ -1,6 +1,8 @@
 # Performance improvement plan
 
-Historical review of base `969d32a`. The main pass shipped in `9e5fe55`; recent-query reuse followed in `d20f87c`. The observations, test counts, and build estimates below describe that original review. See [implementation evidence](PERFORMANCE-IMPLEMENTATION.md), [query-reuse evidence](PERFORMANCE-RECENT-QUERIES.md), and the [remaining next-stage plan](PERFORMANCE-NEXT.md) for subsequent work.
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
+Historical review of base `969d32a`. The main pass shipped in `9e5fe55`; recent-query reuse followed in `d20f87c`. The observations, test counts, and build estimates below describe that original review. See [implementation evidence](PERFORMANCE-IMPLEMENTATION.md), query-reuse evidence, and the [remaining next-stage plan](PERFORMANCE-NEXT.md) for subsequent work.
 
 Reviewed 2026-09-27 against the current working tree at base commit `969d32a`, including uncommitted changes. This is a code review and implementation plan, not a new live-NAS benchmark. No application source changes were made for this review.
 

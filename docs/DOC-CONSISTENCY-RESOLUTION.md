@@ -1,5 +1,7 @@
 # Documentation consistency resolution — 2026-09-27
 
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
 Reviewed [the original audit](../doc-consistent.md) against base `0545334`. Its findings are retained as a point-in-time external review, not adopted wholesale as current facts. This record states the accepted changes and qualifications.
 
 ## Resolved

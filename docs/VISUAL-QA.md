@@ -1,5 +1,7 @@
 # Visual QA — how to evaluate SynPhoNeo's UX/UI
 
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
 How to visually evaluate the app — as a human reviewer or a vision-capable
 agent driving a browser. Written after the 2026-09-12 UX pass (five findings,
 all fixed — see the bottom of this file for the method's limits).

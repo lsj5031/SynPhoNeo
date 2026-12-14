@@ -1,5 +1,7 @@
 # SynPhoNeo — Operations and development
 
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
 Technical reference for running and developing SynPhoNeo. If you just want to
 install it and browse your photos, start with the top-level
 [`README.md`](../README.md) instead.
@@ -253,8 +255,6 @@ The current scheduling, cancellation, media and cache changes are documented in
 [`PERFORMANCE-IMPLEMENTATION.md`](PERFORMANCE-IMPLEMENTATION.md).
 The next experiments, measurement gates, and stable local preview setup are in
 [`PERFORMANCE-NEXT.md`](PERFORMANCE-NEXT.md).
-The subsequent bounded filter/folder result cache and before/after browser evidence
-are recorded in [`PERFORMANCE-RECENT-QUERIES.md`](PERFORMANCE-RECENT-QUERIES.md).
 [`PERF.md`](PERF.md) retains historical measurements; do not treat those
 numbers as acceptance for the current build. New campaigns use explicit inputs
 from [`../tools/src/perf/README.md`](../tools/src/perf/README.md).

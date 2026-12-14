@@ -1,11 +1,12 @@
 # SynPhoNeo — 验收报告 / Acceptance Report (PRD §11, §14)
 
+> **Historical record.** This document describes the web + gateway version, which was removed in `42a0cd5`. The `web/` and `gateway/` paths it names no longer exist; the app is now the native client in `client-nsh/`.
+
 Historical acceptance snapshot for the SynPhoNeo mission (read-only fast
 photo-browsing frontend for Synology Photos). Generated 2026-09-10
 (final-delivery, droid-free semantic resume); §c/§d recomputed 2026-09-11
 (finish pass) after the final raw-CDP browser sweep against the real NAS. It
-does not represent fresh NAS acceptance of the current working tree; see
-the follow-up status in [`DELIVERY-AUDIT-2026-09-10.md`](DELIVERY-AUDIT-2026-09-10.md).
+does not represent fresh NAS acceptance of the current working tree.
 The 2026-09-27 performance pass also replaces the old one-page axis landing
 rule with complete visible-page loading and repairs the measurement runner.
 Historical PASS rows below retain their original conditions and are not
