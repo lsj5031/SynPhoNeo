@@ -6,7 +6,7 @@
 //
 // The points are in window points; the recorder adds the window's own corner.
 import { test } from "nsh/test";
-import { goTimeline, openLibrary } from "../.visual/lib";
+import { ALBUM, goAlbums, goTimeline, openLibrary } from "../.visual/lib";
 
 function show(name: string, rect: { x: number; y: number; width: number; height: number } | null) {
   if (rect === null) {
@@ -67,6 +67,8 @@ if (!app.shows("id:path-popover")) await app.press("id:path-open");
     await app.waitUntil(() => app.shows("id:path-search"), { timeout: 10_000 }).catch(() => undefined);
   }
   show("path-search", app.layout("id:path-search"));
+  // The album clip's first press: the list's own album row.
+  show("path-albums", app.layout("id:path-albums"));
   if (app.shows("id:path-search")) {
     await app.type("id:path-search", "2024");
     await app.wait(700);
@@ -85,5 +87,17 @@ if (!app.shows("id:path-popover")) await app.press("id:path-open");
   }
   if (app.shows("id:path-popover")) throw new Error("prep: the path popover stays open");
   console.log(`[demo] clean narrowed=${app.shows("id:filter-clear")} up=${app.shows("id:path-up")}`);
+
+  // The album clip's second press: the cover on the album list. The list takes a
+  // moment to arrive and another to draw its covers, so it is looked at, not rushed,
+  // and the window is back on the timeline before `ready`.
+  await goAlbums(app);
+  await app.waitFor(`id:album-grid >> label:${ALBUM}`, { timeout: 90_000 });
+  await app.wait(2500);
+  show("album-cover", app.layout(`id:album-grid >> label:${ALBUM}`));
+  await goTimeline(app);
+  await app.waitFor("id:tile", { timeout: 90_000 });
+  await app.wait(1500);
+  console.log(`[demo] back on the timeline ${app.shows("id:photo-grid")}`);
   console.log("[demo] ready");
 }, 240_000);
