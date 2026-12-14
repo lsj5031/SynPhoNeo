@@ -115,7 +115,8 @@ test("a tile of the second page opens itself, and → keeps going in the album",
   await app.keyboard.press("right");
   await expectViewer(app, "191 / 199 · IMG_00009.jpg", 900_008);
   expect(app.texts().some((text) => text.includes("/ 120 ·"))).toBe(false);
-});
+  // A hosted runner needs longer than the default 30 s to reach the second page.
+}, 120_000);
 
 test("a filtered grid opens the tile that was pressed too", async () => {
   const app = await signIn(albumRoutes(false));

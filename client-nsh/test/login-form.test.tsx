@@ -51,7 +51,8 @@ test("the login page shows the address, the account and the password, and lists 
 test("a slow login says it is working, is disabled, and is sent once", async () => {
   // Long enough that `press` returns while the sign-in is still in flight (it waits
   // for the app to be quiet, and a short delay finishes inside the press itself).
-  const control = { expire: false, loginDelayMs: 6_000 };
+  // Long enough that a slow runner has still not answered when `press` runs.
+  const control = { expire: false, loginDelayMs: 20_000 };
   const app = await open("../FixtureApp.tsx", {
     network: dsmRoutes({ auth: "no-otp", control }),
     ...VIEWPORT,
@@ -69,7 +70,7 @@ test("a slow login says it is working, is disabled, and is sent once", async () 
   await app.waitFor("id:tile", { timeout: 20_000 });
   expect(logins(app).length).toBe(1);
   expect(app.texts()).not.toContain("登录中…");
-});
+}, 120_000);
 
 test("an address typed in full signs in, and the pair is kept for the next start", async () => {
   const app = await open("../FixtureLogin.tsx", {

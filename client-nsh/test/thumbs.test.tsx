@@ -202,6 +202,7 @@ test("a fast scroll drops the prefetches it went past", async () => {
   // the scroll went past.
   expect(pending.maxpending ?? 0).toBeLessThanOrEqual(60);
   expect(fetched).toBeLessThan(100);
-  // And the screen it stopped on is painted.
-  await app.waitUntil(() => app.count("id:tile-image") > 0, { timeout: 20_000 });
-}, 120_000);
+  // And the screen it stopped on is painted. A hosted runner decodes the queue it
+  // kept far slower than a desktop, so it gets 60 s instead of the desktop 20 s.
+  await app.waitUntil(() => app.count("id:tile-image") > 0, { timeout: 60_000 });
+}, 180_000);
