@@ -77,6 +77,8 @@ test("states change over 120 ms and never move the layout", () => {
 test("disabled fades the content and takes the hand away", () => {
   const look = disabledLook();
   expect(look.opacity).toBe(DISABLED_OPACITY);
-  expect(look.opacity).toBeLessThan(0.6);
+  // Faded, but the label still clears 4.5:1 on the primary and secondary fills (light and dark).
+  expect(look.opacity).toBeGreaterThanOrEqual(0.6);
+  expect(look.opacity).toBeLessThan(0.75);
   expect(look.cursor).toBe("default");
 });

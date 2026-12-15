@@ -9,6 +9,21 @@ import { openFilter } from "./fixtures/nav";
 const VIEWPORT = { width: 2600, height: 1400 };
 const PASSWORD = "fixture-password";
 
+/**
+ * The whole compact fixture is loaded (or loading): 240 photos in total, with at least
+ * the first page of 120 loaded. A fast runner can pull the second page before the test
+ * looks, so the loaded count is checked as a range, not as one passing frame.
+ */
+async function expectWholeFixture(app: Awaited<ReturnType<typeof signIn>>) {
+  await app.waitUntil(() => {
+    const count = app.texts().find((text) => /^\d[\d,]* \/ 240 张$/.test(text));
+    if (count === undefined) return false;
+    const loaded = Number(count.split(" / ")[0]?.replace(/,/g, "") ?? "0");
+    return loaded >= 120;
+  }, { timeout: 10_000 });
+  expect(monthLabels(app)[0]).toBe("2024 年 6 月");
+}
+
 function monthLabels(app: { texts: () => string[] }) {
   // The sticky month is a control now, so its name and its text are both read:
   // the months on screen are the distinct ones.
@@ -47,7 +62,7 @@ async function setYear(app: Awaited<ReturnType<typeof signIn>>, year: number) {
 
 test("a year on the axis narrows the library, its months and its axis", async () => {
   const app = await signIn();
-  expect(app.texts()).toContain("120 / 240 张");
+  await expectWholeFixture(app);
 
   await setYear(app, 2023);
   await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
@@ -142,8 +157,7 @@ test("a date range and a folder stack (AND); clearing keeps the place", async ()
   await app.press("id:path-open");
   await app.waitFor("id:path-all", { timeout: 10_000 });
   await app.press("id:path-all");
-  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
-  await app.waitUntil(() => monthLabels(app)[0] === "2024 年 6 月", { timeout: 10_000 });
+  await expectWholeFixture(app);
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
   await app.hover("id:timeline-axis");
   expect(app.count("id:axis-2024")).toBe(1);
@@ -169,7 +183,7 @@ test("a keyword says it is searching, then shows the hits (and no year axis)", a
   expect(searches.some((request) => (request.body ?? "").includes("method=count_item"))).toBe(true);
 
   await app.press("id:filter-clear");
-  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 10_000 });
+  await expectWholeFixture(app);
   await app.hover("id:timeline-axis");
   expect(app.count("id:axis-2024")).toBe(1);
 });

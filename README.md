@@ -84,9 +84,9 @@ certificate. On macOS, right-click the app and choose **Open**.
    ticked, the app deletes the copy it saved and the next start asks again.
 5. **Two-factor code, if the account uses one.** When the NAS asks, the form swaps the
    password field for **「输入认证器里的 6 位验证码」** (the 6-digit code from your
-   authenticator app). Type the code and press **「验证」** (verify). There is no
-   "remember this device" box: the app sends its saved device token with each login, so
-   the NAS usually skips the code, and the app stops using that token after 30 days.
+   authenticator app). Type the code and press **「验证」** (verify). The app sends its
+   saved device token with each login, so the NAS usually skips the code, and the app
+   stops using that token after 30 days.
 
 Then the timeline opens: your newest photos first, one month under another.
 

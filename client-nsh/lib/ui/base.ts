@@ -60,7 +60,7 @@ export const baseSpec: ThemeSpec = {
       border: "oklch(0.32447 0.01141 264.404)",
       line: "oklch(0.30863 0.01156 264.391)",
       input: "oklch(0.3556 0.01115 264.424)",
-      ring: "oklch(0.49837 0.01905 262.684)",
+      ring: "oklch(0.60 0.01905 262.684)",
       info: "oklch(0.7377 0.13479 263.817)",
       success: "oklch(0.77932 0.14805 162.141)",
       warning: "oklch(0.82449 0.14865 73.346)",

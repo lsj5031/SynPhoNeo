@@ -38,11 +38,18 @@ MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 """
 
 
+def four_place(version):
+    """A Windows assembly version: four numbers, padded with zeros (0.1.1 -> 0.1.1.0)."""
+    parts = [int(part) for part in str(version).split(".")]
+    if not 1 <= len(parts) <= 4:
+        raise ValueError("nsh.json version must have one to four numbers: {!r}".format(version))
+    return ".".join(str(part) for part in parts + [0] * (4 - len(parts)))
+
+
 def manifest_bytes():
     """The manifest, with the version read from `nsh.json` (four-place Windows form)."""
     meta = json.loads((Path(__file__).resolve().parent.parent / "nsh.json").read_text(encoding="utf-8"))
-    version = "{}.0".format(meta["version"])
-    return MANIFEST.replace("{version}", version).encode("utf-8")
+    return MANIFEST.replace("{version}", four_place(meta["version"])).encode("utf-8")
 
 
 def main():

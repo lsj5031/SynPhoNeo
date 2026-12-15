@@ -33,7 +33,7 @@ export const RING_WIDTH = 2;
 export const RING_OFFSET = -2;
 
 /** A disabled control's content fades to this (and takes no hand cursor). */
-export const DISABLED_OPACITY = 0.45;
+export const DISABLED_OPACITY = 0.65;
 
 /** The smallest hit area a control may take, in points: a 24 pt chip still gets presses here. */
 export const MIN_HIT = 32;

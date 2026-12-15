@@ -3,7 +3,7 @@
 // `Pressable`, so the six states are the same everywhere. The values are the spec's:
 // a hover is the face mixed 93% with the text color, a press 86% with a 0.98 sink, both
 // over 120 ms; the keyboard's ring is 2 pt inside the node; a disabled control fades to
-// 0.45 and takes no pointer or press; a selected one is the selection fill, which a press
+// 0.65 and takes no pointer or press; a selected one is the selection fill, which a press
 // still deepens, so "chosen" and "pressed" never look alike.
 //
 // Nothing here changes a layout property between states: only paint, opacity and the
