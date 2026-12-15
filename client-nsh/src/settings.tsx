@@ -4,6 +4,8 @@
 
 import { effect, keymap, Text, View } from "nsh";
 import { Button } from "@/components/ui/button";
+import { colors } from "@/lib/ui/theme";
+import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { type } from "./typography";
 
@@ -52,13 +54,14 @@ export function SettingsSheet(props: {
       <Pressable
         testID="settings-backdrop"
         label="关闭设置"
+        base={colors.scrim}
         onPress={props.onClose}
         style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
       />
       <View
         testID="settings-sheet"
         class="bg-background border border-border"
-        style={{ width: 620, borderRadius: 10, padding: 18, gap: 6 }}
+        style={{ width: 620, borderRadius: 10, padding: 18, gap: 6, ...floatingShadow() }}
       >
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Text class="text-foreground" style={type("title")}>

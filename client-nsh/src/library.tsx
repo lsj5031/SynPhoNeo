@@ -18,7 +18,8 @@ import {
   type ScrollRef,
   type VideoRef,
 } from "nsh";
-import { Input, Tooltip } from "nsh/base";
+import { Tooltip } from "nsh/base";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { alpha, colors } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
@@ -1159,6 +1160,7 @@ export function Library(props: {
     if (all.length === 0) return;
     if (event.size.height > 0 && event.size.height !== viewHeight()) viewHeight.set(event.size.height);
     scrollY.set(event.offset.y);
+    layoutScroll = event.offset.y;
     const row = rowAtOffset(starts(), event.offset.y);
     if (row !== windowStart()) {
       windowStart.set(row);
@@ -1180,6 +1182,26 @@ export function Library(props: {
     const ahead = Math.ceil(event.size.height / perRow) * 2;
     touchRow(Math.min(all.length - 1, row + ahead), false);
   }
+
+  // A narrower or wider grid changes the columns, so the same scroll offset now
+  // falls on different rows: move the window to the row under the bar and load it.
+  // Without this, resizing the window while scrolled into the library left the
+  // viewport over rows whose photos had never been asked for (a blank grid).
+  let layoutScroll = 0;
+  let resizeColumns = 0;
+  effect(() => {
+    const cols = columns();
+    const all = rows();
+    if (all.length === 0) return;
+    // Only a column change (a window resize) moves the rows under the viewport;
+    // a filter or sort reload keeps its own scroll handling.
+    if (cols === resizeColumns) return;
+    resizeColumns = cols;
+    const row = rowAtOffset(starts(), layoutScroll);
+    if (row < 0) return;
+    if (row !== windowStart()) windowStart.set(row);
+    touchRow(row, false);
+  });
 
   /** The row whose photos include `index`, or -1. */
   function rowOfIndex(index: number): number {
@@ -3314,6 +3336,11 @@ export function Library(props: {
             </If>
             {/* In the album list the breadcrumb is the back arrow: the list itself is
                 the place, and its chevron opened the same list it came from. */}
+            <If when={albumChooser()}>
+              <Text class="text-foreground" style={type("body", { fontWeight: 600, paddingHorizontal: 4, paddingVertical: 4 })}>
+                相册
+              </Text>
+            </If>
             <If when={!albumChooser()}>
             {/* A name too long for the room is cut in the middle, and the whole path
                 is on the tooltip, so no album name is ever out of reach. */}
@@ -3358,7 +3385,7 @@ export function Library(props: {
                 position: "absolute",
                 top: "100%",
                 left: 0,
-                width: 340,
+                width: 340, ...floatingShadow(),
                 borderRadius: 10,
                 padding: 8,
                 gap: 6,
@@ -3430,7 +3457,7 @@ export function Library(props: {
             </View>
           </If>
         </View>
-        <If when={!tight()}>
+        <If when={!tight() && !albumChooser()}>
           <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
             {countLabel()}
           </Text>
@@ -3451,7 +3478,7 @@ export function Library(props: {
             paddingHorizontal: 6,
             borderRadius: 6,
             borderWidth: 1,
-            borderColor: searchFocused() ? colors.ring : "transparent",
+            borderColor: searchFocused() ? colors.ring : colors.edge,
           }}
                   >
             <Glyph icon={Search} tone="muted" />
@@ -3473,6 +3500,7 @@ export function Library(props: {
               onSubmit={() =>
                 applyFilter({ ...filter(), keyword: keywordDraft() }, `keyword=${JSON.stringify(keywordDraft())}`)
               }
+              plain
               style={{ flex: 1, width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
             />
           </View>
@@ -3488,13 +3516,12 @@ export function Library(props: {
           <Button
             testID="filter-open"
             size="sm"
-            variant={
+            variant="secondary"
+            selected={
               filter().cameraId !== undefined ||
               filter().lensId !== undefined ||
               filter().itemType !== undefined ||
               filter().tagIds.length > 0
-                ? "default"
-                : "secondary"
             }
             onPress={() => filterMenuOpen.update((open) => !open)}
           >
@@ -3509,7 +3536,7 @@ export function Library(props: {
                 top: "100%",
                 left: 0,
                 marginTop: 4,
-                width: 160,
+                width: 160, ...floatingShadow(),
                 zIndex: 46,
                 borderWidth: 1,
                 borderRadius: 8,
@@ -3559,7 +3586,7 @@ export function Library(props: {
             ))}
           </View>
         </If>
-        <If when={hasConditions(filter())}>
+        <If when={hasConditions(filter()) && !(total() === 0 && !loading() && errorText() === "")}>
           <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
             清空
           </Button>
@@ -3612,6 +3639,7 @@ export function Library(props: {
                 monthInput = node;
               }}
               accessibilityLabel="跳到月份 (M)"
+              noRing
               value={monthDraft()}
               placeholder="跳到月份"
               submitBehavior="submit"
@@ -3661,7 +3689,7 @@ export function Library(props: {
                   top: "100%",
                   left: 0,
                   marginTop: 6,
-                  width: 300,
+                  width: 300, ...floatingShadow(),
                   zIndex: 46,
                   borderWidth: 1,
                   borderRadius: 8,
@@ -3711,7 +3739,7 @@ export function Library(props: {
           </View>
         </View>
         </If>
-        <If when={!compact()}>
+        <If when={!compact() && !albumChooser()}>
         <View style={{ flexDirection: "row", gap: 2 }}>
           <IconButton
             testID="density-small"
@@ -3738,7 +3766,14 @@ export function Library(props: {
             onPress={() => setDensity("large")}
           />
         </View>
+        </If>
+        <If when={!compact()}>
         <IconButton testID="folder-toggle" label="文件夹 (F)" icon={FolderIcon} tone="muted" onPress={() => toggleFolderPanel()} />
+        </If>
+        {/* Wide enough for both groups: the account and the tool buttons sit at the
+            right edge, the place and its primary actions at the left. */}
+        <If when={!tight()}>
+          <View style={{ flex: 1 }} />
         </If>
         <If when={props.onSwitchAccount !== undefined && !tight()}>
           <Button testID="switch-account" size="sm" variant="outline" onPress={() => props.onSwitchAccount?.()}>
@@ -3746,13 +3781,6 @@ export function Library(props: {
           </Button>
         </If>
         <If when={!compact()}>
-        <IconButton
-          testID="command-open"
-          label="命令面板 (Ctrl+K)"
-          icon={Search}
-          tone="muted"
-          onPress={() => paletteOpen.set(true)}
-        />
         <IconButton
           testID="help-open"
           label="快捷键 ( ? )"
@@ -3797,7 +3825,7 @@ export function Library(props: {
                   ? { bottom: "100%", marginBottom: 5 }
                   : { top: "100%", marginTop: 5 }),
                 right: 0,
-                width: 230,
+                width: 230, ...floatingShadow(),
                 zIndex: 47,
                 borderWidth: 1,
                 borderRadius: 8,
@@ -3810,6 +3838,7 @@ export function Library(props: {
               {[
                 { id: "more-sort", label: "排序", run: () => sortMenuOpen.set(true) },
                 { id: "more-refresh", label: "刷新 (R)", run: () => void refreshNow() },
+                { id: "more-palette", label: "命令面板 (Ctrl+K)", run: () => paletteOpen.set(true) },
                 ...(compact()
                   ? [
                       { id: "more-density-small", label: "缩略图：小", run: () => setDensity("small") },
@@ -3819,7 +3848,6 @@ export function Library(props: {
                       ...(props.onSwitchAccount !== undefined && tight()
                         ? [{ id: "more-switch", label: "切换账号", run: () => props.onSwitchAccount?.() }]
                         : []),
-                      { id: "more-palette", label: "命令面板 (Ctrl+K)", run: () => paletteOpen.set(true) },
                       { id: "more-help", label: "快捷键 (?)", run: () => helpOpen.set(true) },
                       { id: "more-settings", label: "设置", run: () => settingsOpen.set(true) },
                     ]
@@ -4041,7 +4069,7 @@ export function Library(props: {
             top: 0,
             left: 0,
             bottom: 0,
-            width: 224,
+            width: 224, ...floatingShadow(),
             // A View lays its children out in a row unless told otherwise.
             flexDirection: "column",
             zIndex: 25,
@@ -4392,7 +4420,7 @@ export function Library(props: {
                               <Text
                                 testID={`album-header-label-${row.section}`}
                                 class="text-muted-foreground"
-                                style={type("muted")}
+                                style={type("muted", { opacity: albumSticky() === (month?.label ?? "") ? 0 : 1 })}
                               >
                                 {month?.label ?? ""}
                               </Text>
@@ -4957,7 +4985,7 @@ export function Library(props: {
             position: "absolute",
             top: 54,
             right: 16,
-            width: 216,
+            width: 216, ...floatingShadow(),
             zIndex: 80,
             borderWidth: 1,
             borderRadius: 8,

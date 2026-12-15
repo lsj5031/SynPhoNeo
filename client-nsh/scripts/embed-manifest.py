@@ -13,14 +13,16 @@ awareness, so the host sees points and the drawing scale and the layout agree.
 """
 import ctypes
 import ctypes.wintypes as wintypes
+import json
 import sys
+from pathlib import Path
 
 RT_MANIFEST = 24
 MAKEINTRESOURCE = ctypes.c_void_p
 
 MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="SynPhoNeo" version="0.1.0.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="SynPhoNeo" version="{version}" processorArchitecture="*"/>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
@@ -33,7 +35,14 @@ MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     </application>
   </compatibility>
 </assembly>
-""".encode("utf-8")
+"""
+
+
+def manifest_bytes():
+    """The manifest, with the version read from `nsh.json` (four-place Windows form)."""
+    meta = json.loads((Path(__file__).resolve().parent.parent / "nsh.json").read_text(encoding="utf-8"))
+    version = "{}.0".format(meta["version"])
+    return MANIFEST.replace("{version}", version).encode("utf-8")
 
 
 def main():
@@ -58,8 +67,9 @@ def main():
     start = kernel32.BeginUpdateResourceW(exe, False)
     if not start:
         raise ctypes.WinError(ctypes.get_last_error())
-    buffer = ctypes.create_string_buffer(MANIFEST, len(MANIFEST))
-    ok = kernel32.UpdateResourceW(start, MAKEINTRESOURCE(RT_MANIFEST), MAKEINTRESOURCE(1), 0, buffer, len(MANIFEST))
+    manifest = manifest_bytes()
+    buffer = ctypes.create_string_buffer(manifest, len(manifest))
+    ok = kernel32.UpdateResourceW(start, MAKEINTRESOURCE(RT_MANIFEST), MAKEINTRESOURCE(1), 0, buffer, len(manifest))
     if not ok:
         kernel32.EndUpdateResourceW(start, True)
         raise ctypes.WinError(ctypes.get_last_error())

@@ -147,11 +147,12 @@ export class CertificateError extends UnreachableError {
 }
 
 /**
- * A request that got no answer, in the form's words: the first clause names what to
- * change, and the system's own detail stays at the end for whoever reads a log.
+ * A request that got no answer, in the form's words: what to change, without the
+ * system's raw error text (that belongs in the log, not in the form).
  */
 function unreachableCopy(detail: string): string {
-  return `连不上这台 NAS：检查地址与端口，或确认 NAS 已经开机（${detail}）`;
+  console.error(`[net] ${detail}`);
+  return "连不上这台 NAS。检查地址与端口，或确认 NAS 已经开机。";
 }
 
 /** A NAS Auth error (400–407 class), carrying the gateway's status and copy. */

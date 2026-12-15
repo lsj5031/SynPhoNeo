@@ -3,7 +3,7 @@
 // library builds them, so every command runs the same code the pointer would.
 
 import { effect, keymap, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { colors } from "@/lib/ui/theme";
 import { floatingShadow } from "./feedback";
@@ -84,11 +84,11 @@ export function ShortcutsHelp(props: { onClose: () => void }) {
     <View
       style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", zIndex: 60 }}
     >
-      <Pressable testID="help-backdrop" label="关闭快捷键" onPress={props.onClose} style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
+      <Pressable testID="help-backdrop" label="关闭快捷键" base={colors.scrim} onPress={props.onClose} style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
       <View
         testID="help-sheet"
         class="bg-background border border-border"
-        style={{ width: 620, maxHeight: "82%", borderRadius: 10, padding: 18, gap: 10, overflow: "hidden" }}
+        style={{ width: 620, maxHeight: "82%", borderRadius: 10, padding: 18, gap: 10, overflow: "hidden", ...floatingShadow() }}
       >
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Text class="text-foreground" style={type("title")}>
@@ -162,7 +162,7 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
     <View
       style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", zIndex: 60 }}
     >
-      <Pressable testID="command-backdrop" label="关闭命令面板" onPress={props.onClose} style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
+      <Pressable testID="command-backdrop" label="关闭命令面板" base={colors.scrim} onPress={props.onClose} style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
       <View
         testID="command-palette"
         class="bg-background border border-border"

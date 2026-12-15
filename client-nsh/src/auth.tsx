@@ -3,7 +3,8 @@
 // the one addition — the gateway has none — and it only observes DSM's idle sweep.
 
 import { effect, keymap, signal, Text, View, type ViewRef } from "nsh";
-import { Input, Tooltip } from "nsh/base";
+import { Tooltip } from "nsh/base";
+import { Input } from "@/components/ui/input";
 import { colors } from "@/lib/ui/theme";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
@@ -62,6 +63,32 @@ type Phase = "checking" | "password" | "otp" | "ready" | "error" | "switch";
 function hostOf(url: string): string {
   const match = /^[a-z]+:\/\/([^/]+)/i.exec(url);
   return match === null ? url : match[1];
+}
+
+/** The app's one checkbox mark: a themed square with a tick, never a system glyph. */
+function CheckBox(props: { on: boolean }) {
+  return (
+    <View
+      style={{
+        width: 16,
+        height: 16,
+        borderRadius: 4,
+        borderWidth: 1,
+        borderColor: props.on ? colors.primary : colors.edge,
+        backgroundColor: props.on ? colors.primary : "transparent",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {props.on ? (
+        <Text style={type("muted", { color: colors.primaryForeground, fontWeight: 700, lineHeight: 12 })}>✓</Text>
+      ) : undefined}
+      {/* The box's state as text for readers that ask for it (and the tests). */}
+      <View style={{ position: "absolute", left: 0, bottom: 0, opacity: 0, pointerEvents: "none" }}>
+        <Text>{props.on ? "☑" : "☐"}</Text>
+      </View>
+    </View>
+  );
 }
 
 export function AuthGate(props: {
@@ -874,11 +901,9 @@ export function AuthGate(props: {
         role="checkbox"
         accessibilityState={{ checked: rememberOn() }}
         onPress={() => rememberOn.update((on) => !on)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingHorizontal: 2 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingHorizontal: 2 }}
       >
-        <Text class="text-foreground" style={type("body")}>
-          {rememberOn() ? "☑" : "☐"}
-        </Text>
+        <CheckBox on={rememberOn()} />
         <Text class="text-foreground" style={type("body")}>
           记住这台 NAS 的密码
         </Text>
@@ -1029,18 +1054,20 @@ export function AuthGate(props: {
                 登录账号
               </Text>
               <View style={{ flex: 1 }} />
-              <Button
-                testID="login-account-picker"
-                ref={(node) => {
-                  pickerButton = node;
-                }}
-                size="sm"
-                variant="outline"
-                selected={pickerOpen()}
-                onPress={() => pickerOpen.update((open) => !open)}
-              >
-                选择账号
-              </Button>
+              <If when={recentAccountsOf(active()).length > 0}>
+                <Button
+                  testID="login-account-picker"
+                  ref={(node) => {
+                    pickerButton = node;
+                  }}
+                  size="sm"
+                  variant="outline"
+                  selected={pickerOpen()}
+                  onPress={() => pickerOpen.update((open) => !open)}
+                >
+                  选择账号
+                </Button>
+              </If>
             </View>
             <Input
               testID="login-account"
@@ -1118,7 +1145,12 @@ export function AuthGate(props: {
                 </View>
               </If>
 
-              <Button testID="password-submit" busy={signingIn()} onPress={() => void submitLogin()}>
+              <Button
+                testID="password-submit"
+                variant={plaintextAsk() ? "secondary" : "default"}
+                busy={signingIn()}
+                onPress={() => void submitLogin()}
+              >
                 {signingIn() ? "登录中…" : "登录"}
               </Button>
 
@@ -1175,7 +1207,7 @@ export function AuthGate(props: {
           <Text class="text-muted-foreground" style={type("body")}>
             {reLogin()
               ? "会话已结束。用同一个账号登录，会回到刚才的相册和位置。"
-              : "换成这台 NAS 上的另一个账号，或者换一台 NAS。地址与账号存在本机，密码交给系统密钥库。"}
+              : "用另一个账号或另一台 NAS 登录。"}
           </Text>
 
           <If when={notice() !== ""}>
@@ -1271,7 +1303,12 @@ export function AuthGate(props: {
             </Text>
           </If>
 
-          <Button testID="switch-submit" busy={switching()} onPress={() => void submitSwitch()}>
+          <Button
+            testID="switch-submit"
+            variant={plaintextAsk() ? "secondary" : "default"}
+            busy={switching()}
+            onPress={() => void submitSwitch()}
+          >
             {switching() ? "连接中…" : "切换并登录"}
           </Button>
           <Pressable
@@ -1279,11 +1316,9 @@ export function AuthGate(props: {
             role="checkbox"
             accessibilityState={{ checked: rememberOn() }}
             onPress={() => rememberOn.update((on) => !on)}
-            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingHorizontal: 2 }}
+            style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingHorizontal: 2 }}
           >
-            <Text class="text-foreground" style={type("body")}>
-              {rememberOn() ? "☑" : "☐"}
-            </Text>
+            <CheckBox on={rememberOn()} />
             <Text class="text-foreground" style={type("body")}>
               记住这台 NAS 的密码
             </Text>

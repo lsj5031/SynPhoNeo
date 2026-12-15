@@ -206,8 +206,8 @@ grid scrolls.
 
 ![The month jump, landed on a month in an album](docs/screenshots/04-month-jump.png)
 
-**The month jump.** The box takes a month the way a person writes it, and clears itself
-when the jump lands.
+**The month jump.** The box takes a month the way a person writes it; once the jump
+lands, it names the month on screen.
 
 ![One photo in the lightbox](docs/screenshots/05-lightbox.png)
 
@@ -218,10 +218,10 @@ when the jump lands.
 **Details.** The line under a photo: its name, which carries the capture time, and its
 size.
 
-![The sign-in screen, with the account picker](docs/screenshots/07-login.png)
+![The sign-in screen](docs/screenshots/07-login.png)
 
-**The first run.** The NAS address, the account and the password. This is a first run:
-the account list has none saved yet.
+**The first run.** The NAS address, the account and the password. No account is saved
+yet on a first run, so the account picker is not shown.
 
 These pictures come from this app, at its real window size, on a sample library of
 freely licensed photos (Unsplash and CC0).
@@ -249,8 +249,7 @@ the password again; your place in the library is kept.
 
 **「需要两步验证码」 / 「验证码不对」 — two-factor problems**
 Enter a fresh code. A code is valid for about 30 seconds, so if it fails, wait for the
-next one. Ticking **「记住此设备」** (remember this device) skips the code for about 30
-days.
+next one and try again.
 
 **「这个账号没有 Photos 权限」**
 The DSM account is fine but may not open Synology Photos. Give it access in DSM under

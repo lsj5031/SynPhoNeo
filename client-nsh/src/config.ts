@@ -115,7 +115,7 @@ export function parseConfig(raw: string): NasConfig {
   const source = parsed as Record<string, unknown>;
   const url = requireString(source, "url").replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(url)) {
-    throw new Error("url 必须以 http:// 或 https:// 开头");
+    throw new Error("地址必须以 http:// 或 https:// 开头");
   }
 
   const pageSize = typeof source.pageSize === "number" && source.pageSize > 0

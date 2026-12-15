@@ -1,6 +1,6 @@
 import { effect, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { Input } from "nsh/base";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AuthGate } from "./src/auth";
@@ -120,7 +120,7 @@ function App() {
             填一下 NAS 的地址
           </Text>
           <Text class="text-muted-foreground" style={type("body")}>
-            只需要地址和账号，密码在后面登录时再输；这两项存在本机的应用数据目录里。
+            只需要地址和账号，密码在下一步输入。
           </Text>
           <View style={{ width: 420, gap: 8 }}>
             <Text class="text-muted-foreground" style={type("body")}>

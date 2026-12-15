@@ -1,12 +1,14 @@
-// The README's screenshots, taken by the app itself on the real library.
+// The README's and the UI review's screenshots, taken by the app itself on the real
+// library.
 //
 // This folder's name starts with a dot on purpose: `nsh test .` walks the app's
 // test files and never enters a hidden folder, so the normal run stays headless
 // and needs no NAS. `scripts/visual.sh` starts a signed-in window and drives it
 // with `nsh test test/.visual/<flow>.test.tsx --attach`.
 //
-// The window is set to 962 x 670 points: 1924 x 1340 pixels at this machine's 2x
-// scale, the size every picture in the README has.
+// Two window sizes: the window's default 1280 x 860 points (`NN-name.png`) and its
+// minimum 960 x 640 points (`NN-name-narrow.png`). The compact toolbar starts under
+// 1200 points of width, so the two sizes show both toolbar layouts.
 import { open } from "nsh/test";
 
 export type App = Awaited<ReturnType<typeof open>>;
@@ -19,6 +21,9 @@ export const ALBUM = "Sample Library";
 
 /** The month the timeline picture shows: no faces in it. */
 export const TIMELINE_MONTH = "2026-09";
+
+export const NORMAL = { width: 1280, height: 860 };
+export const NARROW = { width: 960, height: 640 };
 
 /**
  * The window the visual run drives: a development session signed in as SynPhoNeo
@@ -43,17 +48,25 @@ export async function openLibrary(): Promise<App> {
     );
     throw new Error("visual: no signed-in library; no screenshot was taken");
   }
-  await app.setViewport(962, 670);
+  await app.setViewport(NORMAL.width, NORMAL.height);
   // The window keeps its place between runs: a lightbox left open covers the
   // toolbar the next flow starts from.
   // Presses, not keys: an attached window hears the pointer even when it does not
   // hold the keyboard, and this runs first, before any step gave it the focus.
-  if (app.shows("id:viewer-image")) {
+  if (app.shows("id:viewer-image") || app.shows("id:viewer-label")) {
     await app.press("label:关闭 (Esc)");
-    await app.waitUntil(() => !app.shows("id:viewer-image"), { timeout: 15_000 });
+    await app.waitUntil(() => !app.shows("id:viewer-label"), { timeout: 15_000 });
     // The tile goes back into the grid before the next press can land on it.
     await app.wait(500);
   }
+  return app;
+}
+
+/** A first-run window: no config yet, so the address form is the first screen. */
+export async function openFirstRun(): Promise<App> {
+  const app = await open("../../App.tsx");
+  await app.waitFor("id:setup-url", { timeout: 60_000 });
+  await app.setViewport(NORMAL.width, NORMAL.height);
   return app;
 }
 
@@ -68,9 +81,9 @@ async function pathGo(app: App, row: string) {
     await app.waitFor("id:path-open", { timeout: 15_000 });
   }
   await app.press("id:path-open");
-  await app.waitFor(row, { timeout: 15_000 });
+  await app.waitFor("id:path-popover", { timeout: 15_000 });
   // The list is rebuilt as the albums and folders arrive: let it settle, then press.
-  await app.wait(500);
+  await app.wait(900);
   await app.press(row);
   await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
 }
@@ -117,7 +130,7 @@ export async function openAlbumList(app: App) {
   if (!showing) await goAlbums(app);
   await app.waitFor(`id:album-grid >> label:${ALBUM}`, { timeout: 60_000 });
   // A cover exists before its bytes do: a picture taken now would be an empty box.
-  await app.wait(2500);
+  await app.wait(7000);
 }
 
 /**
@@ -145,6 +158,65 @@ export async function settleMonth(app: App, scrollId: string) {
   await app.wait(700);
 }
 
+/** `2026-09` as the month headers write it: `2026 年 9 月`. */
+export function monthLabel(month: string): string {
+  const [year, m] = month.split("-");
+  return `${year} 年 ${Number(m)} 月`;
+}
+
+/** The timeline at one month, its first row right under the sticky bar. */
+export async function timelineAt(app: App, month: string) {
+  await goTimeline(app);
+  await app.waitFor("id:photo-grid", { timeout: 60_000 });
+  await jumpTo(app, month);
+  await waitForMonth(app, monthLabel(month));
+  await settleMonth(app, "id:photo-grid");
+}
+
+/** The album at one month, its first row right under the sticky bar. */
+/**
+ * The timeline at one month with the jump toast already gone: for an overlay that
+ * is opened on top of the grid and photographed after the resize.
+ */
+export async function quietAtMonth(app: App, month: string) {
+  await timelineAt(app, month);
+  await app.wait(5200);
+}
+
+export async function albumAt(app: App, month: string) {
+  await openAlbum(app);
+  await jumpTo(app, month);
+  await waitForMonth(app, monthLabel(month));
+}
+
+/**
+ * Empties the search box after its keyword was cleared: a word stays in the box
+ * (and the box stays open) until it is erased and the focus moves on. Ctrl+F puts
+ * the keyboard in the box; Ctrl+A, Backspace and Tab empty it and leave it.
+ */
+export async function clearSearchWord(app: App) {
+  if (!app.shows("id:keyword-input")) return;
+  await app.keyboard.press("mod+f");
+  await app.wait(350);
+  await app.keyboard.press("mod+a");
+  await app.keyboard.press("backspace");
+  await app.wait(600);
+  await app.keyboard.press("tab");
+  await app.wait(400);
+}
+
+/**
+ * Drops any filter or keyword the previous run left behind, so a flow starts from
+ * the whole library. The toast it shows is waited out: the next picture has none.
+ */
+export async function clearConditions(app: App) {
+  if (app.shows("id:filter-clear")) {
+    await app.press("id:filter-clear");
+    await app.wait(5600);
+  }
+  await clearSearchWord(app);
+}
+
 /** One picture, at the README's path, once the window has stopped moving. */
 export async function shot(app: App, name: string) {
   // A jump says where it landed in a toast that fades after a few seconds; the
@@ -153,4 +225,53 @@ export async function shot(app: App, name: string) {
   const path = `${SHOTS}/${name}`;
   await app.screenshot(path);
   console.log(`[visual] ${path}`);
+}
+
+/** One picture at one window size, after a fixed settle. */
+export async function shotAt(app: App, name: string, size: { width: number; height: number }, settleMs = 1200) {
+  await app.setViewport(size.width, size.height);
+  await app.wait(400);
+  await app.wait(settleMs);
+  const path = `${SHOTS}/${name}`;
+  await app.screenshot(path);
+  console.log(`[visual] ${path}`);
+}
+
+/**
+ * The same state at both window sizes: the default size as `NN-name.png`, the
+ * minimum size as `NN-name-narrow.png`. `prepare` runs after each resize, for a
+ * state that depends on the layout (a month jump, a scroll position).
+ */
+export async function shotPair(
+  app: App,
+  name: string,
+  prepare?: () => Promise<void>,
+  settleMs = 1500,
+) {
+  // The grid repaints after a resize; keep the old frame from being caught mid-layout.
+  for (const [suffix, size] of [["", NORMAL], ["-narrow", NARROW]] as const) {
+    await app.setViewport(size.width, size.height);
+    await app.wait(400);
+    if (prepare !== undefined) await prepare();
+    await app.wait(settleMs);
+    const path = `${SHOTS}/${name}${suffix}.png`;
+    await app.screenshot(path);
+    console.log(`[visual] ${path}`);
+  }
+  await app.setViewport(NORMAL.width, NORMAL.height);
+  await app.wait(400);
+}
+
+/** A press that leaves a menu or panel closed whether it was open or not. */
+export async function closeIfShown(app: App, testID: string) {
+  if (app.shows(`id:${testID}`)) {
+    await app.press(`id:${testID}`);
+    await app.wait(300);
+  }
+}
+
+/** Escape, for the layers that close on it (command palette, month list). */
+export async function escape(app: App) {
+  await app.keyboard.press("escape");
+  await app.wait(300);
 }

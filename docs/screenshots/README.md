@@ -1,18 +1,55 @@
-# README screenshots
+# Screenshots
 
-The seven pictures in the top-level README, in the order it shows them: a short
-tour of the app. They are taken by the app itself in the native Windows client,
-at 962 x 670 points (1924 x 1340 pixels).
+Every screen and state the visual harness can reach, in product-demo order, at both
+window sizes:
 
-| file | what it shows |
+- **Normal** `NN-name.png` — 1280 × 860 pt (2560 × 1720 px), the window's default size,
+  full toolbar.
+- **Narrow** `NN-name-narrow.png` — 960 × 640 pt (1920 × 1280 px), the window's minimum
+  size, compact toolbar (it starts under 1200 pt).
+
+They are taken by the app itself in the native Windows client through
+`client-nsh/scripts/visual.sh`, driving real windows with `nsh test --attach`. The
+inventory of screens × states and the review of each picture are in
+`docs/ui-checklist.md` and `docs/ui-review.md`.
+
+The seven `01`–`07` pictures are the ones the top-level README shows.
+
+| file | state |
 | --- | --- |
-| `01-timeline.png` | the start: the month timeline, the app at rest |
-| `02-albums.png` | the album list |
-| `03-album-months.png` | one album, grouped by month |
-| `04-month-jump.png` | the month jump, landed |
-| `05-lightbox.png` | one photo, large |
-| `06-details.png` | the details line under a photo |
-| `07-login.png` | the sign-in screen, on a first run, with the account picker |
+| `01-timeline` | timeline, one month, at rest |
+| `02-albums` | album list |
+| `03-album-months` | one album, grouped by month |
+| `04-month-jump` | month jump, landed on a month in an album |
+| `05-lightbox` | one photo in the lightbox |
+| `06-details` | lightbox with the details line open |
+| `07-login` | sign-in screen, first run, password filled in |
+| `08-setup` | first-run setup form |
+| `09-setup-error` | setup form, address rejected |
+| `10-login-default` | sign-in form at rest (https) |
+| `11-login-error` | sign-in form, address unreachable |
+| `12-login-plaintext` | sign-in form, http:// plaintext confirmation |
+| `13-year-range` | timeline narrowed to one year |
+| `14-month-list` | month jump box while typing, candidate list open |
+| `15-places` | place list under the path |
+| `16-search` | search with results |
+| `17-search-empty` | search with no results |
+| `18-filter-menu` | filter menu (camera / lens / type) |
+| `19-filter-camera` | camera panel, no camera metadata |
+| `20-filter-type` | type panel |
+| `21-filter-active` | chosen type filter with its chip |
+| `23-folder-tree` | folder tree panel |
+| `24-sort-menu` | sort menu |
+| `25-more-menu` | “···” more menu |
+| `26-command-palette` | command palette |
+| `27-command-empty` | command palette with no match |
+| `28-help` | shortcuts sheet |
+| `29-settings` | settings sheet |
+| `30-toast-undo` | undo toast after clearing the filter |
+| `31-switch-account` | switch-account form, with the sign-out undo toast |
+
+`22-filter-tags` has no picture: the library on the NAS has no tags, so the tag panel
+cannot be reached there. See `docs/ui-checklist.md` for all manual-only states.
 
 ## Regenerate them
 
@@ -20,41 +57,21 @@ at 962 x 670 points (1924 x 1340 pixels).
 client-nsh/scripts/visual.sh
 ```
 
-For the six library pictures it starts a development window on the real data
+For the library pictures the script starts a development window on the real data
 directory (`nsh run --target windows`), waits until it is up, and drives it with
-`nsh test --attach`, one file per flow in `client-nsh/test/.visual/`. The window
-must be signed in as `SynPhoNeo` on the NAS: if it is not, the run says so and
-stops, and the pictures already here stay as they were. A failed flow puts the
-previous pictures back, so this folder never holds half a set.
+`nsh test --attach`, one file per flow in `client-nsh/test/.visual/`. The window must
+be signed in on the NAS: if it is not, the run says so and stops, and the pictures
+already here stay as they were. A failed flow puts the previous pictures back, so
+this folder never holds half a set.
 
-The login picture is the exception: it needs no NAS and no saved state. The script
-starts a second development window with an empty data directory (`APPDATA` and
-`LOCALAPPDATA` under the temp folder) and drives the real app through its first
-run: the setup form asks for the demo address `192.168.1.10:5000` and an account,
-the app saves them, and the login page that follows opens the picker. The list is
-the one a first run has — only 「使用另一个账号」 — because no account was used on
-that machine yet. Nothing is handed to a component, so the picture cannot show a
-state the app would not reach by itself.
+The login, setup and switch-account pictures need no NAS: the script starts a separate
+development window with an empty data directory (`APPDATA` and `LOCALAPPDATA` under
+the temp folder) and drives the real app through its first run: the setup form asks
+for a demo address and an account, the app saves them, and the login page that follows
+is the one a new machine shows (no saved account, so no account picker).
 
 One flow on its own:
 
 ```sh
 client-nsh/scripts/visual.sh 05-lightbox
 ```
-
-## Motion
-
-A transition, frame by frame, on the held clock:
-
-```sh
-client-nsh/scripts/visual-motion.sh lightbox-open   # or album-open, month-jump
-```
-
-It writes `docs/motion/<move>/frame-000.png` ... (30 frames, 16 ms apart) and
-makes `docs/motion/<move>.mp4` when `ffmpeg` is on `PATH`; without it, the frames
-are there and no video is made.
-
-The frames come from the fixture window, because only a test-opened window has a
-clock the test can hold. They show the move's end: the step that starts a move
-(`press`, `type`, `submit`) waits for the app to be quiet, and the screenshot
-settles what is left, so the transition itself is over before the first frame.
