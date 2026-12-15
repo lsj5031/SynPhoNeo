@@ -2,12 +2,12 @@
 // toast over it. 撤销 is pressed inside its five seconds: the session is kept and
 // the library returns.
 import { test } from "nsh/test";
-import { clearConditions, NARROW, NORMAL, openLibrary, SHOTS, timelineAt, TIMELINE_MONTH } from "./lib";
+import { clearConditions, NARROW, NORMAL, openLibrary, quietAtMonth, SHOTS, TIMELINE_MONTH } from "./lib";
 
 test("the switch-account form and its undo", async () => {
   const app = await openLibrary();
   await clearConditions(app);
-  await timelineAt(app, TIMELINE_MONTH);
+  await quietAtMonth(app, TIMELINE_MONTH);
   await app.setViewport(NORMAL.width, NORMAL.height);
   await app.wait(400);
   await app.press("id:switch-account");

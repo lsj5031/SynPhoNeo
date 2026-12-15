@@ -121,10 +121,10 @@ test("a folder and a date range stack, and the count is their intersection", asy
   await app.waitFor("id:path-all", { timeout: 10_000 });
   await app.press("id:path-all");
   await app.waitUntil(() => app.texts().includes("120 / 120 张"), { timeout: 10_000 });
-  // …and 清空 drops everything. The header counts what is loaded of the whole
-  // library, and the grid may already have prefetched the second page, so compare the
-  // total, not the loaded part.
-  await app.press("id:filter-clear");
+  // …and the date's × drops the last condition. The header counts what is loaded of
+  // the whole library, and the grid may already have prefetched the second page, so
+  // compare the total, not the loaded part.
+  await app.press("id:path-date-clear");
   await app.waitUntil(() => app.texts().some((text) => /^\d+ \/ 240 张$/.test(text)), { timeout: 10_000 });
 });
 

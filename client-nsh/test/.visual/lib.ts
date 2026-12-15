@@ -62,6 +62,13 @@ export async function openLibrary(): Promise<App> {
   return app;
 }
 
+/** Any fresh window (a fixture NAS or a seeded config), at the default size. */
+export async function openFixtureWindow(): Promise<App> {
+  const app = await open("../../App.tsx");
+  await app.setViewport(NORMAL.width, NORMAL.height);
+  return app;
+}
+
 /** A first-run window: no config yet, so the address form is the first screen. */
 export async function openFirstRun(): Promise<App> {
   const app = await open("../../App.tsx");
@@ -173,16 +180,23 @@ export async function timelineAt(app: App, month: string) {
   await settleMonth(app, "id:photo-grid");
 }
 
-/** The album at one month, its first row right under the sticky bar. */
 /**
  * The timeline at one month with the jump toast already gone: for an overlay that
  * is opened on top of the grid and photographed after the resize.
  */
 export async function quietAtMonth(app: App, month: string) {
+  // Already at the month with no jump toast: opening the overlay again after a
+  // resize needs a settled grid, not a second jump across the NAS.
+  const toastShowing = app.texts().some((text) => text.startsWith("已跳到"));
+  if (app.texts().includes(month) && !toastShowing) {
+    await app.wait(300);
+    return;
+  }
   await timelineAt(app, month);
   await app.wait(5200);
 }
 
+/** The album at one month, its first row right under the sticky bar. */
 export async function albumAt(app: App, month: string) {
   await openAlbum(app);
   await jumpTo(app, month);
@@ -213,8 +227,50 @@ export async function clearConditions(app: App) {
   if (app.shows("id:filter-clear")) {
     await app.press("id:filter-clear");
     await app.wait(5600);
+  } else {
+    // One condition has no 清空 in the bar: its own chip × or the path's date ×
+    // clears it, and that also leaves the undo toast to wait out.
+    let cleared = false;
+    for (const id of ["chip-camera", "chip-lens", "chip-type", "chip-tags"]) {
+      if (app.shows(`id:${id}`)) {
+        await app.press(`id:${id}`);
+        cleared = true;
+        break;
+      }
+    }
+    if (!cleared && app.shows("id:path-date-clear")) {
+      await app.press("id:path-date-clear");
+      cleared = true;
+    }
+    if (cleared) await app.wait(5600);
   }
   await clearSearchWord(app);
+}
+
+/** Types the fixture password and signs in, leaving 记住密码 off so nothing is
+ * written to the machine's real keychain. Returns after the press. */
+export async function loginMock(app: App, options?: { remember?: boolean }) {
+  await app.waitFor("id:password-input", { timeout: 45_000 });
+  await app.type("id:password-input", "demo-password");
+  if (options?.remember !== true && app.shows("id:remember-password")) {
+    await app.press("id:remember-password");
+    await app.wait(150);
+  }
+  await app.press("id:password-submit");
+}
+
+/** Signs in on the fixture NAS and waits for the library's first tiles. */
+export async function enterMockLibrary(app: App) {
+  await loginMock(app);
+  await app.waitFor("id:photo-grid", { timeout: 45_000 });
+  await app.waitFor("id:tile-image", { timeout: 45_000 });
+  await app.wait(800);
+}
+
+/** Waits until the grid behind an overlay/menu has real tiles again. */
+export async function waitTiles(app: App) {
+  await app.waitFor("id:tile-image", { timeout: 45_000 });
+  await app.wait(700);
 }
 
 /** One picture, at the README's path, once the window has stopped moving. */

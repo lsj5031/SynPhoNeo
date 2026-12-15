@@ -183,8 +183,16 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
               selected={index === picked()}
               base={index === picked() ? colors.muted : undefined}
               onPress={() => run(command.id)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 6 }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 6 }}
             >
+              <View
+                style={{
+                  width: 3,
+                  alignSelf: "stretch",
+                  borderRadius: 2,
+                  backgroundColor: index === picked() ? colors.foreground : "transparent",
+                }}
+              />
               <Text class="text-foreground" style={type("body", { flex: 1, fontWeight: index === picked() ? 600 : 400 })}>
                 {command.title}
               </Text>

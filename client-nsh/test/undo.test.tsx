@@ -20,7 +20,8 @@ test("清空筛选 says what it did and 撤销 brings the camera back", async ()
   await app.waitUntil(() => app.texts().some((text) => text.includes("60 / 60 张")), { timeout: 15_000 });
   expect(app.shows("id:chip-camera")).toBe(true);
 
-  await app.press("id:filter-clear");
+  // The camera is the one condition, so its chip × clears it (清空 is not a second ×).
+  await app.press("id:chip-camera");
   // No 确定吗 dialog: the filter goes, and a line at the bottom offers the way back.
   await app.waitUntil(() => app.texts().some((text) => text.includes("已清空筛选")), { timeout: 10_000 });
   await app.waitUntil(() => !app.shows("id:chip-camera"), { timeout: 10_000 });

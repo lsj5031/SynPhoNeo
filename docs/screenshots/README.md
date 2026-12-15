@@ -10,19 +10,26 @@ window sizes:
 
 They are taken by the app itself in the native Windows client through
 `client-nsh/scripts/visual.sh`, driving real windows with `nsh test --attach`. The
-inventory of screens × states and the review of each picture are in
-`docs/ui-checklist.md` and `docs/ui-review.md`.
+inventory of screens × states (82 states = 164 size cells, 146 shot, 18 manual) and the
+review of each picture are in `docs/ui-checklist.md` and `docs/ui-review.md`.
 
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
+Most states are shot on the real library. States that library cannot show (empty
+library, zero-result filter, tags, camera/lens metadata, shared-album passphrase,
+errors and loading states) are shot in the same real app window against a local fixture
+NAS: `client-nsh/test/.visual/mock_dsm.py` serves the test fixtures' data and
+thumbnails (`client-nsh/test/.visual/mock/thumbs/`) over HTTP, with one scenario per
+state. The network side is a fixture; the window, the UI and the flows are real.
+
 | file | state |
 | --- | --- |
-| `01-timeline` | timeline, one month, at rest |
-| `02-albums` | album list |
-| `03-album-months` | one album, grouped by month |
-| `04-month-jump` | month jump, landed on a month in an album |
-| `05-lightbox` | one photo in the lightbox |
-| `06-details` | lightbox with the details line open |
+| `01-timeline` | timeline, one month, at rest (real library) |
+| `02-albums` | album list (real library) |
+| `03-album-months` | one album, grouped by month (real library) |
+| `04-month-jump` | month jump, landed on a month in an album (real library) |
+| `05-lightbox` | one photo in the lightbox (real library) |
+| `06-details` | lightbox with the details line open (real library) |
 | `07-login` | sign-in screen, first run, password filled in |
 | `08-setup` | first-run setup form |
 | `09-setup-error` | setup form, address rejected |
@@ -38,6 +45,7 @@ The seven `01`–`07` pictures are the ones the top-level README shows.
 | `19-filter-camera` | camera panel, no camera metadata |
 | `20-filter-type` | type panel |
 | `21-filter-active` | chosen type filter with its chip |
+| `22-filter-tags` | tag panel (fixture NAS with a tag) |
 | `23-folder-tree` | folder tree panel |
 | `24-sort-menu` | sort menu |
 | `25-more-menu` | “···” more menu |
@@ -47,9 +55,48 @@ The seven `01`–`07` pictures are the ones the top-level README shows.
 | `29-settings` | settings sheet |
 | `30-toast-undo` | undo toast after clearing the filter |
 | `31-switch-account` | switch-account form, with the sign-out undo toast |
-
-`22-filter-tags` has no picture: the library on the NAS has no tags, so the tag panel
-cannot be reached there. See `docs/ui-checklist.md` for all manual-only states.
+| `32-density-small` | thumbnail density: small (real library) |
+| `33-density-medium` | thumbnail density: medium (real library) |
+| `34-density-large` | thumbnail density: large (real library) |
+| `35-month-error` | month box with an unwritable entry and its hint (real library) |
+| `36-toolbar-focus` | keyboard focus ring in the toolbar (real library) |
+| `37-path-search` | place list search with a query (real library) |
+| `38-album-sort-menu` | sort menu inside an album (real library) |
+| `39-lightbox-zoom` | zoomed photo with its scale reading (real library) |
+| `41-switch-plaintext` | switch-account form, http:// plaintext warning (fixture) |
+| `42-switch-error` | switch-account form, address rejected (fixture) |
+| `43-setup-focus` | setup form with the address field focused |
+| `44-login-remember-off` | sign-in form with remember-password off |
+| `45-login-picker` | sign-in form with the saved-account picker open |
+| `46-startup-error` | start-up failure page for a corrupt config |
+| `47-login-busy` | sign-in button while the NAS is slow (fixture) |
+| `48-login-bad-password` | wrong DSM password (fixture) |
+| `49-login-ip-blocked` | IP blocked by DSM (fixture) |
+| `50-login-otp` | two-step verification code step (fixture) |
+| `51-auth-disabled` | disabled DSM account (fixture) |
+| `52-auth-no-photos` | account without Synology Photos permission (fixture) |
+| `53-relogin-banner` | session expired banner over the loaded library (fixture) |
+| `54-relogin-form` | re-login page after the session expired (fixture) |
+| `55-library-empty` | library with no photos (fixture) |
+| `56-timeline-loading` | timeline first page loading (fixture) |
+| `57-filter-zero` | filter with no results (fixture) |
+| `58-offline-banner` | offline banner with reconnect (fixture) |
+| `59-folder-error` | folder tree refused (fixture) |
+| `60-folder-empty` | empty folder selected (fixture) |
+| `61-folder-loading` | folder tree first level loading (fixture) |
+| `62-albums-empty` | NAS with no albums (fixture) |
+| `63-albums-error` | album list refused (fixture) |
+| `64-album-empty` | album with no photos (fixture) |
+| `65-album-error` | album photos refused (fixture) |
+| `66-album-passphrase` | shared album asking for its passphrase (fixture) |
+| `67-album-passphrase-wrong` | wrong album passphrase (fixture) |
+| `68-facets-error` | filter panel when the facet list fails (fixture) |
+| `69-facets-more` | long facet list with the “more” action (fixture) |
+| `70-albums-loading` | album list loading (fixture) |
+| `71-album-loading` | album opening, its card says “正在读…” (fixture) |
+| `72-lightbox-loading` | lightbox while the sharp picture loads, quick one shown (fixture) |
+| `73-lightbox-error` | full picture failed, one open-original action (fixture) |
+| `75-toast-cache` | cache-clear toast with 撤销 (fixture) |
 
 ## Regenerate them
 
@@ -57,20 +104,21 @@ cannot be reached there. See `docs/ui-checklist.md` for all manual-only states.
 client-nsh/scripts/visual.sh
 ```
 
-For the library pictures the script starts a development window on the real data
+For the real-library pictures the script starts a development window on the real data
 directory (`nsh run --target windows`), waits until it is up, and drives it with
 `nsh test --attach`, one file per flow in `client-nsh/test/.visual/`. The window must
 be signed in on the NAS: if it is not, the run says so and stops, and the pictures
-already here stay as they were. A failed flow puts the previous pictures back, so
-this folder never holds half a set.
+already here stay as they were. A failed flow puts that flow’s previous pictures back,
+so this folder never holds half a set.
 
 The login, setup and switch-account pictures need no NAS: the script starts a separate
-development window with an empty data directory (`APPDATA` and `LOCALAPPDATA` under
-the temp folder) and drives the real app through its first run: the setup form asks
-for a demo address and an account, the app saves them, and the login page that follows
-is the one a new machine shows (no saved account, so no account picker).
+development window with an empty or seeded data directory (`APPDATA` and
+`LOCALAPPDATA` under the temp folder) and drives the real app through its first run
+or through its saved-account form.
 
-One flow on its own:
+For the fixture states the script starts `test/.visual/mock_dsm.py` on a loopback port
+with the flow's scenario, points that same fresh window at it, and runs the real app's
+flows against it. A flow on its own picks its scenario automatically:
 
 ```sh
 client-nsh/scripts/visual.sh 05-lightbox

@@ -80,9 +80,7 @@ const LEGACY_PATHS: string[] = !/^file:/i.test(import.meta.url)
       ...(process.logFile === null ? [nativePath(new URL("../../nas.config.json", import.meta.url).href)] : []),
     ];
 
-export const CONFIG_HINT = CONFIG_PATH === ""
-  ? "重启应用后填一次 NAS 地址与账号。"
-  : `配置存在 ${CONFIG_PATH}（地址与账号，不含密码）。`;
+export const CONFIG_HINT = "地址与账号存在应用数据目录的 nas.config.json；修好后再打开。";
 
 /** Thrown when nothing on this machine names a NAS: the app asks for one. */
 export class ConfigMissingError extends Error {

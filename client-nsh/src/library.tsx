@@ -35,7 +35,6 @@ import {
   Glyph,
   HelpIcon,
   IconButton,
-  InfoIcon,
   MoreIcon,
   Pause,
   Play,
@@ -287,6 +286,8 @@ export function Library(props: {
   remember?: RememberStore;
   /** Switch account: clear the session and open the address + account + password form. */
   onSwitchAccount?: () => void;
+  /** The signed-in account, shown on the settings sheet's account row. */
+  account?: string;
   /** The thumbnail cache in front of the grid. */
   thumbs?: ThumbService;
   /** The month structure the last run wrote, so a cold start does not count again. */
@@ -763,7 +764,7 @@ export function Library(props: {
     if (hit("相册")) {
       list.push({
         key: "albums",
-        label: "相册",
+        label: "全部相册",
         group: "",
         depth: 0,
         run: () => showAlbums(),
@@ -860,8 +861,11 @@ export function Library(props: {
   /** The date path's ×: back to the whole place. */
   function clearDate() {
     if (filter().from === undefined && filter().to === undefined) return;
+    const previous = filter();
+    const drafts = { keyword: keywordDraft(), folder: folderPath() };
     resetGridScroll();
     applyFilter({ ...filter(), from: undefined, to: undefined }, "date=-");
+    showClearedToast(previous, drafts);
   }
 
   /** The NAS names the type facet `photo` / `video`; the bar says what people say. */
@@ -958,10 +962,23 @@ export function Library(props: {
       list.push({
         key: "tags",
         label: `标签 ${current.tagIds.length} 个`,
-        clear: () => applyFilter({ ...filter(), tagIds: [] }, "tags=-"),
+        clear: () => applyClearing({ ...filter(), tagIds: [] }, "tags=-"),
       });
     }
     return list;
+  });
+
+  /**
+   * 清空 sits in the bar only when it is not a second × for the one thing chosen:
+   * two or more conditions, or a keyword in its box (which has no × of its own).
+   * A single chip or date range is cleared by that chip's or the path's ×.
+   */
+  const showClear = computed(() => {
+    const current = filter();
+    if (!hasConditions(current)) return false;
+    if (total() === 0 && !loading() && errorText() === "") return false;
+    if (isKeywordMode(current)) return true;
+    return chips().length + (current.from !== undefined || current.to !== undefined ? 1 : 0) >= 2;
   });
 
   /** The one notice an edge state says (rule 7): what, why, and the next step. */
@@ -1162,6 +1179,7 @@ export function Library(props: {
     scrollY.set(event.offset.y);
     layoutScroll = event.offset.y;
     const row = rowAtOffset(starts(), event.offset.y);
+    topPhotoCache = firstPhotoOfRow(all, all[rowAtOffset(starts(), event.offset.y + STICKY_HEIGHT)]);
     if (row !== windowStart()) {
       windowStart.set(row);
       scheduleSave();
@@ -1183,26 +1201,6 @@ export function Library(props: {
     touchRow(Math.min(all.length - 1, row + ahead), false);
   }
 
-  // A narrower or wider grid changes the columns, so the same scroll offset now
-  // falls on different rows: move the window to the row under the bar and load it.
-  // Without this, resizing the window while scrolled into the library left the
-  // viewport over rows whose photos had never been asked for (a blank grid).
-  let layoutScroll = 0;
-  let resizeColumns = 0;
-  effect(() => {
-    const cols = columns();
-    const all = rows();
-    if (all.length === 0) return;
-    // Only a column change (a window resize) moves the rows under the viewport;
-    // a filter or sort reload keeps its own scroll handling.
-    if (cols === resizeColumns) return;
-    resizeColumns = cols;
-    const row = rowAtOffset(starts(), layoutScroll);
-    if (row < 0) return;
-    if (row !== windowStart()) windowStart.set(row);
-    touchRow(row, false);
-  });
-
   /** The row whose photos include `index`, or -1. */
   function rowOfIndex(index: number): number {
     return rows().findIndex((row) => row.kind === "photos" && index >= row.from && index < row.from + row.count);
@@ -1220,6 +1218,7 @@ export function Library(props: {
     const viewport = viewHeight() > 0 ? viewHeight() : tileSize() * 5;
     if (top < scrollY() || top + tileSize() > scrollY() + viewport) {
       scrollRef?.scrollTo({ y: Math.max(0, top - 4), animated: false });
+      layoutScroll = Math.max(0, top - 4);
       windowStart.set(rowIndex);
       touchRow(rowIndex);
     }
@@ -1284,12 +1283,15 @@ export function Library(props: {
     perf(`jump key=${section.key} offset=${section.offset} row=${header}`);
     stickySettledAt = Date.now() + 350;
     sticky.set(section.label);
+    topPhotoCache = section.offset;
     windowStart.set(header);
     touchRow(header, false);
     // The month's own page and the next one, in parallel: the jump does not wait for a
     // page to arrive before it asks for the photos that follow it.
     ensureItems(section.offset, section.offset + pageSize() * 2 - 1);
-    scrollRef?.scrollTo({ y: sectionTop(all, starts(), sectionIndex, STICKY_HEIGHT), animated: false });
+    const sectionY = sectionTop(all, starts(), sectionIndex, STICKY_HEIGHT);
+    layoutScroll = sectionY;
+    scrollRef?.scrollTo({ y: sectionY, animated: false });
     selected.set(Math.max(0, section.offset));
     scheduleSave();
   }
@@ -1587,6 +1589,7 @@ export function Library(props: {
     sticky.set(section.label);
     windowStart.set(target);
     touchRow(target);
+    layoutScroll = y;
     scrollRef?.scrollTo({ y, animated: false });
   }
 
@@ -1798,8 +1801,15 @@ export function Library(props: {
     return { ...next, folderId: current.kind === "folder" ? current.id : undefined };
   }
 
+  /** The last scroll offset the grid reported; a resize maps it to the new rows. */
+  let layoutScroll = 0;
+  /** The first photo at the top of the grid; a resize keeps it there. */
+  let topPhotoCache = 0;
+
   /** A new place starts at its top, with the same filter it had before. */
   function resetGridScroll() {
+    layoutScroll = 0;
+    topPhotoCache = 0;
     windowStart.set(0);
     selected.set(-1);
     scrollY.set(0);
@@ -1815,9 +1825,13 @@ export function Library(props: {
   /** The whole list for one filter; a keyword is its own (slow) path. */
   async function reload(next: PhotoFilter) {
     const query = queryOf(next);
-    const changed = JSON.stringify(query) !== JSON.stringify(queryOf(filter()));
+    const queryKey = JSON.stringify(query);
+    const changed = queryKey !== JSON.stringify(queryOf(filter()));
+    // A refresh of the same view keeps the pages on screen until the NAS answers:
+    // an offline or expired answer then leaves the loaded grid where it was.
+    const refresh = !changed && loadedQuery === queryKey && rows().length > 0;
     const seq = ++filterSeq;
-    loadedQuery = JSON.stringify(query);
+    loadedQuery = queryKey;
     const beganAt = Date.now();
     loading.set(true);
     errorText.set("");
@@ -1834,11 +1848,15 @@ export function Library(props: {
       selected.set(-1);
       provisionalPainted = false;
     }
-    pages.set({});
+    if (!refresh) {
+      pages.set({});
+      topPhotoCache = 0;
+    }
     sticky.set("");
+    layoutScroll = 0;
     windowStart.set(0);
     scrollRef?.scrollTo({ y: 0, animated: false });
-    if (!isKeywordMode(next)) {
+    if (!refresh && !isKeywordMode(next)) {
       firstLoadPending = true;
       ensureItems(0, pageSize() - 1);
     }
@@ -1914,6 +1932,11 @@ export function Library(props: {
         // What was painted from the provisional months keeps its photo at the top.
         if (anchor !== null) pendingAnchor = anchor;
       }
+      if (refresh) {
+        firstLoadPending = false;
+        pages.set({});
+        topPhotoCache = 0;
+      }
       ensureItems(0, pageSize() - 1);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
@@ -1947,12 +1970,18 @@ export function Library(props: {
     }, 300);
   }
 
+  /** The first photo of one row: its index, or the section's first for a header. */
+  function firstPhotoOfRow(all: TimelineRow[], row: TimelineRow | undefined): number {
+    if (row === undefined) return 0;
+    return row.kind === "photos" ? row.from : (sections()[row.section]?.offset ?? 0);
+  }
+
   /** The photo at the top of the grid right now (for the density anchor). */
   function topPhotoIndex(): number {
     const all = rows();
-    const row = all[windowStart()];
-    if (row === undefined) return 0;
-    return row.kind === "photos" ? row.from : (sections()[row.section]?.offset ?? 0);
+    if (all.length === 0) return 0;
+    const topRow = rowAtOffset(starts(), scrollY() + STICKY_HEIGHT);
+    return firstPhotoOfRow(all, all[topRow]);
   }
 
   function saveViewNow() {
@@ -2187,6 +2216,25 @@ export function Library(props: {
    * Clears everything, and says so with a way back (rule 6): no dialog, five seconds
    * of undo, the same filter back on one press.
    */
+  /** A toast that says the filter was cleared, and puts the old filter back on 撤销. */
+  function showClearedToast(previous: PhotoFilter, drafts: { keyword: string; folder: string }) {
+    showToast("已清空筛选", {
+      undo: () => {
+        keywordDraft.set(drafts.keyword);
+        folderPath.set(drafts.folder);
+        void reload(previous);
+      },
+    });
+  }
+
+  /** Clears one condition (a chip ×, the path's date ×) with the same undo as 清空. */
+  function applyClearing(next: PhotoFilter, why: string) {
+    const previous = filter();
+    const drafts = { keyword: keywordDraft(), folder: folderPath() };
+    applyFilter(next, why);
+    showClearedToast(previous, drafts);
+  }
+
   function clearFilter() {
     const previous = filter();
     if (!hasConditions(previous)) return;
@@ -2195,13 +2243,7 @@ export function Library(props: {
     folderPath.set("");
     panel.set("none");
     applyFilter(NO_FILTER, "clear");
-    showToast("已清空筛选", {
-      undo: () => {
-        keywordDraft.set(drafts.keyword);
-        folderPath.set(drafts.folder);
-        void reload(previous);
-      },
-    });
+    showClearedToast(previous, drafts);
   }
 
   /** A folder's number: what selecting it would show (`Browse.Item count`). */
@@ -2363,7 +2405,8 @@ export function Library(props: {
   function toggleTag(id: number) {
     const current = filter().tagIds;
     const next = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id];
-    applyFilter({ ...filter(), tagIds: next }, `tags=${next.join(",") || "-"}`);
+    if (next.length < current.length) applyClearing({ ...filter(), tagIds: next }, `tags=${next.join(",") || "-"}`);
+    else applyFilter({ ...filter(), tagIds: next }, `tags=${next.join(",") || "-"}`);
   }
 
   /** The month structure the last run wrote, when it names this NAS and this account. */
@@ -2444,6 +2487,7 @@ export function Library(props: {
     sticky.set("");
     shutViewer();
     firstThumbAt.set(0);
+    topPhotoCache = 0;
     windowStart.set(0);
     filter.set(NO_FILTER);
     keywordDraft.set("");
@@ -3095,23 +3139,26 @@ export function Library(props: {
   function selectCamera(id: number) {
     const cameraId = filter().cameraId === id ? undefined : id;
     panel.set("none");
-    applyFilter(
-      { ...filter(), cameraId, lensId: cameraId === undefined ? filter().lensId : undefined },
-      `camera=${cameraId ?? "-"}`,
-    );
+    const next = { ...filter(), cameraId, lensId: cameraId === undefined ? filter().lensId : undefined };
+    if (cameraId === undefined) applyClearing(next, "camera=-");
+    else applyFilter(next, `camera=${cameraId}`);
     void loadFacets(cameraId);
   }
 
   function selectLens(id: number) {
     const lensId = filter().lensId === id ? undefined : id;
     panel.set("none");
-    applyFilter({ ...filter(), lensId }, `lens=${lensId ?? "-"}`);
+    const next = { ...filter(), lensId };
+    if (lensId === undefined) applyClearing(next, "lens=-");
+    else applyFilter(next, `lens=${lensId}`);
   }
 
   function selectType(id: number) {
     const itemType = filter().itemType === id ? undefined : id;
     panel.set("none");
-    applyFilter({ ...filter(), itemType }, `type=${itemType ?? "-"}`);
+    const next = { ...filter(), itemType };
+    if (itemType === undefined) applyClearing(next, "type=-");
+    else applyFilter(next, `type=${itemType}`);
   }
 
   // The rows are built here and nowhere else: a new row array after mount makes the
@@ -3136,8 +3183,21 @@ export function Library(props: {
     if (selected() < 0 && nextRows.length > 0) selected.set(0);
     if (anchor !== null) {
       const target = restoreRow(nextRows, current, { year: 0, month: 0, itemIndex: anchor }, total()).row;
+      const y = begins[target] ?? 0;
+      topPhotoCache = firstPhotoOfRow(nextRows, nextRows[target]);
       windowStart.set(target);
-      scrollRef?.scrollTo({ y: begins[target] ?? 0, animated: false });
+      layoutScroll = y;
+      scrollRef?.scrollTo({ y, animated: false });
+    } else if (changedColumns) {
+      // A resize changes the columns: keep the photo that was at the top, now in
+      // the row that holds it, and load that row.
+      const target = restoreRow(nextRows, current, { year: 0, month: 0, itemIndex: topPhotoCache }, total()).row;
+      const y = begins[target] ?? 0;
+      topPhotoCache = firstPhotoOfRow(nextRows, nextRows[target]);
+      windowStart.set(target);
+      layoutScroll = y;
+      scrollRef?.scrollTo({ y, animated: false });
+      touchRow(target, false);
     }
   });
 
@@ -3149,8 +3209,11 @@ export function Library(props: {
     const view = pendingRestore;
     pendingRestore = null;
     const target = restoreRow(all, sections(), view, total());
+    const y = begins[target.row] ?? 0;
+    topPhotoCache = firstPhotoOfRow(all, all[target.row]);
     windowStart.set(target.row);
-    scrollRef?.scrollTo({ y: begins[target.row] ?? 0, animated: false });
+    layoutScroll = y;
+    scrollRef?.scrollTo({ y, animated: false });
     touchRow(target.row);
     scheduleSave();
   });
@@ -3412,8 +3475,20 @@ export function Library(props: {
               </If>
               <Scroll style={{ maxHeight: 380 }}>
                 <View style={{ gap: 1 }}>
-                  {pathEntries().map((entry, index) => (
+                  {pathEntries().map((entry, index) => {
+                    const previousGroup = pathEntries()[index - 1]?.group ?? "";
+                    const heading = entry.group !== "" && entry.group !== previousGroup ? entry.group : "";
+                    return (
                     <View>
+                      {heading === "" ? undefined : (
+                        <Text
+                          testID={`path-group-${heading}`}
+                          class="text-muted-foreground"
+                          style={type("muted", { fontWeight: 600, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 2 })}
+                        >
+                          {heading}
+                        </Text>
+                      )}
                       <View style={{ flexDirection: "row", alignItems: "center" }}>
                         <If when={entry.group === "文件夹"}>
                           <IconButton
@@ -3448,7 +3523,8 @@ export function Library(props: {
                         </Pressable>
                       </View>
                     </View>
-                  ))}
+                    );
+                  })}
                 </View>
               </Scroll>
               <Text testID="path-hint" class="text-muted-foreground" style={type("muted", { paddingHorizontal: 8 })}>
@@ -3458,9 +3534,22 @@ export function Library(props: {
           </If>
         </View>
         <If when={!tight() && !albumChooser()}>
-          <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
-            {countLabel()}
-          </Text>
+          <View
+            tooltip={
+              <Tooltip
+                class="bg-foreground"
+                style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+              >
+                <Text style={{ color: colors.background, fontSize: 12 }}>
+                  {`已载入 ${formatCount(loadedCount())} 张，共 ${formatCount(total())} 张`}
+                </Text>
+              </Tooltip>
+            }
+          >
+            <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
+              {countLabel()}
+            </Text>
+          </View>
         </If>
         {/* A magnifier until a press or Ctrl+F opens the search; an album has none. */}
         <If when={place().kind !== "albums"}>
@@ -3586,7 +3675,7 @@ export function Library(props: {
             ))}
           </View>
         </If>
-        <If when={hasConditions(filter()) && !(total() === 0 && !loading() && errorText() === "")}>
+        <If when={showClear()}>
           <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
             清空
           </Button>
@@ -3689,7 +3778,11 @@ export function Library(props: {
                   top: "100%",
                   left: 0,
                   marginTop: 6,
-                  width: 300, ...floatingShadow(),
+                  minWidth: 240,
+                  maxWidth: 360,
+                  flexDirection: "column",
+                  alignItems: "flex-start",
+                  ...floatingShadow(),
                   zIndex: 46,
                   borderWidth: 1,
                   borderRadius: 8,
@@ -3911,15 +4004,17 @@ export function Library(props: {
         <View
           testID={`${panel()}-panel`}
           class="border-b border-border"
-          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6 }}
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6, ...floatingShadow() }}
         >
           <If when={facetError() !== ""}>
-            <Text testID="facet-error" class="text-destructive" style={type("muted")}>
+            <Text testID="facet-error" class="text-destructive" style={type("muted", { paddingVertical: 2 })}>
               {panel() === "camera" || panel() === "lens" ? "相机/镜头读不到：" : "类型读不到："}
               {facetError()}
             </Text>
           </If>
-          {/* Search and order first: the row that makes a long list usable. */}
+          {/* Search and order first: the row that makes a long list usable. It has
+              nothing to search or order while the list itself is missing. */}
+          <If when={facetError() === ""}>
           <View style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Input
               testID="facet-search"
@@ -3931,7 +4026,8 @@ export function Library(props: {
             <Button
               testID="facet-sort-count"
               size="sm"
-              variant={facetSort() === "count" ? "default" : "secondary"}
+              variant="secondary"
+              selected={facetSort() === "count"}
               onPress={() => facetSort.set("count")}
             >
               按张数
@@ -3939,13 +4035,15 @@ export function Library(props: {
             <Button
               testID="facet-sort-name"
               size="sm"
-              variant={facetSort() === "name" ? "default" : "secondary"}
+              variant="secondary"
+              selected={facetSort() === "name"}
               onPress={() => facetSort.set("name")}
             >
               按名称
             </Button>
             <View style={{ flex: 1 }} />
           </View>
+          </If>
 
           {/* The chosen one never falls behind 更多: it stays on top. */}
           <If when={facetPanel().chosen !== undefined}>
@@ -3953,7 +4051,8 @@ export function Library(props: {
               <Button
                 testID={`${panel()}-option-${facetPanel().chosen!.id}`}
                 size="sm"
-                variant="default"
+                variant="secondary"
+                selected
                 onPress={() =>
                   panel() === "camera"
                     ? selectCamera(facetPanel().chosen!.id)
@@ -4081,7 +4180,7 @@ export function Library(props: {
               testID="folder-overlay-heading"
               style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingVertical: 8 }}
             >
-              <Text class="text-muted-foreground" style={type("muted", { fontWeight: 600 })}>
+              <Text class="text-foreground" style={type("body", { fontSize: 12, fontWeight: 600 })}>
                 文件夹
               </Text>
             </View>
@@ -4177,7 +4276,7 @@ export function Library(props: {
           }}
         >
           {/* Both middles stay mounted, so a switch keeps each one's scroll (rule 3). */}
-          <View style={{ flex: 1, display: place().kind === "albums" ? "flex" : "none" }}>
+          <View style={{ flex: 1, position: "relative", display: place().kind === "albums" ? "flex" : "none" }}>
           <If when={place().kind === "albums"}>
             <If when={albumError() !== ""}>
               <Notice
@@ -4193,7 +4292,16 @@ export function Library(props: {
                     void loadAlbums();
                   },
                 }}
-                style={{ padding: PAD }}
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  zIndex: 5,
+                  padding: PAD,
+                  backgroundColor: colors.background,
+                }}
               />
             </If>
 
@@ -4290,7 +4398,16 @@ export function Library(props: {
                       void loadAlbums();
                     },
                   }}
-                  style={{ padding: PAD }}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    zIndex: 5,
+                    padding: PAD,
+                    backgroundColor: colors.background,
+                  }}
                 />
               </If>
             </View>
@@ -4314,16 +4431,22 @@ export function Library(props: {
                   <View
                     testID="album-passphrase"
                     style={{
+                      width: 380,
                       margin: PAD,
                       padding: PAD,
                       gap: 8,
-                      maxWidth: 380,
                       borderRadius: 10,
                       borderWidth: 1,
                       borderColor: colors.border,
                       backgroundColor: colors.background,
                     }}
                   >
+                    <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
+                      这个共享相册需要口令
+                    </Text>
+                    <Text class="text-muted-foreground" style={type("body")}>
+                      向分享者要口令后在这里输入。
+                    </Text>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                       <Input
                         testID="album-passphrase-input"
@@ -4420,7 +4543,7 @@ export function Library(props: {
                               <Text
                                 testID={`album-header-label-${row.section}`}
                                 class="text-muted-foreground"
-                                style={type("muted", { opacity: albumSticky() === (month?.label ?? "") ? 0 : 1 })}
+                                style={type("body", { fontSize: 12, fontWeight: 600, opacity: albumSticky() === (month?.label ?? "") ? 0 : 1 })}
                               >
                                 {month?.label ?? ""}
                               </Text>
@@ -4527,7 +4650,7 @@ export function Library(props: {
                       testID={`month-header-${row.section}`}
                       style={{ height: HEADER_HEIGHT, justifyContent: "center", paddingHorizontal: PAD }}
                     >
-                      <Text class="text-muted-foreground" style={type("muted")}>
+                      <Text class="text-muted-foreground" style={type("body", { fontSize: 12, fontWeight: 600 })}>
                         {month?.label ?? ""}
                       </Text>
                     </View>
@@ -4609,7 +4732,7 @@ export function Library(props: {
                 testID: "empty-clear",
                 onPress: () => (hasConditions(filter()) ? clearFilter() : void refreshNow()),
               }}
-              style={{ position: "absolute", top: 60, left: 0, right: 0 }}
+              style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
             />
           </If>
           </View>
@@ -4886,19 +5009,28 @@ export function Library(props: {
             style={{
               flexDirection: "row",
               alignItems: "center",
+              minHeight: 40,
               paddingHorizontal: 16,
+              paddingVertical: 6,
               gap: 12,
             }}
           >
             {/* Only while the panel is shut: an open one is closed with I or Esc. */}
             <If when={!infoOpen()}>
-              <IconButton
+              <Button
                 testID="info-toggle"
-                label="信息 (I)"
-                icon={InfoIcon}
-                tone="onMedia"
+                size="sm"
+                variant="ghost"
+                foreground={colors.onMedia}
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.12)",
+                  borderWidth: 1,
+                  borderColor: "rgba(255, 255, 255, 0.32)",
+                }}
                 onPress={() => infoOpen.set(true)}
-              />
+              >
+                信息
+              </Button>
             </If>
             <If when={infoOpen()}>
               <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1, numberOfLines: 2 })}>
@@ -4906,9 +5038,24 @@ export function Library(props: {
               </Text>
             </If>
             <View style={{ flex: 1 }} />
-            <Button testID="open-original" size="sm" variant="secondary" onPress={() => void openOriginal()}>
-              打开原图
-            </Button>
+            {/* The error notice in the middle already offers 打开原图; one action,
+                one place. In every other state the bottom bar is the way to it. */}
+            <If when={viewerNotice() === ""}>
+              <Button
+                testID="open-original"
+                size="sm"
+                variant="ghost"
+                foreground={colors.onMedia}
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.12)",
+                  borderWidth: 1,
+                  borderColor: "rgba(255, 255, 255, 0.32)",
+                }}
+                onPress={() => void openOriginal()}
+              >
+                打开原图
+              </Button>
+            </If>
           </View>
 
           <If when={originalError() !== ""}>
@@ -4926,7 +5073,8 @@ export function Library(props: {
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
-              padding: 12,
+              paddingHorizontal: 16,
+              paddingVertical: 8,
               gap: 12,
             }}
           >
@@ -4956,6 +5104,7 @@ export function Library(props: {
           pageSize={pageSize()}
           dataDir={REMEMBER_PATH === "" ? "" : REMEMBER_PATH.replace(/[\\/][^\\/]*$/, "")}
           logPath={HEARTBEAT_LOG_PATH}
+          account={props.account}
           onSwitchAccount={props.onSwitchAccount}
         />
       </If>

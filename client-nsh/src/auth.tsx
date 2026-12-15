@@ -659,18 +659,23 @@ export function AuthGate(props: {
         return;
       }
       if (error instanceof AuthError) {
-        errorText.set(error.message);
         errorOn.set("password");
         // The account and the address stay exactly as they were typed; only what was
         // refused goes, so Enter tries again with one new word.
         if (error.code === 403 || error.code === 406) {
+          // The code step opens with the reason as its notice; repeating it in red
+          // under the empty code field would say the same thing twice.
+          errorText.set("");
           codeDraft.set("");
           notice.set(error.message);
           phase.set("otp");
         } else if (error.code === 400) {
+          errorText.set(error.message);
           password = "";
           passwordDraft.set("");
           phase.set("password");
+        } else {
+          errorText.set(error.message);
         }
         return;
       }
@@ -1147,6 +1152,7 @@ export function AuthGate(props: {
 
               <Button
                 testID="password-submit"
+                size="lg"
                 variant={plaintextAsk() ? "secondary" : "default"}
                 busy={signingIn()}
                 onPress={() => void submitLogin()}
@@ -1184,7 +1190,7 @@ export function AuthGate(props: {
                 </Text>
               </If>
               <View style={{ flexDirection: "row", gap: 8 }}>
-                <Button testID="otp-submit" busy={signingIn()} onPress={() => void signIn()}>
+                <Button testID="otp-submit" size="lg" busy={signingIn()} onPress={() => void signIn()}>
                   {signingIn() ? "验证中…" : "验证"}
                 </Button>
                 <Button testID="otp-back" variant="secondary" onPress={resetLogin}>
@@ -1216,7 +1222,7 @@ export function AuthGate(props: {
             </Text>
           </If>
 
-          <View style={{ width: 420, gap: 6 }}>
+          <View style={{ width: 380, gap: 6 }}>
             <Text class="text-muted-foreground" style={type("body")}>
               NAS 地址
             </Text>
@@ -1293,20 +1299,22 @@ export function AuthGate(props: {
           </View>
 
           <If when={errorOn() === "password" && errorText() !== ""}>
-            <Text testID="switch-error" class="text-destructive" style={type("body")}>
+            <Text testID="switch-error" class="text-destructive" style={type("body", { width: 380 })}>
               {errorText()}
             </Text>
           </If>
           <If when={errorOn() === "config" && errorText() !== ""}>
-            <Text testID="switch-error" class="text-destructive" style={type("body")}>
+            <Text testID="switch-error" class="text-destructive" style={type("body", { width: 380 })}>
               {errorText()}
             </Text>
           </If>
 
           <Button
             testID="switch-submit"
+            size="lg"
             variant={plaintextAsk() ? "secondary" : "default"}
             busy={switching()}
+            style={{ width: 380 }}
             onPress={() => void submitSwitch()}
           >
             {switching() ? "连接中…" : "切换并登录"}
@@ -1316,7 +1324,7 @@ export function AuthGate(props: {
             role="checkbox"
             accessibilityState={{ checked: rememberOn() }}
             onPress={() => rememberOn.update((on) => !on)}
-            style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingHorizontal: 2 }}
+            style={{ width: 380, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingHorizontal: 2 }}
           >
             <CheckBox on={rememberOn()} />
             <Text class="text-foreground" style={type("body")}>
@@ -1324,13 +1332,13 @@ export function AuthGate(props: {
             </Text>
           </Pressable>
           <If when={vaultNote() !== ""}>
-            <Text testID="switch-vault-note" class="text-muted-foreground" style={type("muted")}>
+            <Text testID="switch-vault-note" class="text-muted-foreground" style={type("muted", { width: 380 })}>
               {vaultNote()}
             </Text>
           </If>
           {/* 退出登录 keeps the password (log in once); deleting it is the second
               action, and it takes a second press in this same place. */}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, width: 420 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, width: 380 }}>
             <Text
               testID="forget-note"
               class="text-muted-foreground"
@@ -1384,6 +1392,7 @@ export function AuthGate(props: {
             onSessionExpired={() => void recoverSession()}
             remember={remember}
             onSwitchAccount={() => void switchAccount("")}
+            account={active().account}
             thumbs={thumbs()}
             months={months}
             facets={facets}

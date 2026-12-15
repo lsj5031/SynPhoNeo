@@ -122,7 +122,7 @@ function App() {
           <Text class="text-muted-foreground" style={type("body")}>
             只需要地址和账号，密码在下一步输入。
           </Text>
-          <View style={{ width: 420, gap: 8 }}>
+          <View style={{ width: 380, gap: 8 }}>
             <Text class="text-muted-foreground" style={type("body")}>
               NAS 地址
             </Text>
@@ -132,7 +132,7 @@ function App() {
               placeholder="192.168.1.10:5000"
               onChange={(event) => urlDraft.set(event.value)}
               onSubmit={() => void submitForm()}
-              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
+              style={{ width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
             />
             <Text class="text-muted-foreground" style={type("body")}>
               登录账号
@@ -143,7 +143,7 @@ function App() {
               placeholder="账号"
               onChange={(event) => accountDraft.set(event.value)}
               onSubmit={() => void submitForm()}
-              style={{ fontFamily: FONT_SANS, fontSize: 13 }}
+              style={{ width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
             />
           </View>
           <If when={formError() !== ""}>
@@ -151,7 +151,7 @@ function App() {
               {formError()}
             </Text>
           </If>
-          <Button testID="setup-save" onPress={() => void submitForm()}>
+          <Button testID="setup-save" size="lg" style={{ width: 380 }} onPress={() => void submitForm()}>
             {saving() ? "保存中…" : "保存并连接"}
           </Button>
         </View>

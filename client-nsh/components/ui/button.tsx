@@ -28,6 +28,8 @@ export interface ButtonProps {
   busy?: boolean;
   /** What screen readers say, when the label alone is not enough. */
   accessibilityLabel?: string;
+  /** Ink for a button on the media bars, where the theme's dark ink would vanish. */
+  foreground?: string;
   role?: "button" | "checkbox" | "switch" | "tab" | "menuitem";
   style?: StyleProp<ViewStyle>;
   /** Runs on a press; a busy or disabled button takes none. */
@@ -67,8 +69,9 @@ function edgeOf(variant: ButtonVariant): number {
 export function Button(props: ButtonProps) {
   const variant = props.variant ?? "default";
   const dims = SIZES[props.size ?? "default"];
-  const ink = inkOf(variant);
+  const ink = props.foreground ?? inkOf(variant);
   const edge = edgeOf(variant);
+  const base = props.selected === true && variant === "secondary" ? colors.selection : fillOf(variant);
   return (
     <Pressable
       ref={props.ref}
@@ -77,7 +80,7 @@ export function Button(props: ButtonProps) {
       role={props.role}
       disabled={props.disabled === true || props.busy === true}
       selected={props.selected}
-      base={fillOf(variant)}
+      base={base}
       ink={ink}
       style={{
         minHeight: dims.height,

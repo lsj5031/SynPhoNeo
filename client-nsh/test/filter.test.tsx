@@ -132,9 +132,9 @@ test("a date range and a folder stack (AND); clearing keeps the place", async ()
   expect(both[both.length - 1]?.body).toContain("time=");
   expect(both[both.length - 1]?.body).toContain("folder_filter=");
 
-  // Clearing the filter leaves the folder — it is a place, not a condition — so the
-  // dates go and the folder's own 80 photos stay.
-  await app.press("id:filter-clear");
+  // The date range is the one condition, so its × on the path clears it (no second
+  // 清空 beside it). The folder stays — a place, not a condition — with its 80 photos.
+  await app.press("id:path-date-clear");
   await app.waitUntil(() => app.texts().includes("80 / 80 张"), { timeout: 10_000 });
   expect(app.shows("id:path-date")).toBe(false);
 
@@ -192,7 +192,7 @@ test("the real 20,067 distribution filters to 2023-04 and back", async () => {
   expect(app.count("id:axis-2023")).toBe(1);
   expect(app.count("id:axis-2024")).toBe(0);
 
-  await app.press("id:filter-clear");
+  await app.press("id:path-date-clear");
   await app.waitUntil(() => app.texts().includes("120 / 20,067 张"), { timeout: 10_000 });
   expect(monthLabels(app)).toEqual(["2026 年 8 月"]);
 });
