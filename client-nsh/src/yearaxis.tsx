@@ -10,6 +10,7 @@
 // whether it is open or folded: only what it draws changes, so no photo moves.
 
 import { createMotion, effect, reduceMotion, signal, Text, View } from "nsh";
+import { shape } from "@/lib/ui/theme";
 import { focusLook, hoverLook, pressLook, statefulBase } from "./feedback";
 import { axisFadeFrames } from "./motion";
 import { clamp01, type YearSpan } from "./timeline";
@@ -114,7 +115,7 @@ export function YearAxis(props: {
                 top: `${(currentSpan?.start ?? 0) * 100}%`,
                 height: `${Math.max(0.02, (currentSpan?.end ?? 0) - (currentSpan?.start ?? 0)) * 100}%`,
                 width: 3,
-                borderRadius: 2,
+                borderRadius: shape.small,
               }}
             />
           </If>
@@ -191,7 +192,7 @@ export function YearAxis(props: {
         <View
           testID="axis-preview"
           class="bg-muted"
-          style={{ position: "absolute", top: 4, right: 60, padding: 6, borderRadius: 6 }}
+          style={{ position: "absolute", top: 4, right: 60, padding: 6, borderRadius: shape.control }}
         >
           <Text class="text-foreground" style={type("body")}>
             {props.preview}

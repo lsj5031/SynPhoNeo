@@ -10,7 +10,7 @@
 
 import { signal, split, type JSX } from "nsh";
 import { Input as BaseInput, type InputProps } from "nsh/base";
-import { colors } from "@/lib/ui/theme";
+import { colors, shape } from "@/lib/ui/theme";
 import { focusLook } from "../../src/feedback";
 
 export interface AppInputProps extends InputProps {
@@ -34,7 +34,7 @@ export function Input(props: AppInputProps): JSX.Element {
       : {
           height: 28,
           paddingHorizontal: 8,
-          borderRadius: 6,
+          borderRadius: shape.control,
           borderWidth: 1,
           borderColor: focused() ? colors.ring : colors.edge,
           backgroundColor: colors.card,

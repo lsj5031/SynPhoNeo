@@ -7,7 +7,7 @@ import type { ViewStyle } from "nsh";
 import { Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import { Icon, type IconNode } from "@/lib/ui/icons";
-import { colors } from "@/lib/ui/theme";
+import { colors, shape } from "@/lib/ui/theme";
 import { floatingShadow, MIN_HIT } from "./feedback";
 import { Pressable } from "./pressable";
 
@@ -172,7 +172,7 @@ export function IconButton(props: {
         height: HIT,
         alignItems: "center",
         justifyContent: "center",
-        borderRadius: 6,
+        borderRadius: shape.control,
         ...props.style,
       }}
     >
@@ -186,7 +186,7 @@ export function IconButton(props: {
       tooltip={
         <Tooltip
           class="bg-foreground"
-          style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+          style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: shape.control, ...floatingShadow() }}
         >
           <Text style={{ color: colors.background, fontSize: 12 }}>{props.label}</Text>
         </Tooltip>

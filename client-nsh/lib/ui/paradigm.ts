@@ -222,12 +222,13 @@ function depthPatch(depth: ParadigmDepth): ParadigmPatch {
 }
 
 function radii(
+  small: number,
   control: number,
   container: number,
   modal: number,
   curve: "continuous" | "circular",
 ) {
-  return { control, container, modal, curve };
+  return { small, control, container, modal, curve };
 }
 
 function corners(corner: SlotCorner): NonNullable<ParadigmPatch["controls"]> {
@@ -241,30 +242,30 @@ function corners(corner: SlotCorner): NonNullable<ParadigmPatch["controls"]> {
 function shapePatch(shape: ParadigmShape): ParadigmPatch {
   if (shape === "sharp") {
     return {
-      tokens: { radius: radii(4, 4, 6, "circular") },
+      tokens: { radius: radii(4, 4, 4, 8, "circular") },
       controls: {
-        ...corners(2),
-        choice: { corner: { pointer: 2, touch: 4 } },
-        popup: { corner: 4 },
+        ...corners("small"),
+        choice: { corner: { pointer: "small", touch: "small" } },
+        popup: { corner: "small" },
       },
     };
   }
   if (shape === "rounded") {
     return {
-      tokens: { radius: radii(8, 12, 14, "continuous") },
+      tokens: { radius: radii(4, 8, 12, 16, "continuous") },
       controls: {
         ...corners("control"),
-        choice: { corner: { pointer: 6, touch: 8 } },
+        choice: { corner: { pointer: "control", touch: "control" } },
         popup: { corner: "container" },
       },
     };
   }
   if (shape === "soft") {
     return {
-      tokens: { radius: radii(12, 16, 20, "continuous") },
+      tokens: { radius: radii(4, 12, 16, 20, "continuous") },
       controls: {
         ...corners("control"),
-        choice: { corner: { pointer: 8, touch: 12 } },
+        choice: { corner: { pointer: "control", touch: "control" } },
         popup: { corner: "container" },
       },
     };

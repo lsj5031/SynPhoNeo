@@ -87,9 +87,10 @@ typography:
     lineHeight: 32px
     letterSpacing: 0px
 rounded:
+  small: 4px
   control: 8px
   container: 12px
-  modal: 14px
+  modal: 16px
 spacing:
   hit: 0px
   density:
@@ -231,7 +232,7 @@ Tactile layered elevation: inner top-edge highlights (`inset`), 1px hairline bor
 
 ## Shapes
 
-- Radii: `radius-md` (control) 8px, `radius-lg` (container) 12px, `radius-xl` (modal) 14px; theme.json `radius` equals `radius-md` (`curve: "continuous"`).
+- Radii: one 4 pt token scale: `radius-sm` (small) 4px, `radius-md` (control) 8px, `radius-lg` (container) 12px, `radius-xl` (modal) 16px; theme.json `radius` equals `radius-md` (`curve: "continuous"`). `full` is the capsule/circle marker, not a fixed corner value. Screens take corners from `shape` tokens only; no inline radius literals.
 
 ## Motion & Micro-interaction
 

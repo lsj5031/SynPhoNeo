@@ -13,6 +13,18 @@ They are taken by the app itself in the native Windows client through
 inventory of screens × states (82 states = 164 size cells, 146 shot, 18 manual) and the
 review of each picture are in `docs/ui-checklist.md` and `docs/ui-review.md`.
 
+## Corner scale
+
+All corners use one 4 pt token scale from the shared theme: **small 4**, **control 8**,
+**container 12**, **modal 16** (`radius-sm` / `radius-md` / `radius-lg` / `radius-xl`).
+The capsule/circle shape uses the shared `full` marker instead of a fixed value. Screens
+take corners from the shared `shape` tokens only; there are no inline radius literals.
+The full set was re-shot on this scale. The inventory counts stay at 82 states = 164
+size cells, 146 shot, 18 manual. All 146 files have unique hashes; 145 changed from the
+previous set. `70-albums-loading-narrow.png` stayed byte-identical because that state has
+no visible filled rounded control at narrow width (only flat text and transparent icon
+buttons), so it is not a duplicate capture.
+
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
 Most states are shot on the real library. States that library cannot show (empty

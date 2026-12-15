@@ -143,7 +143,7 @@ Evaluate in this order; each surface lists what to verify BEYOND the sweep.
 The metric sweep misses purely visual defects. A vision-capable reviewer (or
 human) should additionally check per surface, from full-page screenshots:
 
-- alignment and spacing consistency against the 6/10/14/20 radius scale and
+- alignment and spacing consistency against the 4/8/12/16 radius scale and
   the 2px grid gap;
 - that thumbnail crops are centered (object-fit cover) and never stretch;
 - dark-theme banding or haloing around accent-colored elements (mint is the

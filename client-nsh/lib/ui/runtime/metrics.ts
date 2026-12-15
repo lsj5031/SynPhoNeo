@@ -13,6 +13,9 @@ import { activeSpec, readTiered, terminal, TERMINAL_COLUMN, TERMINAL_ROW, tier }
 
 /** Corner radii by layer, read reactively from `theme.json` + active `ThemeSpec`. */
 export const shape = {
+  get small(): number {
+    return readToken("radius-sm") as number;
+  },
   get control(): number {
     return readToken("radius-md") as number;
   },
@@ -21,6 +24,9 @@ export const shape = {
   },
   get modal(): number {
     return readToken("radius-xl") as number;
+  },
+  get full(): number {
+    return CAPSULE_RADIUS;
   },
   get curve(): "continuous" | "circular" {
     return activeSpec().tokens.radius.curve;
@@ -41,6 +47,7 @@ export function rounded(radius: number, inset = 0): ViewStyle {
 
 export function resolveCorner(raw: SlotCorner): number {
   if (raw === "full") return CAPSULE_RADIUS;
+  if (raw === "small") return shape.small;
   if (raw === "container") return shape.container;
   if (raw === "control") return shape.control;
   return raw;

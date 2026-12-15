@@ -4,7 +4,7 @@
 // sizes and the label's ink.
 
 import type { JSX, StyleProp, ViewRef, ViewStyle } from "nsh";
-import { colors } from "@/lib/ui/theme";
+import { colors, shape } from "@/lib/ui/theme";
 import { AsText } from "@/lib/ui/utils";
 import { Pressable } from "../../src/pressable";
 import { type } from "../../src/typography";
@@ -85,7 +85,7 @@ export function Button(props: ButtonProps) {
       style={{
         minHeight: dims.height,
         paddingHorizontal: dims.pad,
-        borderRadius: 6,
+        borderRadius: shape.control,
         borderWidth: edge,
         borderStyle: "solid",
         // The outline button's edge is the one a person needs to see: 3:1 on its

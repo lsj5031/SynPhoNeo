@@ -102,12 +102,12 @@ function App() {
             </Text>
           </View>
           <View style={{ padding: PAD, flexDirection: "row", flexWrap: "wrap", gap: GAP }}>
-            <Skeleton style={{ width: 160, height: 160, borderRadius: 6 }} />
-            <Skeleton style={{ width: 160, height: 160, borderRadius: 6 }} />
-            <Skeleton style={{ width: 160, height: 160, borderRadius: 6 }} />
-            <Skeleton style={{ width: 160, height: 160, borderRadius: 6 }} />
-            <Skeleton style={{ width: 160, height: 160, borderRadius: 6 }} />
-            <Skeleton style={{ width: 160, height: 160, borderRadius: 6 }} />
+            <Skeleton style={{ width: 160, height: 160, }} />
+            <Skeleton style={{ width: 160, height: 160, }} />
+            <Skeleton style={{ width: 160, height: 160, }} />
+            <Skeleton style={{ width: 160, height: 160, }} />
+            <Skeleton style={{ width: 160, height: 160, }} />
+            <Skeleton style={{ width: 160, height: 160, }} />
           </View>
         </View>
       </If>

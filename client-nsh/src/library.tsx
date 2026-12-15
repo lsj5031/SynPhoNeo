@@ -21,7 +21,7 @@ import {
 import { Tooltip } from "nsh/base";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { alpha, colors } from "@/lib/ui/theme";
+import { alpha, colors, shape } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
 import { Pressable } from "./pressable";
 import {
@@ -190,7 +190,7 @@ function Tile(props: {
   const item = props.item;
   if (item === undefined) {
     return (
-      <View testID="tile-placeholder" class="bg-muted" style={{ flex: 1, height: "100%", borderRadius: 6, opacity: 0.6 }} />
+      <View testID="tile-placeholder" class="bg-muted" style={{ flex: 1, height: "100%", borderRadius: shape.control, opacity: 0.6 }} />
     );
   }
   return (
@@ -199,7 +199,7 @@ function Tile(props: {
       label={item.filename}
       base={colors.muted}
       onPress={() => props.onOpen(props.index)}
-      style={{ flex: 1, height: "100%", borderRadius: 6, overflow: "hidden" }}
+      style={{ flex: 1, height: "100%", borderRadius: shape.control, overflow: "hidden" }}
     >
       <If when={props.src !== ""}>
         <Image
@@ -237,7 +237,7 @@ function Tile(props: {
             bottom: 0,
             borderWidth: 2,
             borderColor: colors.onMedia,
-            borderRadius: 6,
+            borderRadius: shape.control,
           }}
         />
         <View
@@ -249,7 +249,7 @@ function Tile(props: {
             bottom: 0,
             borderWidth: 1,
             borderColor: colors.scrim,
-            borderRadius: 6,
+            borderRadius: shape.control,
           }}
         />
       </If>
@@ -263,7 +263,7 @@ function Tile(props: {
             right: 6,
             paddingHorizontal: 5,
             paddingVertical: 1,
-            borderRadius: 4,
+            borderRadius: shape.small,
             backgroundColor: "rgba(0, 0, 0, 0.62)",
           }}
         >
@@ -3412,7 +3412,7 @@ export function Library(props: {
               tooltip={
                 <Tooltip
               class="bg-foreground"
-              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: shape.control, ...floatingShadow() }}
             >
                   <Text style={{ color: colors.background, fontSize: 12 }}>{pathText()}</Text>
                 </Tooltip>
@@ -3449,7 +3449,7 @@ export function Library(props: {
                 top: "100%",
                 left: 0,
                 width: 340, ...floatingShadow(),
-                borderRadius: 10,
+                borderRadius: shape.container,
                 padding: 8,
                 gap: 6,
                 zIndex: 45,
@@ -3511,7 +3511,7 @@ export function Library(props: {
                             alignItems: "center",
                             paddingLeft: 6 + entry.depth * 12,
                             paddingVertical: 5,
-                            borderRadius: 6,
+                            borderRadius: shape.control,
                           }}
                         >
                           <Text
@@ -3538,7 +3538,7 @@ export function Library(props: {
             tooltip={
               <Tooltip
                 class="bg-foreground"
-                style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+                style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: shape.control, ...floatingShadow() }}
               >
                 <Text style={{ color: colors.background, fontSize: 12 }}>
                   {`已载入 ${formatCount(loadedCount())} 张，共 ${formatCount(total())} 张`}
@@ -3565,7 +3565,7 @@ export function Library(props: {
             alignItems: "center",
             gap: 6,
             paddingHorizontal: 6,
-            borderRadius: 6,
+            borderRadius: shape.control,
             borderWidth: 1,
             borderColor: searchFocused() ? colors.ring : colors.edge,
           }}
@@ -3628,7 +3628,7 @@ export function Library(props: {
                 width: 160, ...floatingShadow(),
                 zIndex: 46,
                 borderWidth: 1,
-                borderRadius: 8,
+                borderRadius: shape.control,
                 padding: 4,
                 gap: 1,
                 backgroundColor: colors.background,
@@ -3648,7 +3648,7 @@ export function Library(props: {
                     filterMenuOpen.set(false);
                     row.open();
                   }}
-                  style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: shape.control }}
                 >
                   <Text class="text-foreground" style={type("body")}>
                     {row.label}
@@ -3691,7 +3691,7 @@ export function Library(props: {
           tooltip={
             <Tooltip
               class="bg-foreground"
-              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: shape.control, ...floatingShadow() }}
             >
               <Text style={{ color: colors.background, fontSize: 12 }}>跳到月份 (M)</Text>
             </Tooltip>
@@ -3716,7 +3716,7 @@ export function Library(props: {
                   bottom: -4,
                   left: -6,
                   right: -6,
-                  borderRadius: 6,
+                  borderRadius: shape.control,
                   zIndex: 44,
                   pointerEvents: "none",
                 }}
@@ -3785,7 +3785,7 @@ export function Library(props: {
                   ...floatingShadow(),
                   zIndex: 46,
                   borderWidth: 1,
-                  borderRadius: 8,
+                  borderRadius: shape.control,
                   padding: 4,
                   gap: 1,
                   backgroundColor: colors.background,
@@ -3808,7 +3808,7 @@ export function Library(props: {
                         gap: 6,
                         paddingHorizontal: 8,
                         paddingVertical: 5,
-                        borderRadius: 6,
+                        borderRadius: shape.control,
                         backgroundColor: active ? colors.muted : "transparent",
                       }}
                     >
@@ -3921,7 +3921,7 @@ export function Library(props: {
                 width: 230, ...floatingShadow(),
                 zIndex: 47,
                 borderWidth: 1,
-                borderRadius: 8,
+                borderRadius: shape.control,
                 padding: 4,
                 gap: 1,
                 backgroundColor: colors.background,
@@ -3953,7 +3953,7 @@ export function Library(props: {
                     moreOpen.set(false);
                     row.run();
                   }}
-                  style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: shape.control }}
                 >
                   <Text class="text-foreground" style={type("body")}>
                     {row.label}
@@ -4233,7 +4233,7 @@ export function Library(props: {
                           gap: 6,
                           paddingVertical: 5,
                           paddingHorizontal: 6,
-                          borderRadius: 4,
+                          borderRadius: shape.small,
                         }}
                       >
                         <Text
@@ -4324,14 +4324,14 @@ export function Library(props: {
                       testID={`album-${album.id}`}
                       label={album.name}
                       onPress={() => void openAlbumAt(album.id)}
-                      style={{ width: 196, gap: 6, padding: 6, borderRadius: 8 }}
+                      style={{ width: 196, gap: 6, padding: 6, borderRadius: shape.control }}
                     >
                       <View style={{ width: 184, height: 184 }}>
                         <Image
                           testID={`album-cover-${album.id}`}
                           src={albumCoverUrl(base(), sid(), album, "m")}
                           fadeDuration={120}
-                          style={{ width: 184, height: 184, borderRadius: 6, objectFit: "cover" }}
+                          style={{ width: 184, height: 184, borderRadius: shape.control, objectFit: "cover" }}
                         />
                         {/* A shared album says so where it is chosen, not after it is
                             opened (the NAS's own `shared` field). */}
@@ -4344,7 +4344,7 @@ export function Library(props: {
                               left: 6,
                               paddingHorizontal: 5,
                               paddingVertical: 1,
-                              borderRadius: 4,
+                              borderRadius: shape.small,
                               backgroundColor: "rgba(0, 0, 0, 0.62)",
                             }}
                           >
@@ -4358,7 +4358,7 @@ export function Library(props: {
                         tooltip={
                           <Tooltip
               class="bg-foreground"
-              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+              style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: shape.control, ...floatingShadow() }}
             >
                             <Text style={{ color: colors.background, fontSize: 12 }}>{album.name}</Text>
                           </Tooltip>
@@ -4435,7 +4435,7 @@ export function Library(props: {
                       margin: PAD,
                       padding: PAD,
                       gap: 8,
-                      borderRadius: 10,
+                      borderRadius: shape.container,
                       borderWidth: 1,
                       borderColor: colors.border,
                       backgroundColor: colors.background,
@@ -4887,7 +4887,7 @@ export function Library(props: {
                         bottom: 8,
                         paddingHorizontal: 8,
                         paddingVertical: 3,
-                        borderRadius: 4,
+                        borderRadius: shape.small,
                         backgroundColor: "rgba(0, 0, 0, 0.55)",
                       }}
                     >
@@ -4972,7 +4972,7 @@ export function Library(props: {
                 style={{
                   flex: 1,
                   height: 4,
-                  borderRadius: 2,
+                  borderRadius: shape.small,
                   backgroundColor: alpha(colors.onMedia, 0.28),
                   overflow: "hidden",
                 }}
@@ -5137,7 +5137,7 @@ export function Library(props: {
             width: 216, ...floatingShadow(),
             zIndex: 80,
             borderWidth: 1,
-            borderRadius: 8,
+            borderRadius: shape.control,
             padding: 4,
             gap: 2,
           }}
@@ -5154,7 +5154,7 @@ export function Library(props: {
                 gap: 6,
                 paddingHorizontal: 8,
                 paddingVertical: 7,
-                borderRadius: 6,
+                borderRadius: shape.control,
               }}
             >
               <Text class={currentSort() === option.key ? "text-foreground" : "text-muted-foreground"} style={type("muted", { width: 12 })}>

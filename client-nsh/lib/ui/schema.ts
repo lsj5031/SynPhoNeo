@@ -335,6 +335,7 @@ export interface TokensSpec {
     readonly mono?: string;
   };
   readonly radius: {
+    readonly small: number;
     readonly control: number;
     readonly container: number;
     readonly modal: number;
@@ -523,7 +524,7 @@ export interface MotionSpec {
   };
 }
 
-export type SlotCorner = number | "control" | "container" | "full";
+export type SlotCorner = number | "small" | "control" | "container" | "full";
 export type SlotSize = number | readonly [number, number] | "same";
 
 export interface ControlsSpec {
@@ -828,6 +829,7 @@ export function compileNshTheme(spec: ThemeSpec): NshThemeFile {
     "font-sans": font?.sans ?? "system-ui",
     "font-mono": font?.mono ?? "monospace",
     radius: `${radius.control}px`,
+    "radius-sm": `${radius.small}px`,
     "radius-md": `${radius.control}px`,
     "radius-lg": `${radius.container}px`,
     "radius-xl": `${radius.modal}px`,

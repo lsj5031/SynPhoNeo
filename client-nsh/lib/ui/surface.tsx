@@ -58,16 +58,16 @@ export function sectionSurface(o?: SectionSurfaceOptions): ViewStyle {
   };
 }
 
-/** The Tailwind radius steps a bare `rounded-*` names, in points. */
-const RADIUS_STEP: Record<string, number> = {
+/** The Tailwind radius steps a bare `rounded-*` names, on the shared token scale. */
+const RADIUS_STEP: Record<string, "small" | "control" | "container" | "modal" | 0> = {
   none: 0,
-  xs: 2,
-  sm: 4,
-  md: 6,
-  lg: 8,
-  xl: 12,
-  "2xl": 16,
-  "3xl": 24,
+  xs: "small",
+  sm: "small",
+  md: "control",
+  lg: "control",
+  xl: "container",
+  "2xl": "modal",
+  "3xl": "modal",
 };
 
 /** The corners a `rounded-*` side prefix names, in `resolveFrameCorners` order. */
@@ -85,6 +85,7 @@ const RADIUS_SIDES: Record<string, readonly number[]> = {
 /** The radius a `rounded-*` value names, or `undefined` for one this library does not read. */
 function classRadius(value: string): number | undefined {
   if (value === "full") return CAPSULE_RADIUS;
+  if (value === "(--radius-sm)") return shape.small;
   if (value === "(--radius)" || value === "(--radius-md)") return shape.control;
   if (value === "(--radius-lg)") return shape.container;
   if (value === "(--radius-xl)") return shape.modal;
@@ -93,7 +94,9 @@ function classRadius(value: string): number | undefined {
     const points = Number(raw);
     return Number.isFinite(points) ? points : undefined;
   }
-  return RADIUS_STEP[value];
+  const step = RADIUS_STEP[value];
+  if (step === undefined) return undefined;
+  return step === 0 ? 0 : shape[step];
 }
 
 /**

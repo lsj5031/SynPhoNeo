@@ -4,7 +4,7 @@
 import type { ViewProps, ViewStyle } from "nsh";
 import { reduceMotion, split, View } from "nsh";
 
-import { alpha, control, iconSize } from "../../lib/ui/theme";
+import { alpha, control, iconSize, rounded, shape } from "../../lib/ui/theme";
 
 /** A spinner's size, on the theme's icon tiers: the ring's diameter is `iconSize`'s `sm`, `md` or
  * `lg` (12 / 16 / 20 points with a pointer, 16 / 20 / 24 on a touch screen). */
@@ -71,7 +71,7 @@ function spinnerRing(diameter: () => number, stroke: () => number, tint: string)
   return {
     width: diameter(),
     height: diameter(),
-    borderRadius: diameter() / 2,
+    ...rounded(shape.full),
     borderWidth: stroke(),
     borderColor: grooveColor(tint),
     borderTopColor: tint,

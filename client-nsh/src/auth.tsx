@@ -5,7 +5,7 @@
 import { effect, keymap, signal, Text, View, type ViewRef } from "nsh";
 import { Tooltip } from "nsh/base";
 import { Input } from "@/components/ui/input";
-import { colors } from "@/lib/ui/theme";
+import { colors, shape } from "@/lib/ui/theme";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
@@ -72,7 +72,7 @@ function CheckBox(props: { on: boolean }) {
       style={{
         width: 16,
         height: 16,
-        borderRadius: 4,
+        borderRadius: shape.small,
         borderWidth: 1,
         borderColor: props.on ? colors.primary : colors.edge,
         backgroundColor: props.on ? colors.primary : "transparent",
@@ -920,7 +920,7 @@ export function AuthGate(props: {
         tooltip={
           <Tooltip
             class="bg-foreground"
-            style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, ...floatingShadow() }}
+            style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: shape.control, ...floatingShadow() }}
           >
             <Text style={{ color: colors.background, fontSize: 12 }}>{help}</Text>
           </Tooltip>
@@ -1033,7 +1033,7 @@ export function AuthGate(props: {
               <View
                 testID="plaintext-warning"
                 class="bg-card border border-border"
-                style={{ borderRadius: 8, padding: 10, gap: 8 }}
+                style={{ borderRadius: shape.control, padding: 10, gap: 8 }}
               >
                 <Text testID="plaintext-warning-text" class="text-destructive" style={type("body")}>
                   {PLAINTEXT_WARNING}
@@ -1088,7 +1088,7 @@ export function AuthGate(props: {
                 testID="login-accounts"
                 class="bg-card border border-border"
                 style={{
-                  borderRadius: 8,
+                  borderRadius: shape.control,
                   paddingVertical: 4,
                   marginTop: 2,
                   maxHeight: 240,
@@ -1100,7 +1100,7 @@ export function AuthGate(props: {
                     testID={`login-recent-${index}`}
                     label={`${entry.account} @ ${hostOf(entry.url)}`}
                     onPress={() => chooseAccount(entry)}
-                    style={{ paddingHorizontal: 10, paddingVertical: 6, marginHorizontal: 4, borderRadius: 6 }}
+                    style={{ paddingHorizontal: 10, paddingVertical: 6, marginHorizontal: 4, borderRadius: shape.control }}
                   >
                     <Text class="text-foreground" style={type("body")}>
                       {`${entry.account} @ ${hostOf(entry.url)}`}
@@ -1115,7 +1115,7 @@ export function AuthGate(props: {
                     accountDraft.set("");
                     pickerOpen.set(false);
                   }}
-                  style={{ paddingHorizontal: 10, paddingVertical: 6, marginHorizontal: 4, borderRadius: 6 }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 6, marginHorizontal: 4, borderRadius: shape.control }}
                 >
                   <Text class="text-muted-foreground" style={type("body")}>
                     使用另一个账号
@@ -1250,7 +1250,7 @@ export function AuthGate(props: {
               <View
                 testID="switch-plaintext-warning"
                 class="bg-card border border-border"
-                style={{ borderRadius: 8, padding: 10, gap: 8 }}
+                style={{ borderRadius: shape.control, padding: 10, gap: 8 }}
               >
                 <Text class="text-destructive" style={type("body")}>
                   {PLAINTEXT_WARNING}

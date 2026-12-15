@@ -5,7 +5,7 @@
 import { effect, keymap, signal, Text, View } from "nsh";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { colors } from "@/lib/ui/theme";
+import { colors, shape } from "@/lib/ui/theme";
 import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { type } from "./typography";
@@ -61,7 +61,7 @@ function Key(props: { children: string }) {
         fontSize: 12,
         paddingHorizontal: 6,
         paddingVertical: 2,
-        borderRadius: 4,
+        borderRadius: shape.small,
         backgroundColor: colors.muted,
         minWidth: 76,
         textAlign: "center",
@@ -88,7 +88,7 @@ export function ShortcutsHelp(props: { onClose: () => void }) {
       <View
         testID="help-sheet"
         class="bg-background border border-border"
-        style={{ width: 620, maxHeight: "82%", borderRadius: 10, padding: 18, gap: 10, overflow: "hidden", ...floatingShadow() }}
+        style={{ width: 620, maxHeight: "82%", borderRadius: shape.container, padding: 18, gap: 10, overflow: "hidden", ...floatingShadow() }}
       >
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Text class="text-foreground" style={type("title")}>
@@ -166,7 +166,7 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
       <View
         testID="command-palette"
         class="bg-background border border-border"
-        style={{ width: 560, marginTop: 90, borderRadius: 10, padding: 10, gap: 8, ...floatingShadow() }}
+        style={{ width: 560, marginTop: 90, borderRadius: shape.container, padding: 10, gap: 8, ...floatingShadow() }}
       >
         <Input
           testID="command-input"
@@ -183,13 +183,13 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
               selected={index === picked()}
               base={index === picked() ? colors.muted : undefined}
               onPress={() => run(command.id)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 6 }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, paddingVertical: 7, borderRadius: shape.control }}
             >
               <View
                 style={{
                   width: 3,
                   alignSelf: "stretch",
-                  borderRadius: 2,
+                  borderRadius: shape.small,
                   backgroundColor: index === picked() ? colors.foreground : "transparent",
                 }}
               />

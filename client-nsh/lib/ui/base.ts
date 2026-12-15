@@ -10,9 +10,10 @@ export const baseSpec: ThemeSpec = {
   label: "NSH Gallery",
   tokens: {
     radius: {
+      small: 4,
       control: 8,
       container: 12,
-      modal: 14,
+      modal: 16,
       curve: "continuous",
     },
     fixed: {
@@ -335,7 +336,7 @@ export const baseSpec: ThemeSpec = {
     choice: {
       size: { pointer: 16, touch: 22 },
       box: { pointer: 16, touch: 20 },
-      corner: { pointer: 5, touch: 7 },
+      corner: { pointer: "small", touch: "control" },
       cell: "control",
       face: { light: "card", dark: { color: "input", alpha: 0.3 } },
       shade: "inset",

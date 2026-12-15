@@ -8,7 +8,7 @@
 
 import { signal, Text, View, type ViewStyle } from "nsh";
 import { Button } from "@/components/ui/button";
-import { colors } from "@/lib/ui/theme";
+import { colors, shape } from "@/lib/ui/theme";
 import { type } from "./typography";
 
 export type NoticeTone = "empty" | "error" | "loading";
@@ -164,7 +164,7 @@ export function ToastHost() {
             paddingLeft: 14,
             paddingRight: 6,
             paddingVertical: 6,
-            borderRadius: 8,
+            borderRadius: shape.control,
             backgroundColor: colors.foreground,
           }}
         >
