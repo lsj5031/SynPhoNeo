@@ -1,6 +1,6 @@
-// The advanced things, out of the daily path (specs/synphoneo-ui.md, rule 2): cache
-// size and clearing, how much one page holds, where this machine keeps its files.
-// Nothing here is needed to look at photos, so none of it sits in the toolbar.
+// The advanced things that have an action, out of the daily path (specs/synphoneo-ui.md,
+// rule 2): the thumbnail cache and the account. Nothing here is needed to look at
+// photos, so none of it sits in the toolbar; no row is information without a control.
 
 import { effect, keymap, Text, View } from "nsh";
 import { Button } from "@/components/ui/button";
@@ -13,14 +13,12 @@ function Row(props: {
   testID: string;
   name: string;
   value: string;
-  /** Let a long path wrap onto a second line instead of cutting its middle. */
-  wrap?: boolean;
-  action?: { label: string; testID: string; onPress: () => void };
+  action: { label: string; testID: string; onPress: () => void };
 }) {
   return (
     <View
       testID={props.testID}
-      style={{ flexDirection: "row", alignItems: props.wrap === true ? "flex-start" : "center", gap: 12, paddingVertical: 8, borderBottomWidth: 1 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, borderBottomWidth: 1 }}
       class="border-border"
     >
       <Text class="text-foreground" style={type("body", { width: 110 })}>
@@ -29,15 +27,13 @@ function Row(props: {
       <Text
         testID={`${props.testID}-value`}
         class="text-muted-foreground"
-        style={type("body", { flex: 1, numberOfLines: props.wrap === true ? 2 : 1, textOverflow: "ellipsis-middle" })}
+        style={type("body", { flex: 1, numberOfLines: 1, textOverflow: "ellipsis-middle" })}
       >
         {props.value}
       </Text>
-      {props.action === undefined ? undefined : (
-        <Button testID={props.action.testID} size="sm" variant="secondary" onPress={props.action.onPress}>
-          {props.action.label}
-        </Button>
-      )}
+      <Button testID={props.action.testID} size="sm" variant="secondary" onPress={props.action.onPress}>
+        {props.action.label}
+      </Button>
     </View>
   );
 }
@@ -46,12 +42,6 @@ export function SettingsSheet(props: {
   onClose: () => void;
   /** The thumbnail cache's size, when this build has one. */
   cache?: { text: string; onClear: () => void };
-  /** How many photos one request brings. */
-  pageSize: number;
-  /** Where this machine keeps view.json, the caches and the session. */
-  dataDir: string;
-  /** The heartbeat log the connection banner reads. */
-  logPath: string;
   /** The signed-in account, shown on the account row beside the switch button. */
   account?: string;
   /** Signs out to the address form; there is no confirmation, only the library's undo. */
@@ -90,9 +80,6 @@ export function SettingsSheet(props: {
             action={{ label: "清空", testID: "setting-cache-clear", onPress: props.cache.onClear }}
           />
         )}
-        <Row testID="setting-page" name="每页张数" value={`${props.pageSize} 张`} />
-        <Row testID="setting-data" name="数据目录" value={props.dataDir === "" ? "—" : props.dataDir} wrap />
-        <Row testID="setting-log" name="心跳日志" value={props.logPath === "" ? "—" : props.logPath} wrap />
         {props.onSwitchAccount === undefined ? undefined : (
           <Row
             testID="setting-account"

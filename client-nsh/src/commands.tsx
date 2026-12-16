@@ -2,7 +2,7 @@
 // shortcuts the `?` help shows. A command is a name, a hint and a function — the
 // library builds them, so every command runs the same code the pointer would.
 
-import { effect, keymap, signal, Text, View } from "nsh";
+import { effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { colors, shape } from "@/lib/ui/theme";
@@ -15,6 +15,8 @@ export interface Command {
   title: string;
   /** What it does, or where it goes: a right-aligned grey line. */
   hint?: string;
+  /** Other spellings the search accepts (a month's `2026-12` beside its label). */
+  keywords?: string;
   run: () => void;
 }
 
@@ -41,13 +43,15 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { keys: "Esc", what: "退一层" },
 ];
 
-/** Narrow a command list by what was typed; the title and the hint both count. */
+/** Narrow a command list by what was typed; title, hint and keywords all count. */
 export function matchCommands(commands: readonly Command[], query: string): Command[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") return [...commands];
   return commands.filter(
     (command) =>
-      command.title.toLowerCase().includes(needle) || (command.hint ?? "").toLowerCase().includes(needle),
+      command.title.toLowerCase().includes(needle) ||
+      (command.hint ?? "").toLowerCase().includes(needle) ||
+      (command.keywords ?? "").toLowerCase().includes(needle),
   );
 }
 
@@ -126,10 +130,12 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
   const query = signal("");
   const picked = signal(0);
   const matches = signal<Command[]>([...props.commands]);
+  const scrollTop = signal(0);
 
   effect(() => {
     const list = matchCommands(props.commands, query());
     matches.set(list);
+    scrollTop.set(0);
     if (picked() >= list.length) picked.set(list.length === 0 ? 0 : list.length - 1);
   });
 
@@ -158,6 +164,31 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
     ),
   );
 
+  const rowHeight = 34;
+  const rowPitch = rowHeight + 2;
+  const listHeight = () => {
+    const count = matches().length;
+    if (count === 0) return 0;
+    const content = count * rowPitch - 2;
+    const room = Math.max(180, windowSize().height - 230);
+    // Whole rows only: the last one is never cut in half at the palette's edge.
+    const rows = Math.max(1, Math.floor(room / rowPitch));
+    return Math.min(content, rows * rowPitch);
+  };
+  const contentHeight = () => matches().length * rowPitch - 2;
+  const listHasMore = () => contentHeight() > listHeight();
+  const thumbHeight = () => {
+    const view = listHeight();
+    const content = contentHeight();
+    return content <= view ? view : Math.max(24, Math.round((view * view) / content));
+  };
+  const thumbTop = () => {
+    const view = listHeight();
+    const room = contentHeight() - view;
+    if (room <= 0) return 0;
+    return Math.round((view - thumbHeight()) * Math.min(1, Math.max(0, scrollTop() / room)));
+  };
+
   return (
     <View
       style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", zIndex: 60 }}
@@ -175,40 +206,71 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
           onChange={(event) => query.set(event.value)}
           style={{ width: "100%", fontFamily: "sans-serif", fontSize: 13 }}
         />
-        <View style={{ gap: 2 }}>
-          {matches().map((command, index) => (
-            <Pressable
-              testID={`command-${command.id}`}
-              label={command.title}
-              selected={index === picked()}
-              base={index === picked() ? colors.muted : undefined}
-              onPress={() => run(command.id)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, paddingVertical: 7, borderRadius: shape.control }}
+        {matches().length === 0 ? (
+          <Text testID="command-empty" class="text-muted-foreground" style={type("body", { padding: 8 })}>
+            没有匹配的命令
+          </Text>
+        ) : (
+          <View style={{ position: "relative" }}>
+          <Scroll style={{ height: listHeight() }} onScroll={(event) => scrollTop.set(event.offset.y)}>
+            <View style={{ gap: 2 }}>
+              {matches().map((command, index) => (
+                <Pressable
+                  testID={`command-${command.id}`}
+                  label={command.title}
+                  selected={index === picked()}
+                  base={index === picked() ? colors.muted : undefined}
+                  onPress={() => run(command.id)}
+                  style={{ height: rowHeight, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, borderRadius: shape.control }}
+                >
+                  <View
+                    style={{
+                      width: 3,
+                      alignSelf: "stretch",
+                      borderRadius: shape.small,
+                      backgroundColor: index === picked() ? colors.foreground : "transparent",
+                    }}
+                  />
+                  <Text class="text-foreground" style={type("body", { flex: 1, fontWeight: index === picked() ? 600 : 400 })}>
+                    {command.title}
+                  </Text>
+                  {command.hint === undefined ? undefined : (
+                    <Text class="text-muted-foreground" style={type("muted")}>
+                      {command.hint}
+                    </Text>
+                  )}
+                </Pressable>
+              ))}
+            </View>
+          </Scroll>
+          {listHasMore() ? (
+            <View
+              style={{
+                position: "absolute",
+                right: 2,
+                top: 2,
+                bottom: 2,
+                width: 3,
+                borderRadius: shape.full,
+                backgroundColor: colors.muted,
+                pointerEvents: "none",
+              }}
             >
               <View
                 style={{
-                  width: 3,
-                  alignSelf: "stretch",
-                  borderRadius: shape.small,
-                  backgroundColor: index === picked() ? colors.foreground : "transparent",
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: thumbTop(),
+                  height: thumbHeight(),
+                  borderRadius: shape.full,
+                  backgroundColor: colors.mutedForeground,
                 }}
               />
-              <Text class="text-foreground" style={type("body", { flex: 1, fontWeight: index === picked() ? 600 : 400 })}>
-                {command.title}
-              </Text>
-              {command.hint === undefined ? undefined : (
-                <Text class="text-muted-foreground" style={type("muted")}>
-                  {command.hint}
-                </Text>
-              )}
-            </Pressable>
-          ))}
-          {matches().length === 0 ? (
-            <Text testID="command-empty" class="text-muted-foreground" style={type("body", { padding: 8 })}>
-              没有匹配的命令
-            </Text>
+            </View>
           ) : undefined}
-        </View>
+          </View>
+        )}
       </View>
     </View>
   );

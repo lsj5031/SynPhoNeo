@@ -163,7 +163,7 @@ test("a shared album asks for its passphrase, and a wrong one keeps the field", 
   await app.press("id:album-passphrase-open");
 
   await app.waitFor("id:album-passphrase-error", { timeout: 10_000 });
-  expect(app.texts()).toContain("密码不对，再试一次");
+  expect(app.texts()).toContain("口令不对，再试一次");
   // The panel is still up and the text is still in the field, ready for one fix.
   expect(app.shows("id:album-passphrase-input")).toBe(true);
   expect(app.value("id:album-passphrase-input")).toBe("not-the-passphrase");

@@ -47,11 +47,29 @@ export function folderNamed(nodes: readonly FolderNode[], name: string): FolderN
   return nodes.find((node) => node.name === name);
 }
 
+/** How a folder's own name reads in the interface: DSM's own `PhotoLibrary` is 照片库. */
+export function folderDisplayName(leaf: string): string {
+  return leaf === "PhotoLibrary" ? "照片库" : leaf;
+}
+
+/** A folder path in the interface's words: `/PhotoLibrary/2026` → `照片库 › 2026`. */
+export function folderDisplayPath(path: string): string {
+  const parts = path.split("/").filter((part) => part !== "");
+  return parts.map(folderDisplayName).join(" › ");
+}
+
+/** Where a folder sits when rows share a name: its parent, or 根目录 at the top. */
+export function folderParentLabel(path: string): string {
+  const parts = path.split("/").filter((part) => part !== "");
+  if (parts.length <= 1) return "根目录";
+  return folderDisplayName(parts[parts.length - 2]);
+}
+
 /** What a row says to the right of its name. */
 export function folderCountText(count: number | null, error: string): string {
   if (error !== "") return "读不到";
   if (count === null) return "…";
-  return count === 0 ? "空文件夹" : `${count}`;
+  return count === 0 ? "空" : `${count}`;
 }
 
 /**

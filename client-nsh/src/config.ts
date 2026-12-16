@@ -80,8 +80,6 @@ const LEGACY_PATHS: string[] = !/^file:/i.test(import.meta.url)
       ...(process.logFile === null ? [nativePath(new URL("../../nas.config.json", import.meta.url).href)] : []),
     ];
 
-export const CONFIG_HINT = "地址与账号存在应用数据目录的 nas.config.json；修好后再打开。";
-
 /** Thrown when nothing on this machine names a NAS: the app asks for one. */
 export class ConfigMissingError extends Error {
   constructor() {
@@ -90,10 +88,10 @@ export class ConfigMissingError extends Error {
   }
 }
 
-function requireString(source: Record<string, unknown>, key: string): string {
+function requireString(source: Record<string, unknown>, key: string, label: string): string {
   const value = source[key];
   if (typeof value !== "string" || value.trim() === "") {
-    throw new Error(`配置缺少 ${key}`);
+    throw new Error(`请填写${label}`);
   }
   return value.trim();
 }
@@ -104,16 +102,16 @@ export function parseConfig(raw: string): NasConfig {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error("配置文件不是合法 JSON");
+    throw new Error("保存的设置读不出来");
   }
   if (parsed === null || typeof parsed !== "object") {
-    throw new Error("配置文件必须是 JSON 对象");
+    throw new Error("保存的设置读不出来");
   }
 
   const source = parsed as Record<string, unknown>;
-  const url = requireString(source, "url").replace(/\/+$/, "");
+  const url = requireString(source, "url", " NAS 地址").replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(url)) {
-    throw new Error("地址必须以 http:// 或 https:// 开头");
+    throw new Error("地址要以 http:// 或 https:// 开头");
   }
 
   const pageSize = typeof source.pageSize === "number" && source.pageSize > 0
@@ -134,7 +132,7 @@ export function parseConfig(raw: string): NasConfig {
 
   return {
     url,
-    account: requireString(source, "account"),
+    account: requireString(source, "account", "账号"),
     pageSize,
     cacheBytes,
     keepAliveMinutes,

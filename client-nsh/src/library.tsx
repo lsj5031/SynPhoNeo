@@ -78,20 +78,21 @@ import {
 import {
   FOLDER_ROOT,
   folderCountText,
+  folderDisplayName,
+  folderDisplayPath,
   folderNamed,
+  folderParentLabel,
   sortFolders,
   visibleTreeRows,
 } from "./foldertree";
 import {
   DENSITY_TILE,
   itemAtRow,
-  REMEMBER_PATH,
   restoreRow,
   type Density,
   type RememberedView,
   type RememberStore,
 } from "./remember";
-import { HEARTBEAT_LOG_PATH } from "./session";
 import { datedOf, identityOf, mergeFrom, structureFrom, type MonthStore, type MonthStructure } from "./months";
 import {
   cameraKey,
@@ -147,6 +148,24 @@ const STICKY_HEIGHT = HEADER_HEIGHT;
 const OVERSCAN_ROWS = 3;
 /** How far the lightbox zooms in, in multiples of the photo shown whole. */
 const MAX_ZOOM = 5;
+
+/**
+ * The parent note for rows whose leaf name is shared by another row: `/2026` at the
+ * root and `/PhotoLibrary/2026` both read `2026`, so each names where it sits.
+ */
+function folderContexts(rows: ReadonlyArray<{ node: FolderNode }>): Map<number, string> {
+  const seen = new Map<string, number>();
+  for (const row of rows) {
+    const leaf = folderDisplayName(folderLeaf(row.node.name));
+    seen.set(leaf, (seen.get(leaf) ?? 0) + 1);
+  }
+  const notes = new Map<number, string>();
+  for (const row of rows) {
+    const leaf = folderDisplayName(folderLeaf(row.node.name));
+    if ((seen.get(leaf) ?? 0) > 1) notes.set(row.node.id, folderParentLabel(row.node.name));
+  }
+  return notes;
+}
 
 /** A length as the grid badge and the player show it: `7:03`, `1:02:03`. */
 function durationText(seconds: number): string {
@@ -385,6 +404,8 @@ export function Library(props: {
   // the NAS sends neither children in bulk nor an item_count (api-probe.md §9).
   const treeChildren = signal<Record<number, FolderNode[]>>({});
   const treeExpanded = signal<number[]>([]);
+  /** Full folders stay in the tree; zero-count folders fold behind one disclosure. */
+  const emptyFoldersOpen = signal(false);
   const treeCounts = signal<Record<number, number | null>>({});
   const treeErrors = signal<Record<number, string>>({});
   const treeBusy = signal<number[]>([]);
@@ -651,6 +672,18 @@ export function Library(props: {
     return `文件夹：${current.path === "" ? current.id : current.path}`;
   });
   const treeRowsNow = computed(() => visibleTreeRows(treeChildren(), treeExpanded()));
+  /** The tree split into folders with photos and the empty folders folded away. */
+  const treeRowsSplit = computed(() => {
+    const rows = treeRowsNow();
+    const empty = rows.filter((row) => treeCounts()[row.node.id] === 0);
+    const main = rows.filter((row) => treeCounts()[row.node.id] !== 0);
+    return { main, empty };
+  });
+  const treeShownRows = computed(() => {
+    const split = treeRowsSplit();
+    return emptyFoldersOpen() ? treeRowsNow() : split.main;
+  });
+  const treeContexts = computed(() => folderContexts(treeShownRows()));
 
   /** A month's first second and its last day's last second: what a header press asks for. */
   function monthStartOf(year: number, month: number): number {
@@ -710,7 +743,7 @@ export function Library(props: {
       const last = index === parts.length - 1;
       list.push({
         key: `folder-${walked}`,
-        label: part,
+        label: folderDisplayName(part),
         up: last || node === undefined ? undefined : () => selectFolder(node),
       });
     });
@@ -743,9 +776,15 @@ export function Library(props: {
   interface PathEntry {
     key: string;
     label: string;
+    /** The parent's name when another row reads the same; empty otherwise. */
+    note?: string;
     /** The heading it sits under: the library, 相册, or 文件夹. */
     group: string;
     depth: number;
+    /** A disclosure row that opens or folds the empty folders. */
+    toggle?: boolean;
+    /** Keep the list open after this row runs (a disclosure, not a place). */
+    keepOpen?: boolean;
     run: () => void;
   }
 
@@ -782,17 +821,54 @@ export function Library(props: {
         run: () => void openAlbumAt(album.id),
       });
     }
-    for (const row of treeRowsNow()) {
-      if (!hit(row.node.name)) continue;
+    const allRows = treeRowsNow();
+    const emptyRows = allRows.filter((row) => treeCounts()[row.node.id] === 0);
+    const folderRows =
+      needle !== ""
+        ? allRows.filter(
+            (row) =>
+              hit(folderDisplayPath(row.node.name)) ||
+              hit(row.node.name) ||
+              hit(folderDisplayName(folderLeaf(row.node.name))),
+          )
+        : emptyFoldersOpen()
+          ? allRows
+          : allRows.filter((row) => treeCounts()[row.node.id] !== 0);
+    const notes = folderContexts(folderRows);
+    for (const row of folderRows) {
       list.push({
         key: `folder-${row.node.id}`,
-        label: folderLeaf(row.node.name),
+        label: folderDisplayName(folderLeaf(row.node.name)),
+        note: notes.get(row.node.id),
         group: "文件夹",
         depth: row.depth + 1,
         run: () => selectFolder(row.node),
       });
     }
+    if (needle === "" && emptyRows.length > 0) {
+      list.push({
+        key: "empty-folders",
+        label: `空文件夹（${emptyRows.length}）`,
+        group: "文件夹",
+        depth: 1,
+        toggle: true,
+        keepOpen: true,
+        run: () => emptyFoldersOpen.update((open) => !open),
+      });
+    }
     return list;
+  });
+  /** Enough height for the rows, capped to the window so the last row stays in view. */
+  const pathListHeight = computed(() => {
+    let height = 2;
+    let previous = "";
+    for (const entry of pathEntries()) {
+      if (entry.group !== "" && entry.group !== previous) height += 22;
+      previous = entry.group;
+      height += 31;
+    }
+    const room = Math.max(140, windowSize().height - 180);
+    return Math.min(height, room);
   });
   const pathNeedsSearch = computed(() => 2 + albums().length + treeRowsNow().length > 8);
 
@@ -833,7 +909,7 @@ export function Library(props: {
     const entry = pathEntries()[index];
     if (entry === undefined) return;
     entry.run();
-    closePath();
+    if (entry.keepOpen !== true) closePath();
   }
 
   /** A month header: the month's own range, and the same header again lets it go. */
@@ -901,21 +977,24 @@ export function Library(props: {
     const rest = searched.filter((node) => node.id !== chosen);
     // A list that reorders itself under the pointer makes a press land on another
     // option (or on nothing): while any count is still on its way, the order stays
-    // the names'. It settles into the chosen order once every count is here.
+    // the names'. Once every count is here, options with nothing in them fold away
+    // instead of filling the panel with zeros.
     const settled = rest.every((node) => counts[keyOf(node)] !== undefined);
+    const visible = settled ? rest.filter((node) => (counts[keyOf(node)] ?? 0) > 0) : rest;
     const order = settled ? facetSort() : "name";
     const groups =
       kind === "type" || kind === "none"
-        ? [{ title: "", items: sortFacets(rest, counts, keyOf, order) }]
-        : groupedFacets(rest, counts, keyOf, order);
+        ? [{ title: "", items: sortFacets(visible, counts, keyOf, order) }]
+        : groupedFacets(visible, counts, keyOf, order);
     const limited = collapseGroups(groups, FACET_COLLAPSE, facetExpanded());
+    const pinned = searched.find((node) => node.id === chosen);
     return {
       kind,
       keyOf,
       groups: limited.groups,
       hidden: limited.hidden,
-      chosen: searched.find((node) => node.id === chosen),
-      empty: nodes.length === 0,
+      chosen: pinned,
+      empty: limited.groups.length === 0 && pinned === undefined,
     };
   });
 
@@ -1045,10 +1124,12 @@ export function Library(props: {
   const commands = computed<Command[]>(() => {
     const list: Command[] = [];
     for (const section of sections().slice(0, 24)) {
+      const month = String(section.month).padStart(2, "0");
       list.push({
         id: `jump-${section.key}`,
-        title: `跳到 ${section.label}`,
-        hint: `${section.year}-${String(section.month).padStart(2, "0")} · ${formatCount(section.count)} 张`,
+        title: section.label,
+        hint: `${formatCount(section.count)} 张`,
+        keywords: `${section.year}-${month} ${section.year}/${section.month} ${section.year}.${section.month} ${month}/${section.year}`,
         run: () => jumpToSection(section.key),
       });
     }
@@ -1069,7 +1150,7 @@ export function Library(props: {
     if (props.onSwitchAccount !== undefined) {
       list.push({ id: "switch-account", title: "切换账号", run: () => props.onSwitchAccount?.() });
     }
-    list.push({ id: "settings", title: "设置（缓存、路径）", run: () => settingsOpen.set(true) });
+    list.push({ id: "settings", title: "设置（缓存、账号）", run: () => settingsOpen.set(true) });
     list.push({ id: "help", title: "快捷键清单", run: () => helpOpen.set(true) });
     return list;
   });
@@ -1686,7 +1767,7 @@ export function Library(props: {
     thumbTick();
     if (source.state(item, "xl") !== "failed") return "";
     const why = source.failure(item, "xl");
-    return why === "" ? "取不到这张图（原生缩略图接口没有返回内容）" : `取不到这张图：${why}`;
+    return why === "" ? "取不到这张图，NAS 没有返回内容" : `取不到这张图：${why}`;
   });
   /** Nothing to draw yet, and nothing to report: a placeholder, not a black area. */
   const viewerSpinner = computed(() => !viewerIsVideo() && viewerSrc() === "" && viewerNotice() === "");
@@ -2504,6 +2585,7 @@ export function Library(props: {
     provisionalPainted = false;
     treeChildren.set({});
     treeExpanded.set([]);
+    emptyFoldersOpen.set(false);
     treeCounts.set({});
     treeErrors.set({});
     treeRootError.set("");
@@ -2899,7 +2981,7 @@ export function Library(props: {
         albumPassphrases.delete(album);
         albumPhotos.set([]);
         albumTotal.set(openAlbum()?.itemCount ?? albumTotal());
-        albumPassphraseError.set(albumPassphrase() === "" ? "" : "密码不对，再试一次");
+        albumPassphraseError.set(albumPassphrase() === "" ? "" : "口令不对，再试一次");
         albumLocked.set(true);
         return;
       }
@@ -2958,6 +3040,15 @@ export function Library(props: {
     albumTotal.set(openAlbum()?.itemCount ?? albumTotal());
     invalidateAlbumPage();
     void loadAlbumPhotos(0);
+  }
+
+  /** 取消 on a locked album: back to the chooser, with the question dropped. */
+  function cancelAlbumPassphrase() {
+    albumLocked.set(false);
+    albumPassphrase.set("");
+    albumPassphraseError.set("");
+    invalidateAlbumPage();
+    place.set({ kind: "albums" });
   }
 
   // An album's rows: rebuilt when its months or its column count change, and the top
@@ -3494,7 +3585,7 @@ export function Library(props: {
                   style={{ width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
                 />
               </If>
-              <Scroll style={{ maxHeight: 380 }}>
+              <Scroll style={{ height: pathListHeight() }}>
                 <View style={{ gap: 1 }}>
                   {pathEntries().map((entry, index) => {
                     const previousGroup = pathEntries()[index - 1]?.group ?? "";
@@ -3511,7 +3602,7 @@ export function Library(props: {
                         </Text>
                       )}
                       <View style={{ flexDirection: "row", alignItems: "center" }}>
-                        <If when={entry.group === "文件夹"}>
+                        <If when={entry.group === "文件夹" && entry.toggle !== true}>
                           <IconButton
                             testID={`path-${entry.key}-toggle`}
                             label={treeExpanded().includes(Number(entry.key.slice("folder-".length))) ? "收起" : "展开"}
@@ -3519,6 +3610,11 @@ export function Library(props: {
                             tone="muted"
                             onPress={() => toggleTreeFolder(Number(entry.key.slice("folder-".length)))}
                           />
+                        </If>
+                        <If when={entry.toggle === true}>
+                          <View style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}>
+                            <Glyph icon={emptyFoldersOpen() ? ChevronDown : ChevronRight} tone="muted" />
+                          </View>
                         </If>
                         <Pressable
                           testID={`path-${entry.key}`}
@@ -3530,6 +3626,7 @@ export function Library(props: {
                             flex: 1,
                             flexDirection: "row",
                             alignItems: "center",
+                            gap: 6,
                             paddingLeft: 6 + entry.depth * 12,
                             paddingVertical: 5,
                             borderRadius: shape.control,
@@ -3541,6 +3638,11 @@ export function Library(props: {
                           >
                             {entry.label}
                           </Text>
+                          <If when={(entry.note ?? "") !== ""}>
+                            <Text testID={`path-${entry.key}-note`} class="text-muted-foreground" style={type("muted")}>
+                              {entry.note}
+                            </Text>
+                          </If>
                         </Pressable>
                       </View>
                     </View>
@@ -3718,7 +3820,6 @@ export function Library(props: {
             </Tooltip>
           }
         >
-          <Glyph icon={Search} tone="muted" />
           {/* The box takes the month in any shape a person writes it, and the list
               under it says which months that is and where Enter will land, before
               it lands: 2024-3, 2024/3, 2024年3月, 2403, 3/2024, 3, or a year. */}
@@ -3855,25 +3956,23 @@ export function Library(props: {
             <If when={monthHint()}>
               <View
                 testID="month-hint"
-                class="bg-background border border-border"
                 style={{
                   position: "absolute",
                   top: "100%",
                   right: 0,
-                  marginTop: 6,
+                  marginTop: 4,
                   minWidth: 190,
-                  ...floatingShadow(),
-                  zIndex: 46,
-                  borderWidth: 1,
-                  borderRadius: shape.control,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: shape.small,
                   backgroundColor: colors.background,
-                  borderColor: colors.border,
+                  borderLeftWidth: 2,
+                  borderColor: colors.destructive,
+                  zIndex: 46,
                 }}
               >
                 <Text class="text-destructive" style={type("body")}>
-                  写成 2025-11 或 2026
+                  请写成 2025-11 或 2026。
                 </Text>
               </View>
             </If>
@@ -4014,28 +4113,29 @@ export function Library(props: {
       </View>
 
 
-      {/* Offline is one line of its own under the bar, centred. In the toolbar row it
-          was the last thing standing, so a narrow window pushed its first characters
-          off the right edge (the start-up text Leo saw at the right, not the middle). */}
+      {/* Offline is a full-width strip under the bar, aligned with the toolbar: the
+          state on the left, the one action on the right. */}
       <If when={errorText() !== ""}>
         <View
           testID="offline-banner"
           style={{
             flexDirection: "row",
             alignItems: "center",
-            justifyContent: "center",
-            gap: 8,
-            paddingVertical: 8,
+            gap: 12,
+            paddingVertical: 10,
             paddingHorizontal: PAD,
             backgroundColor: colors.card,
             borderBottomWidth: 1,
             borderColor: colors.border,
           }}
         >
-          <Text class="text-destructive" style={type("body", { textAlign: "center" })}>
-            离线：{errorText()}
+          <Text class="text-destructive" style={type("body", { fontWeight: 600 })}>
+            离线
           </Text>
-          <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
+          <Text testID="offline-reason" class="text-muted-foreground" style={type("body", { flex: 1 })}>
+            {errorText()}
+          </Text>
+          <Button testID="reconnect" variant="secondary" onPress={() => void refreshNow()}>
             重连
           </Button>
         </View>
@@ -4081,24 +4181,40 @@ export function Library(props: {
               onChange={(event) => facetQuery.set(event.value)}
               style={{ width: 200, fontFamily: FONT_SANS, fontSize: 13 }}
             />
-            <Button
-              testID="facet-sort-count"
-              size="sm"
-              variant="secondary"
-              selected={facetSort() === "count"}
-              onPress={() => facetSort.set("count")}
-            >
-              按张数
-            </Button>
-            <Button
-              testID="facet-sort-name"
-              size="sm"
-              variant="secondary"
-              selected={facetSort() === "name"}
-              onPress={() => facetSort.set("name")}
-            >
-              按名称
-            </Button>
+            <View testID="facet-sort" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text class="text-muted-foreground" style={type("muted")}>
+                排序
+              </Text>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 2,
+                  padding: 2,
+                  borderRadius: shape.control,
+                  backgroundColor: colors.muted,
+                }}
+              >
+                <Button
+                  testID="facet-sort-count"
+                  size="sm"
+                  variant={facetSort() === "count" ? "default" : "ghost"}
+                  selected={facetSort() === "count"}
+                  onPress={() => facetSort.set("count")}
+                >
+                  按张数
+                </Button>
+                <Button
+                  testID="facet-sort-name"
+                  size="sm"
+                  variant={facetSort() === "name" ? "default" : "ghost"}
+                  selected={facetSort() === "name"}
+                  onPress={() => facetSort.set("name")}
+                >
+                  按名称
+                </Button>
+              </View>
+            </View>
             <View style={{ flex: 1 }} />
           </View>
           </If>
@@ -4165,13 +4281,15 @@ export function Library(props: {
 
           <If when={facetPanel().empty && facetError() === ""}>
             <Text class="text-muted-foreground" style={type("body", { paddingVertical: 4 })}>
-              {panel() === "camera"
-                ? "没有相机信息"
-                : panel() === "lens"
-                  ? filter().cameraId === undefined
-                    ? "没有镜头信息"
-                    : "这台相机没有镜头信息"
-                  : "没有类型信息"}
+              {facetQuery().trim() !== ""
+                ? "没有匹配的选项"
+                : panel() === "camera"
+                  ? "没有相机信息"
+                  : panel() === "lens"
+                    ? filter().cameraId === undefined
+                      ? "没有镜头信息"
+                      : "这台相机没有镜头信息"
+                    : "没有类型信息"}
             </Text>
           </If>
         </View>
@@ -4255,12 +4373,13 @@ export function Library(props: {
             </If>
 
             <Scroll testID="folder-tree" style={{ flex: 1 }}>
-              {treeRowsNow().map(({ node, depth }) => {
+              {treeShownRows().map(({ node, depth }) => {
                 const count = treeCounts()[node.id];
                 const error = treeErrors()[node.id] ?? "";
                 const open = treeExpanded().includes(node.id);
                 const where = place();
                 const selected = where.kind === "folder" && where.id === node.id;
+                const note = treeContexts().get(node.id);
                 return (
                   <View>
                     <View
@@ -4299,8 +4418,13 @@ export function Library(props: {
                           class={count === 0 ? "text-muted-foreground" : "text-foreground"}
                           style={type("body", { fontWeight: selected ? 600 : 400 })}
                         >
-                          {folderLeaf(node.name)}
+                          {folderDisplayName(folderLeaf(node.name))}
                         </Text>
+                        <If when={note !== undefined}>
+                          <Text testID={`folder-context-${node.id}`} class="text-muted-foreground" style={type("muted")}>
+                            {note}
+                          </Text>
+                        </If>
                         <View style={{ flex: 1 }} />
                         <Text
                           testID={`folder-count-${node.id}`}
@@ -4323,6 +4447,27 @@ export function Library(props: {
                   </View>
                 );
               })}
+              <If when={treeRowsSplit().empty.length > 0}>
+                <Pressable
+                  testID="folder-empty-folders"
+                  label={`空文件夹（${treeRowsSplit().empty.length}）`}
+                  onPress={() => emptyFoldersOpen.update((open) => !open)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    paddingLeft: 10,
+                    paddingRight: 8,
+                    paddingVertical: 7,
+                    borderRadius: shape.small,
+                  }}
+                >
+                  <Glyph icon={emptyFoldersOpen() ? ChevronDown : ChevronRight} tone="muted" />
+                  <Text class="text-muted-foreground" style={type("body")}>
+                    {`空文件夹（${treeRowsSplit().empty.length}）`}
+                  </Text>
+                </Pressable>
+              </If>
             </Scroll>
           </View>
 
@@ -4536,6 +4681,9 @@ export function Library(props: {
                         />
                         <Button testID="album-passphrase-open" onPress={() => submitAlbumPassphrase()}>
                           打开
+                        </Button>
+                        <Button testID="album-passphrase-cancel" variant="secondary" onPress={() => cancelAlbumPassphrase()}>
+                          取消
                         </Button>
                       </View>
                       <If when={albumPassphraseError() !== ""}>
@@ -4882,7 +5030,7 @@ export function Library(props: {
             ...scrimMove.style,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", padding: 12, gap: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 12, gap: 12 }}>
             {/* The place in the album, not the file's name: the 信息 line names the photo. */}
             <Text
               testID="viewer-label"
@@ -4893,7 +5041,19 @@ export function Library(props: {
               {viewerLabel()}
             </Text>
             <View style={{ flex: 1 }} />
-            <IconButton label="关闭 (Esc)" icon={X} tone="onMedia" onPress={() => closeViewer()} />
+            <IconButton
+              label="关闭 (Esc)"
+              icon={X}
+              tone="onMedia"
+              onPress={() => closeViewer()}
+              style={{
+                width: 32,
+                height: 32,
+                backgroundColor: "rgba(255, 255, 255, 0.18)",
+                borderWidth: 1,
+                borderColor: "rgba(255, 255, 255, 0.5)",
+              }}
+            />
           </View>
 
           {/* It grows out of the tile that was pressed: the one frame at the tile's
@@ -5089,56 +5249,55 @@ export function Library(props: {
           </If>
 
           {/* The EXIF and the path are behind 信息 (rule 2); the way to the original
-              file is always one press away. */}
-          <View
-            testID="exif-bar"
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              minHeight: 40,
-              paddingHorizontal: 16,
-              paddingVertical: 6,
-              gap: 12,
-            }}
-          >
-            {/* Always there: a pointer can open the line and close it again. */}
-            <Button
-              testID="info-toggle"
-              variant="ghost"
-              foreground={colors.onMedia}
+              file is always one press away. With no picture to describe there is no
+              info bar at all, only the error notice's 打开原图. */}
+          <If when={viewerNotice() === ""}>
+            <View
+              testID="exif-bar"
               style={{
-                backgroundColor: "rgba(255, 255, 255, 0.12)",
-                borderWidth: 1,
-                borderColor: infoOpen() ? "rgba(255, 255, 255, 0.66)" : "rgba(255, 255, 255, 0.32)",
+                flexDirection: "row",
+                alignItems: "center",
+                minHeight: 40,
+                paddingHorizontal: 20,
+                paddingVertical: 8,
+                gap: 12,
               }}
-              onPress={() => infoOpen.update((open) => !open)}
             >
-              信息
-            </Button>
-            <If when={infoOpen()}>
-              <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1, numberOfLines: 2 })}>
-                {exifLine(exifFields(), viewerSize())}
-              </Text>
-            </If>
-            <View style={{ flex: 1 }} />
-            {/* The error notice in the middle already offers 打开原图; one action,
-                one place. In every other state the bottom bar is the way to it. */}
-            <If when={viewerNotice() === ""}>
+              {/* Always there: a pointer can open the line and close it again. */}
+              <Button
+                testID="info-toggle"
+                variant="ghost"
+                foreground={colors.onMedia}
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.18)",
+                  borderWidth: 1,
+                  borderColor: infoOpen() ? "rgba(255, 255, 255, 0.72)" : "rgba(255, 255, 255, 0.5)",
+                }}
+                onPress={() => infoOpen.update((open) => !open)}
+              >
+                信息
+              </Button>
+              <If when={infoOpen()}>
+                <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1, numberOfLines: 2 })}>
+                  {exifLine(exifFields(), viewerSize())}
+                </Text>
+              </If>
+              <View style={{ flex: 1 }} />
               <Button
                 testID="open-original"
                 variant="ghost"
                 foreground={colors.onMedia}
                 style={{
-                  backgroundColor: "rgba(255, 255, 255, 0.12)",
+                  backgroundColor: "rgba(255, 255, 255, 0.18)",
                   borderWidth: 1,
-                  borderColor: "rgba(255, 255, 255, 0.32)",
+                  borderColor: "rgba(255, 255, 255, 0.5)",
                 }}
                 onPress={() => void openOriginal()}
               >
                 打开原图
               </Button>
-            </If>
-          </View>
+            </View>
+          </If>
 
           <If when={originalError() !== ""}>
             <Text
@@ -5155,9 +5314,9 @@ export function Library(props: {
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
-              paddingHorizontal: 16,
-              paddingVertical: 8,
-              gap: 12,
+              paddingHorizontal: 20,
+              paddingVertical: 10,
+              gap: 14,
             }}
           >
             <IconButton
@@ -5166,7 +5325,7 @@ export function Library(props: {
               icon={ChevronLeft}
               tone="onMedia"
               onPress={() => step(-1)}
-              style={{ width: 28, height: 28, backgroundColor: "rgba(255, 255, 255, 0.12)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.32)" }}
+              style={{ width: 32, height: 32, backgroundColor: "rgba(255, 255, 255, 0.18)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.5)" }}
             />
             {/* A reading, not a control: it shows only while the photo is zoomed. */}
             <If when={viewerZoom() > 1.05}>
@@ -5180,7 +5339,7 @@ export function Library(props: {
               icon={ChevronRight}
               tone="onMedia"
               onPress={() => step(1)}
-              style={{ width: 28, height: 28, backgroundColor: "rgba(255, 255, 255, 0.12)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.32)" }}
+              style={{ width: 32, height: 32, backgroundColor: "rgba(255, 255, 255, 0.18)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.5)" }}
             />
           </View>
         </View>
@@ -5197,9 +5356,6 @@ export function Library(props: {
         <SettingsSheet
           onClose={() => settingsOpen.set(false)}
           cache={props.thumbs === undefined ? undefined : { text: cacheText(), onClear: () => void clearCache() }}
-          pageSize={pageSize()}
-          dataDir={REMEMBER_PATH === "" ? "" : REMEMBER_PATH.replace(/[\\/][^\\/]*$/, "")}
-          logPath={HEARTBEAT_LOG_PATH}
           account={props.account}
           onSwitchAccount={props.onSwitchAccount}
         />

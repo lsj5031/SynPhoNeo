@@ -40,7 +40,7 @@ test("切换账号 is undoable: the session is only ended when the toast goes", 
 
   await app.press("id:switch-account");
   await app.waitFor("id:password-input", { timeout: 10_000 });
-  await app.waitUntil(() => app.texts().some((text) => text.includes("已退出登录")), { timeout: 5_000 });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已退出当前账号")), { timeout: 5_000 });
 
   await app.press("id:toast-undo");
   await app.waitUntil(() => app.shows("id:photo-grid"), { timeout: 15_000 });

@@ -37,7 +37,8 @@ test("each option is labelled with the number of photos it holds", async () => {
   await app.waitFor("id:camera-panel", { timeout: 10_000 });
   await app.waitUntil(() => app.texts().includes("Canon EOS R6 · 60"), { timeout: 10_000 });
   expect(app.texts()).toContain("X-T5 · 40");
-  expect(app.texts()).toContain("Pixel 5 · 0");
+  // An option with no photos folds away once its count is known.
+  expect(app.texts()).not.toContain("Pixel 5 · 0");
 
   await openFilter(app, "type");
   await app.waitFor("id:type-panel", { timeout: 10_000 });

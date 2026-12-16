@@ -20,6 +20,11 @@ test("the facet panel with more options", async () => {
   await enterMockLibrary(app);
   await showCamera(app);
   await app.waitFor("id:facet-more", { timeout: 20_000 });
+  // Counts arrive one by one: wait until the options show their real numbers.
+  await app.waitUntil(
+    () => app.texts().some((text) => /· \d+$/.test(text) && !text.endsWith("· 0")),
+    { timeout: 20_000 },
+  );
   await app.wait(500);
   await shotPair(app, "69-facets-more", async () => {
     await showCamera(app);

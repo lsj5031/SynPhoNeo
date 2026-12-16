@@ -169,7 +169,16 @@ RUN_APPDATA=""
 RUN_LOCALAPPDATA=""
 
 stop_library() {
-  if [ -n "$RUN_PID" ]; then kill "$RUN_PID" 2>/dev/null || true; RUN_PID=""; fi
+  if [ -n "$RUN_PID" ]; then
+    # The window is a child of `nsh run`: kill the tree, then wait for the port
+    # before the next flow starts, so no attach can reach the old window.
+    taskkill //PID "$RUN_PID" //T //F >/dev/null 2>&1 || kill "$RUN_PID" 2>/dev/null || true
+    RUN_PID=""
+    for _ in $(seq 1 40); do
+      if ! netstat -ano 2>/dev/null | grep -q ":$PORT .*LISTENING"; then break; fi
+      sleep 0.25
+    done
+  fi
 }
 
 stop_login() {
@@ -341,6 +350,9 @@ for flow in "${FLOWS[@]}"; do
     # Pinned: another app's development session on this machine would otherwise
     # be the one that connected last, and the steps would drive that window.
     nsh test "test/.visual/$flow.test.tsx" --attach="$PORT" || ok=0
+    # Every real-library flow gets a fresh window and a fresh attach: leftover
+    # focus, scroll or an attached session cannot carry into the next picture.
+    stop_library
   fi
   if [ "$ok" = "0" ]; then
     restore

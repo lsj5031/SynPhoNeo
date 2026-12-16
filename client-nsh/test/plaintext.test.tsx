@@ -18,9 +18,10 @@ test("an http:// login waits for a yes, then goes and keeps that host", async ()
   });
 
   await app.waitFor("id:password-input", { timeout: 20_000 });
-  // The scheme and the port are on screen, not hidden, and the warning says what an
-  // http:// password means.
-  expect(app.texts()).toContain("http://127.0.0.1:5099 · 明文连接，密码不加密");
+  // The warning card says what an http:// password means, once: the grey scheme line
+  // does not repeat it while the card is up.
+  expect(app.shows("id:login-scheme")).toBe(false);
+  expect(app.texts()).not.toContain("http://127.0.0.1:5099 · 明文连接，密码不加密");
   expect(app.shows("id:plaintext-warning")).toBe(true);
   expect(app.texts()).toContain(PLAINTEXT_WARNING);
   // The safe answer is offered first, in the same place.

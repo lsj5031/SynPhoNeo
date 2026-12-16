@@ -37,6 +37,22 @@ FACET_LENSES = [
     {"id": 90, "name": "XF 23mm", "cameraId": 181, "count": 40},
 ]
 FACET_TYPES = [{"id": 0, "name": "photo", "count": 220}, {"id": 1, "name": "video", "count": 20}]
+# A long, realistic camera list: twelve named bodies across several brands, each
+# holding photos in the facets-more scenario so no option counts zero.
+MORE_CAMERAS = [
+    {"id": 200, "name": "Canon EOS R5"},
+    {"id": 201, "name": "Canon EOS R6 Mark II"},
+    {"id": 202, "name": "NIKON Z 6II"},
+    {"id": 203, "name": "NIKON Z 8"},
+    {"id": 204, "name": "FUJIFILM X-T5"},
+    {"id": 205, "name": "FUJIFILM X100VI"},
+    {"id": 206, "name": "SONY ILCE-7M4"},
+    {"id": 207, "name": "SONY ILCE-7RM5"},
+    {"id": 208, "name": "Panasonic DC-S5M2"},
+    {"id": 209, "name": "Panasonic DC-GH6"},
+    {"id": 210, "name": "Leica Q3"},
+    {"id": 211, "name": "OLYMPUS OM-1"},
+]
 TOP_FOLDERS = [{"id": 90, "name": "/2026", "parentId": 1000}, {"id": 104, "name": "/空文件夹", "parentId": 1000}]
 CHILD_FOLDERS = {
     90: [
@@ -64,7 +80,7 @@ EXIF_FIELDS = [
 ]
 AUTH_SUCCESS = {"success": True, "data": {"sid": "MOCK-SID", "did": "MOCK-DID", "is_portal_port": False}}
 
-STATE = {"logins": 0, "loaded_once": False, "listed_at": None}
+STATE = {"logins": 0, "loaded_once": False, "listed_at": None, "scenario": "normal"}
 
 
 def auth_error(code):
@@ -98,6 +114,8 @@ VIDEOS = videos()
 def camera_of(index):
     if index in VIDEOS:
         return None
+    if STATE.get("scenario") == "facets-more":
+        return 200 + (index % len(MORE_CAMERAS))
     if index % 4 == 0:
         return 180
     if index % 4 == 2:
@@ -340,6 +358,7 @@ class Handler(BaseHTTPRequestHandler):
         api = first("api")
         method = first("method")
         sc = self.scenario
+        STATE["scenario"] = sc
 
         if api == "SYNO.API.Auth":
             if method == "logout":
@@ -481,7 +500,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             cameras = FACET_CAMERAS
             if sc == "facets-more":
-                cameras = [{"id": 200 + i, "name": f"Camera {i + 1:02d}", "count": 10 - i} for i in range(12)]
+                cameras = MORE_CAMERAS
             only_cam = parse_json_array(first("camera"))
             only = only_cam[0] if only_cam else 0
             lenses = FACET_LENSES if not only or only == 0 else [l for l in FACET_LENSES if l["cameraId"] == only]

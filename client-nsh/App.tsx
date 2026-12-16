@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AuthGate } from "./src/auth";
 import {
-  CONFIG_HINT,
   ConfigMissingError,
   DATA_DIR,
   loadConfig,
@@ -25,7 +24,6 @@ const GAP = 8;
 function App() {
   const config = signal<NasConfig | null>(null);
   const status = signal<"booting" | "setup" | "ready" | "error">("booting");
-  const errorText = signal("");
   // The first-run form: a NAS address and the account, never the password.
   const urlDraft = signal("");
   const accountDraft = signal("");
@@ -51,7 +49,6 @@ function App() {
         status.set("setup");
         return;
       }
-      errorText.set(messageOf(error));
       status.set("error");
       console.error(`[synphoneo] 启动失败: ${messageOf(error)}`);
     }
@@ -112,7 +109,7 @@ function App() {
         </View>
       </If>
 
-      {/* First start, or a config the app cannot use: ask for the two things it
+      {/* First start, or an address the app cannot read: ask for the two things it
           needs. The password comes after this, in the login the app always had. */}
       <If when={status() === "setup"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
@@ -160,37 +157,25 @@ function App() {
       </If>
 
       <If when={status() === "error"}>
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
+        <View testID="startup-error" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
           <Text class="text-foreground" style={type("title")}>
-            没能连上 NAS
+            地址读不出来
           </Text>
-          <Text class="text-muted-foreground" style={type("body")}>
-            {errorText()}
+          <Text class="text-muted-foreground" style={type("body", { textAlign: "center" })}>
+            上次保存的设置读不出来。重新填写地址和账号就能继续。
           </Text>
-          <Text class="text-muted-foreground" style={type("muted")}>
-            {CONFIG_HINT}
-          </Text>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Button
-              variant="secondary"
-              onPress={() => {
-                status.set("booting");
-                errorText.set("");
-                void boot();
-              }}
-            >
-              重试
-            </Button>
-            <Button
-              variant="secondary"
-              onPress={() => {
-                formError.set("");
-                status.set("setup");
-              }}
-            >
-              改地址
-            </Button>
-          </View>
+          <Button
+            testID="startup-edit"
+            size="lg"
+            onPress={() => {
+              urlDraft.set("");
+              accountDraft.set("");
+              formError.set("");
+              status.set("setup");
+            }}
+          >
+            填写地址
+          </Button>
         </View>
       </If>
 

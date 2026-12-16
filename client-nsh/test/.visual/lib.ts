@@ -126,11 +126,19 @@ export async function openFirstRun(): Promise<App> {
 /** Opens the command palette through its menu entry, not a keyboard shortcut. */
 export async function openCommandPalette(app: App) {
   await dismiss(app);
-  if (!app.shows("id:toolbar-more-menu")) {
+  await app.wait(250);
+  // A closing backdrop can still be fading when the press arrives: press the
+  // menu button again if the first one did not open it.
+  for (let attempt = 0; attempt < 3 && !app.shows("id:toolbar-more-menu"); attempt++) {
+    if (app.shows("id:command-palette")) {
+      await app.press("id:command-backdrop");
+      await app.wait(300);
+    }
     await app.press("id:toolbar-more");
-    await app.waitFor("id:toolbar-more-menu", { timeout: 15_000 });
-    await app.wait(250);
+    await app.wait(450);
   }
+  await app.waitFor("id:toolbar-more-menu", { timeout: 15_000 });
+  await app.wait(250);
   await app.press("id:more-palette");
   await app.waitFor("id:command-palette", { timeout: 15_000 });
   await app.wait(300);
@@ -158,7 +166,18 @@ async function pathGo(app: App, row: string) {
   // The list is rebuilt as the albums and folders arrive: let it settle, then press.
   await app.waitFor(row, { timeout: 15_000 });
   await app.wait(700);
-  await app.press(row);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await app.press(row);
+    } catch {
+      // The list may still be rebuilding; wait and press the row again.
+    }
+    await app.wait(450);
+    if (!app.shows("id:path-popover")) {
+      await app.wait(200);
+      return;
+    }
+  }
   await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
   await app.wait(200);
 }
@@ -175,8 +194,9 @@ export async function goAlbums(app: App) {
 
 /** The month box: typed, then Enter takes the first month it lists. */
 export async function jumpTo(app: App, month: string) {
-  await app.clear("id:month-jump");
-  await app.type("id:month-jump", month);
+  // Paste focuses the box and replaces its selected text in one step: no
+  // clear/type pair that can lose the keyboard when the window is not active.
+  await app.paste("id:month-jump", { text: month });
   // Pick the month from its list with the pointer: it closes the box on every
   // window, where Enter can be lost to keyboard focus. No month row means a
   // nothing-matched state, which submits the text as typed.

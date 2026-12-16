@@ -132,8 +132,12 @@ test("an empty folder says so instead of showing a blank grid", async () => {
   const app = await signIn();
   await openTree(app);
 
-  // The empty node is in the tree with its own wording, and it is still pressable.
-  await app.waitFor("text:空文件夹", { timeout: 10_000 });
+  // The empty node is folded behind one disclosure; opened, it says 空 and is pressable.
+  await app.waitFor("id:folder-empty-folders", { timeout: 10_000 });
+  expect(app.texts()).toContain("空文件夹（1）");
+  await app.press("id:folder-empty-folders");
+  await app.waitFor("id:folder-node-104", { timeout: 10_000 });
+  expect(app.texts()).toContain("空");
   await app.press("id:folder-node-104");
   await app.waitUntil(() => app.texts().includes("0 张"), { timeout: 10_000 });
   // The path names it (the overlay closed itself once the folder was chosen),

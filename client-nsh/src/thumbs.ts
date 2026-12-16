@@ -104,11 +104,11 @@ export function fetchThumbBytes(
     runBeforeDeadline(
       async (signal) => {
         const response = await fetch(thumbUrl(base(), sid(), item, size), { signal });
-        if (!response.ok) throw new Error(`NAS 返回了错误（${response.status}）`);
+        if (!response.ok) throw new Error("NAS 没有返回这张图");
         return new Uint8Array(await response.arrayBuffer());
       },
       timeoutMs,
-      () => new Error("缩略图请求超时：NAS 没有响应"),
+      () => new Error("NAS 没有回应"),
       cancel,
     );
 }

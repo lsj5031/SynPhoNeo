@@ -188,16 +188,18 @@ test("one line says which subset is on screen: the chip, not a second title", as
   expect(app.shows("id:context-title")).toBe(false);
 });
 
-test("设置 holds the cache, the paths and the account; the toolbar does not", async () => {
+test("设置 holds the cache and the account; the toolbar does not", async () => {
   const app = await facetsApp();
   expect(app.shows("id:cache-clear")).toBe(false);
   expect(app.shows("id:density-small")).toBe(true);
 
   await app.press("id:settings-open");
   await app.waitFor("id:settings-sheet", { timeout: 10_000 });
-  await app.waitFor("id:setting-page-value", { timeout: 10_000 });
-  expect(app.shows("id:setting-data-value")).toBe(true);
-  expect(app.shows("id:setting-log-value")).toBe(true);
+  await app.waitFor("id:setting-account-value", { timeout: 10_000 });
+  // No info-only rows or raw internal paths.
+  expect(app.shows("id:setting-page")).toBe(false);
+  expect(app.shows("id:setting-data")).toBe(false);
+  expect(app.shows("id:setting-log")).toBe(false);
 
   // Esc closes the sheet and leaves the grid alone.
   await app.keyboard.press("escape");

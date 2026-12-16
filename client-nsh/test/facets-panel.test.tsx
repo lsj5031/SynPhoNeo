@@ -24,7 +24,8 @@ test("a saved snapshot fills the panel when the NAS's own counts fail", async ()
   // No count request could have supplied these numbers: they came off the disk.
   await app.waitUntil(() => app.texts().includes("Canon EOS R6 · 60"), { timeout: 10_000 });
   expect(app.texts()).toContain("X-T5 · 40");
-  expect(app.texts()).toContain("Pixel 5 · 0");
+  // Zero-count options are not listed once the snapshot's counts are settled.
+  expect(app.texts()).not.toContain("Pixel 5 · 0");
 
   // The lens panel reads the same snapshot.
   await openFilter(app, "lens");
@@ -56,10 +57,10 @@ test("the search box and the order live in the panel, and the chosen one stays p
   await app.press("id:chip-camera");
   await app.waitUntil(() => app.texts().some((text) => text.includes("120 / 240 张")), { timeout: 15_000 });
 
-  // The search box narrows the list: only the Pixel matches, the others go.
+  // The search box narrows the list: only the X-T5 matches, the others go.
   await openFilter(app, "camera");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });
-  await app.type("id:facet-search", "pixel");
-  await app.waitUntil(() => app.shows("id:camera-option-179"), { timeout: 10_000 });
+  await app.type("id:facet-search", "x-t5");
+  await app.waitUntil(() => app.shows("id:camera-option-181"), { timeout: 10_000 });
   expect(app.shows("id:camera-option-180")).toBe(false);
 });

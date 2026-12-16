@@ -209,6 +209,12 @@ export function AuthGate(props: {
     return `${addressLabel(connection.url)} · ${connection.plaintext ? "明文连接，密码不加密" : "加密连接"}`;
   }
 
+  /** One sentence for the re-login bar: why the silent renewal stopped, and the way on. */
+  function reloginText(): string {
+    const why = silentReason().trim().replace(/[。.!！]+$/, "");
+    return why === "" ? "会话已过期，请重新登录。" : `会话已过期，${why}，请重新登录。`;
+  }
+
   /** http:// and not yet confirmed for this host: nothing is sent until the user says yes. */
   function plaintextAsk(): boolean {
     const url = shownUrl();
@@ -381,7 +387,7 @@ export function AuthGate(props: {
           return { ok: false, reason: error.message, otp: true };
         }
         if (error.code === 400) {
-          return { ok: false, reason: "保存的密码不能用了，重新输入一个" };
+          return { ok: false, reason: "保存的密码不能用了" };
         }
         return { ok: false, reason: error.message };
       }
@@ -468,7 +474,7 @@ export function AuthGate(props: {
     busy = false;
     phase.set("switch");
     if (keep !== null) {
-      showToast("已退出登录 · 5 秒内可撤销", { undo: () => void undoSwitch(keep) });
+      showToast("已退出当前账号 · 5 秒内可撤销", { undo: () => void undoSwitch(keep) });
     }
   }
 
@@ -1020,11 +1026,13 @@ export function AuthGate(props: {
               </Text>
             </If>
 
-            {/* The scheme and the port in use, always written out: an http:// address
-                is on screen, not hidden. */}
-            <Text testID="login-scheme" class="text-muted-foreground" style={type("muted")}>
-              {connectionText()}
-            </Text>
+            {/* The scheme and the port in use, written out unless the plaintext card
+                below already says it. An http:// address is never hidden. */}
+            <If when={!plaintextAsk()}>
+              <Text testID="login-scheme" class="text-muted-foreground" style={type("muted")}>
+                {connectionText()}
+              </Text>
+            </If>
 
             {/* A password on http:// travels in the clear. The address still works, but
                 nothing is sent until this host is confirmed once, and the safe answer —
@@ -1240,9 +1248,11 @@ export function AuthGate(props: {
 
             {/* The same two things the login page says, on the same rules: the scheme and
                 port in use, and the plaintext yes. */}
-            <Text testID="switch-scheme" class="text-muted-foreground" style={type("muted")}>
-              {connectionText()}
-            </Text>
+            <If when={!plaintextAsk()}>
+              <Text testID="switch-scheme" class="text-muted-foreground" style={type("muted")}>
+                {connectionText()}
+              </Text>
+            </If>
 
             <If when={plaintextAsk()}>
               <View
@@ -1346,7 +1356,7 @@ export function AuthGate(props: {
                 ? forgotten()
                 : forgetArmed()
                   ? "再按一次，密码就从系统密钥库删掉，下次启动要重新输入。"
-                  : "退出登录不会删掉密码：下次启动还是直接登录。"}
+                  : "密码还在系统密钥库，下次打开时会自动登录。"}
             </Text>
             <If when={vault !== undefined}>
               <Button
@@ -1407,25 +1417,17 @@ export function AuthGate(props: {
                 right: 0,
                 bottom: 0,
                 paddingHorizontal: 16,
-                paddingVertical: 10,
+                paddingVertical: 12,
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 12,
               }}
             >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text class="text-foreground" style={type("body")}>
-                  会话已过期，自动续期没成功。已缓存的缩略图仍可浏览。
-                </Text>
-                <If when={silentReason() !== ""}>
-                  <Text testID="relogin-reason" class="text-muted-foreground" style={type("muted")}>
-                    {silentReason()}
-                  </Text>
-                </If>
-              </View>
+              <Text testID="relogin-reason" class="text-foreground" style={type("body", { flex: 1 })}>
+                {reloginText()}
+              </Text>
               <Button
                 testID="relogin-open"
-                size="sm"
                 onPress={() => void switchAccount("会话已过期，请重新输入密码", { keepsView: true })}
               >
                 重新登录

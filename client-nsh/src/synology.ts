@@ -894,6 +894,6 @@ export class SynologyPhotos {
     if (code === 119) throw new SessionExpiredError();
     if (code === 610) throw new PassphraseError();
     if (api === AUTH_API) throw authErrorFor(code ?? 0);
-    throw new SynologyError(code, code === undefined ? "NAS 返回了无法识别的响应" : (ERROR_TEXT[code] ?? `NAS 错误 ${code}`));
+          throw new SynologyError(code, code === undefined ? "NAS 没有正常回应" : (ERROR_TEXT[code] ?? `NAS 错误 ${code}`));
   }
 }

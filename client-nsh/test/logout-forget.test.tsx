@@ -23,7 +23,7 @@ test("signing out keeps the password, and 忘记密码 takes a second press to d
   await app.waitFor("id:switch-url", { timeout: 20_000 });
 
   // Signed out, and the password is still there — which the line under the form says.
-  expect(app.texts().some((text) => text.includes("退出登录不会删掉密码"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("密码还在系统密钥库"))).toBe(true);
   await app.wait(400);
   expect(app.texts()).toContain("store:yes");
 

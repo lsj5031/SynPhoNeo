@@ -19,6 +19,8 @@ test("an empty folder", async () => {
   const app = await openFixtureWindow();
   await enterMockLibrary(app);
   await openFolders(app);
+  await app.waitFor("id:folder-empty-folders", { timeout: 20_000 });
+  await app.press("id:folder-empty-folders");
   await app.waitFor("id:folder-node-104", { timeout: 20_000 });
   await app.press("id:folder-node-104");
   await app.waitFor("id:empty-hint", { timeout: 20_000 });

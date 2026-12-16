@@ -61,7 +61,8 @@ test("a password that no longer works shows the bar once and stops probing", asy
   await app.wait(FIRST_PROBE_MS + 5_000);
 
   await app.waitFor("id:relogin-banner", { timeout: 20_000 });
-  expect(app.texts().some((text) => text.includes("自动续期没成功"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("保存的密码不能用了"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("请重新登录"))).toBe(true);
   // Not a page: the grid and its cached thumbnails are still there.
   expect(app.shows("id:photo-grid")).toBe(true);
   expect(app.shows("id:password-input")).toBe(false);
