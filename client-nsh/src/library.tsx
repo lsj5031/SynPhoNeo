@@ -25,6 +25,7 @@ import { alpha, colors, shape } from "@/lib/ui/theme";
 import { exifLine } from "./exif";
 import { Pressable } from "./pressable";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   AlertIcon,
   ChevronDown,
@@ -48,7 +49,8 @@ import {
   X,
 } from "./icons";
 import { CommandPalette, ShortcutsHelp, type Command } from "./commands";
-import { floatingShadow, focusLook } from "./feedback";
+import { floatingShadow, floatingSurface, focusLook } from "./feedback";
+import { KeyCombo } from "./keycap";
 import { jumpLabel, monthChoices, nearestMonth, type MonthChoice } from "./jump";
 import {
   afterMotion,
@@ -60,7 +62,7 @@ import {
   VIEWER_FROM_OPACITY,
   viewerFrames,
 } from "./motion";
-import { Loading, Notice, showToast, ToastHost } from "./notice";
+import { InlineError, Loading, Notice, showToast, ToastHost } from "./notice";
 import { perf } from "./perf";
 import { SettingsSheet } from "./settings";
 import { FONT_SANS, type } from "./typography";
@@ -150,9 +152,14 @@ const STICKY_HEIGHT = HEADER_HEIGHT;
 const OVERSCAN_ROWS = 3;
 /** How far the lightbox zooms in, in multiples of the photo shown whole. */
 const MAX_ZOOM = 5;
-/** The grid's own gutter left and right of the tiles. The axis takes the right one. */
+/** One height and one surface for every lightbox control: pills, steppers and circles. */
+const VIEWER_CONTROL = 32;
+const VIEWER_SURFACE = "rgba(255, 255, 255, 0.14)";
+const VIEWER_BORDER = "rgba(255, 255, 255, 0.22)";
+/** The grid's own gutter left and right of the tiles; the right one holds the scrollbar. */
 const GRID_LEFT = AXIS_WIDTH;
-const GRID_RIGHT = 0;
+const SCROLLBAR_GUTTER = 16;
+const GRID_RIGHT = SCROLLBAR_GUTTER;
 
 /** The first match of the path search in a label, so the list shows why a row matched. */
 function highlightParts(text: string, query: string): Array<{ text: string; match: boolean }> {
@@ -221,13 +228,15 @@ function Tile(props: {
   thumb?: ThumbState;
   /** The keyboard's photo: a ring, so the arrows' target is never a guess (rule 4). */
   selected?: boolean;
+  /** The tile's side in points: one square for every view, density and width. */
+  size: number;
   onOpen: (index: number) => void;
   onFirstImage: () => void;
 }) {
   const item = props.item;
   if (item === undefined) {
     return (
-      <View testID="tile-placeholder" class="bg-muted" style={{ flex: 1, height: "100%", borderRadius: shape.control, opacity: 0.6 }} />
+      <View testID="tile-placeholder" class="bg-muted" style={{ width: props.size, height: props.size, flexShrink: 0, borderRadius: shape.control }} />
     );
   }
   return (
@@ -236,19 +245,19 @@ function Tile(props: {
       label={item.filename}
       base={colors.muted}
       onPress={() => props.onOpen(props.index)}
-      style={{ flex: 1, height: "100%", borderRadius: shape.control, overflow: "hidden" }}
+      style={{ width: props.size, height: props.size, flexShrink: 0, borderRadius: shape.control, overflow: "hidden" }}
     >
       <If when={props.src !== ""}>
         <Image
           testID="tile-image"
           src={props.src}
-          fadeDuration={120}
+          fadeDuration={0}
           onLoad={props.onFirstImage}
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />
       </If>
       <If when={props.src === "" && props.thumb !== "failed"}>
-        <View testID="tile-loading" style={{ flex: 1, height: "100%", opacity: 0.35 }} class="bg-muted" />
+        <View testID="tile-loading" style={{ width: "100%", height: "100%" }} class="bg-muted" />
       </If>
       <If when={props.src === "" && props.thumb === "failed"}>
         <View
@@ -596,10 +605,11 @@ export function Library(props: {
   const base = computed(() => props.client().baseUrl);
   const sid = computed(() => props.client().sessionId);
   const pageSize = computed(() => props.client().pageSize);
+  const gridInner = computed(() => Math.max(1, gridWidth() - GRID_LEFT - GRID_RIGHT));
   const columns = computed(() =>
-    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((gridWidth() - GRID_LEFT - GRID_RIGHT + GAP) / (DENSITY_TILE[density()] + GAP)))),
+    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((gridInner() + GAP) / (DENSITY_TILE[density()] + GAP)))),
   );
-  const tileSize = computed(() => (gridWidth() - GRID_LEFT - GRID_RIGHT - (columns() - 1) * GAP) / columns());
+  const tileSize = computed(() => Math.max(1, Math.floor((gridInner() - (columns() - 1) * GAP) / columns())));
   /** Zero photos or a load in flight: the tools that act on the list have nothing to act on. */
   const toolbarIdle = computed(() => loading() || total() === 0);
   const spans = computed(() => yearSpans(sections(), rows()));
@@ -619,9 +629,9 @@ export function Library(props: {
    */
   const albumWidth = computed(() => Math.max(240, gridWidth()));
   const albumColumns = computed(() =>
-    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((albumWidth() - GRID_LEFT - GRID_RIGHT + GAP) / (DENSITY_TILE[density()] + GAP)))),
+    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT) + GAP) / (DENSITY_TILE[density()] + GAP)))),
   );
-  const albumTile = computed(() => (albumWidth() - GRID_LEFT - GRID_RIGHT - (albumColumns() - 1) * GAP) / albumColumns());
+  const albumTile = computed(() => Math.max(1, Math.floor((Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT) - (albumColumns() - 1) * GAP) / albumColumns())));
   /**
    * The album's rows are built in one effect, like the timeline's: a new column count
    * or a new page gives a fresh array, and every row is drawn from that same array.
@@ -1795,6 +1805,8 @@ export function Library(props: {
   });
   /** Nothing to draw yet, and nothing to report: a placeholder, not a black area. */
   const viewerSpinner = computed(() => !viewerIsVideo() && viewerSrc() === "" && viewerNotice() === "");
+  /** The photo is not on screen yet, or failed: zoom and information have nothing to act on. */
+  const viewerControlsOff = computed(() => viewerSpinner() || viewerNotice() !== "" || viewerSrc() === "");
 
   /**
    * A tile's source: from the cache when the service has it, else the NAS URL
@@ -3140,6 +3152,8 @@ export function Library(props: {
     if (albumPhotos().length > 0 || albumPhotosError() !== "") return true;
     return !albumPhotosBusy();
   });
+  /** The header and list stay in place while an album's photos are on the wire. */
+  const albumsHeader = computed(() => albumOpen() === null || !albumDetailReady());
 
   // Coming back to the list is a placement, not an arrival: the list has been mounted
   // all along (so its scroll and its cards are where they were) and a page, list or
@@ -3606,14 +3620,12 @@ export function Library(props: {
                 position: "absolute",
                 top: "100%",
                 left: 0,
-                width: 340, ...floatingShadow(),
-                borderRadius: shape.container,
+                marginTop: 4,
+                width: 340,
+                ...floatingSurface(shape.container),
                 padding: 8,
                 gap: 6,
                 zIndex: 45,
-                backgroundColor: colors.background,
-                borderWidth: 1,
-                borderColor: colors.border,
               }}
             >
               <If when={pathNeedsSearch()}>
@@ -3725,13 +3737,13 @@ export function Library(props: {
               </Tooltip>
             }
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <View style={{ width: 152, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
               <If when={total() > 0 && loadedCount() > 0}>
                 <Text testID="count-prefix" class="text-muted-foreground" style={type("muted")}>
                   已载入
                 </Text>
               </If>
-              <Text testID="count-label" class="text-muted-foreground" style={type("muted")}>
+              <Text testID="count-label" class="text-muted-foreground" style={type("muted", { numberOfLines: 1 })}>
                 {countLabel()}
               </Text>
             </View>
@@ -3742,7 +3754,7 @@ export function Library(props: {
         <If when={searchOpen() || searchFocused() || keywordDraft() !== ""}>
         <View
           testID={searchFocused() ? "search-focused" : "search-field"}
-          style={{
+                    style={{
             flex: 1,
             // The path gives up its width first: a search box too narrow to read is no
             // search box at all.
@@ -3754,8 +3766,9 @@ export function Library(props: {
             borderRadius: shape.control,
             borderWidth: 1,
             borderColor: searchFocused() ? colors.ring : colors.edge,
+            ...(searchFocused() ? focusLook(colors.ring) : {}),
           }}
-                  >
+          >
             <Glyph icon={Search} tone="muted" />
             <Input
               testID="keyword-input"
@@ -3810,16 +3823,13 @@ export function Library(props: {
               style={{
                 position: "absolute",
                 top: "100%",
-                left: 0,
+                right: 0,
                 marginTop: 4,
-                width: 160, ...floatingShadow(),
+                width: 160,
+                ...floatingSurface(),
                 zIndex: 46,
-                borderWidth: 1,
-                borderRadius: shape.control,
                 padding: 4,
                 gap: 1,
-                backgroundColor: colors.background,
-                borderColor: colors.border,
               }}
             >
               {              [
@@ -3895,34 +3905,13 @@ export function Library(props: {
           {/* The box takes the month in any shape a person writes it, and the list
               under it says which months that is and where Enter will land, before
               it lands: 2024-3, 2024/3, 2024年3月, 2403, 3/2024, 3, or a year. */}
-          <View style={{ position: "relative" }}>
-            {/* The ring is drawn outside the text and takes no room: the row measures
-                the same whether the box has the focus or not. */}
-            <If when={monthFocused()}>
-              <View
-                testID="month-focus-ring"
-                style={{
-                  // The app's one focus ring, so the box is ringed like every other
-                  // control that takes the keyboard.
-                  ...focusLook(),
-                  position: "absolute",
-                  top: -4,
-                  bottom: -4,
-                  left: -6,
-                  right: -6,
-                  borderRadius: shape.control,
-                  zIndex: 44,
-                  pointerEvents: "none",
-                }}
-              />
-            </If>
+          <View testID={monthFocused() ? "month-focus-ring" : undefined} style={{ position: "relative" }}>
             <Input
               testID="month-jump"
               ref={(node) => {
                 monthInput = node;
               }}
               accessibilityLabel="跳到月份 (M)"
-              noRing
               value={monthDraft()}
               placeholder="跳到月份"
               submitBehavior="submit"
@@ -3976,19 +3965,15 @@ export function Library(props: {
                   position: "absolute",
                   top: "100%",
                   left: 0,
-                  marginTop: 6,
+                  marginTop: 4,
                   minWidth: 240,
                   maxWidth: 360,
                   flexDirection: "column",
                   alignItems: "flex-start",
-                  ...floatingShadow(),
+                  ...floatingSurface(),
                   zIndex: 46,
-                  borderWidth: 1,
-                  borderRadius: shape.control,
                   padding: 4,
                   gap: 1,
-                  backgroundColor: colors.background,
-                  borderColor: colors.border,
                 }}
               >
                 {monthList().rows.map((row, index) => {
@@ -4028,71 +4013,65 @@ export function Library(props: {
                 })}
               </View>
             </If>
-            <If when={monthHint()}>
-              <View
-                testID="month-hint"
-                style={{
-                  position: "absolute",
-                  top: "100%",
-                  right: 0,
-                  marginTop: 4,
-                  minWidth: 190,
-                  paddingHorizontal: 8,
-                  paddingVertical: 4,
-                  borderRadius: shape.control,
-                  backgroundColor: colors.card,
-                  borderWidth: 1,
-                  borderColor: colors.destructive,
-                  zIndex: 46,
-                }}
-              >
-                <Text class="text-destructive" style={type("body")}>
-                  请写成 2025-11 或 2026。
-                </Text>
-              </View>
-            </If>
           </View>
         </View>
         </If>
         <If when={!compact() && !albumChooser()}>
-        <View style={{ flexDirection: "row", gap: 2 }}>
-          <IconButton
-            testID="density-small"
-            label="缩略图小"
-            icon={DensitySmall}
-            disabled={toolbarIdle()}
-            pressed={density() === "small"}
-            active={density() === "small"}
-            onPress={() => setDensity("small")}
-          />
-          <IconButton
-            testID="density-medium"
-            label="缩略图中"
-            icon={DensityMedium}
-            disabled={toolbarIdle()}
-            pressed={density() === "medium"}
-            active={density() === "medium"}
-            onPress={() => setDensity("medium")}
-          />
-          <IconButton
-            testID="density-large"
-            label="缩略图大"
-            icon={DensityLarge}
-            disabled={toolbarIdle()}
-            pressed={density() === "large"}
-            active={density() === "large"}
-            onPress={() => setDensity("large")}
-          />
+        <View
+          testID="density-control"
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 2,
+            padding: 2,
+            borderRadius: shape.control,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.muted,
+          }}
+        >
+          {([
+            { key: "small", label: "缩略图小", icon: DensitySmall },
+            { key: "medium", label: "缩略图中", icon: DensityMedium },
+            { key: "large", label: "缩略图大", icon: DensityLarge },
+          ] as const).map((entry) => (
+            <Pressable
+              testID={`density-${entry.key}`}
+              label={entry.label}
+              role="tab"
+              disabled={toolbarIdle()}
+              selected={density() === entry.key}
+              base={density() === entry.key ? colors.primary : "transparent"}
+              ink={density() === entry.key ? colors.primaryForeground : colors.foreground}
+              accessibilityState={{ selected: density() === entry.key }}
+              style={{
+                width: 40,
+                height: 24,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: shape.control,
+              }}
+              onPress={() => setDensity(entry.key)}
+            >
+              <Glyph icon={entry.icon} tone={density() === entry.key ? "onMedia" : "muted"} />
+            </Pressable>
+          ))}
         </View>
         </If>
-        <If when={!compact()}>
-        <IconButton testID="folder-toggle" label="文件夹 (F)" icon={FolderIcon} tone="muted" disabled={toolbarIdle()} onPress={() => toggleFolderPanel()} />
+        <If when={!compact() && !albumChooser()}>
+        <IconButton
+          testID="folder-toggle"
+          label="文件夹 (F)"
+          icon={FolderIcon}
+          tone={panel() === "folder" ? "foreground" : "muted"}
+          active={panel() === "folder"}
+          disabled={toolbarIdle()}
+          onPress={() => toggleFolderPanel()}
+        />
         </If>
-        {/* Wide enough for both groups: the account and the tool buttons sit at the
-            right edge, the place and its primary actions at the left. */}
-        <If when={!tight()}>
-          <View style={{ flex: 1 }} />
-        </If>
+        {/* The account and tool buttons sit at the right edge at every width, so
+            every menu they open anchors to the same right edge. */}
+        <View style={{ flex: 1 }} />
         <If when={props.onSwitchAccount !== undefined && !tight()}>
           <Button testID="switch-account" size="sm" variant="outline" onPress={() => props.onSwitchAccount?.()}>
             {compact() ? "账号" : "切换账号"}
@@ -4140,10 +4119,10 @@ export function Library(props: {
                 // is the only place with room; a window too short for it (never, at the
                 // 480 pt minimum) would put it above the button instead of off screen.
                 ...(moreOpensAbove()
-                  ? { bottom: "100%", marginBottom: 5 }
-                  : { top: "100%", marginTop: 5 }),
+                  ? { bottom: "100%", marginBottom: 4 }
+                  : { top: "100%", marginTop: 4 }),
                 right: 0,
-                width: 230, ...floatingShadow(),
+                width: 230, ...floatingSurface(),
                 zIndex: 47,
                 borderWidth: 1,
                 borderRadius: shape.control,
@@ -4154,20 +4133,26 @@ export function Library(props: {
               }}
             >
               {[
-                { id: "more-sort", label: "排序", run: () => sortMenuOpen.set(true) },
-                { id: "more-refresh", label: "刷新 (R)", run: () => void refreshNow() },
-                { id: "more-palette", label: "命令面板 (Ctrl+K)", run: () => paletteOpen.set(true) },
+                ...(albumChooser()
+                  ? []
+                  : [{ id: "more-sort", label: "排序", key: undefined as string | undefined, run: () => sortMenuOpen.set(true) }]),
+                { id: "more-refresh", label: "刷新", key: "R", run: () => void refreshNow() },
+                { id: "more-palette", label: "命令面板", key: "Ctrl+K", run: () => paletteOpen.set(true) },
                 ...(compact()
                   ? [
-                      { id: "more-density-small", label: "缩略图：小", run: () => setDensity("small") },
-                      { id: "more-density-medium", label: "缩略图：中", run: () => setDensity("medium") },
-                      { id: "more-density-large", label: "缩略图：大", run: () => setDensity("large") },
-                      { id: "more-folder", label: "文件夹 (F)", run: () => toggleFolderPanel() },
+                      ...(albumChooser()
+                        ? []
+                        : [
+                            { id: "more-density-small", label: "缩略图：小", key: undefined, run: () => setDensity("small") },
+                            { id: "more-density-medium", label: "缩略图：中", key: undefined, run: () => setDensity("medium") },
+                            { id: "more-density-large", label: "缩略图：大", key: undefined, run: () => setDensity("large") },
+                            { id: "more-folder", label: "文件夹", key: "F", run: () => toggleFolderPanel() },
+                          ]),
                       ...(props.onSwitchAccount !== undefined && tight()
-                        ? [{ id: "more-switch", label: "切换账号", run: () => props.onSwitchAccount?.() }]
+                        ? [{ id: "more-switch", label: "切换账号", key: undefined, run: () => props.onSwitchAccount?.() }]
                         : []),
-                      { id: "more-help", label: "快捷键 (?)", run: () => helpOpen.set(true) },
-                      { id: "more-settings", label: "设置", run: () => settingsOpen.set(true) },
+                      { id: "more-help", label: "快捷键", key: "?", run: () => helpOpen.set(true) },
+                      { id: "more-settings", label: "设置", key: undefined, run: () => settingsOpen.set(true) },
                     ]
                   : []),
               ].map((row) => (
@@ -4178,11 +4163,12 @@ export function Library(props: {
                     moreOpen.set(false);
                     row.run();
                   }}
-                  style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: shape.control }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: shape.control }}
                 >
-                  <Text class="text-foreground" style={type("body")}>
+                  <Text class="text-foreground" style={type("body", { flex: 1 })}>
                     {row.label}
                   </Text>
+                  {row.key === undefined ? undefined : <KeyCombo keys={row.key} />}
                 </Pressable>
               ))}
             </View>
@@ -4190,6 +4176,10 @@ export function Library(props: {
         </View>
       </View>
 
+
+      <If when={monthHint()}>
+        <InlineError testID="month-hint" text="请写成 2025-11 或 2026，再按 Enter。" />
+      </If>
 
       {/* A session that could not be renewed: one tinted bar under the toolbar,
           with an icon, and a blocker that makes the grid behave as a dead session. */}
@@ -4221,35 +4211,12 @@ export function Library(props: {
       {/* Offline: a fixed-height strip under the bar, so showing it never moves the
           grid; one tint and one icon carry the state. */}
       <If when={errorText() !== ""}>
-        <View
+        <InlineError
           testID="offline-banner"
-          style={{
-            position: "absolute",
-            top: toolbarHeight(),
-            left: 0,
-            right: 0,
-            zIndex: 41,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            height: 36,
-            paddingHorizontal: PAD,
-            backgroundColor: colors.card,
-            borderBottomWidth: 2,
-            borderColor: colors.warning,
-          }}
-        >
-          <Glyph icon={AlertIcon} tone="foreground" />
-          <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
-            离线
-          </Text>
-          <Text testID="offline-reason" class="text-muted-foreground" style={type("body", { flex: 1 })}>
-            {errorText()}
-          </Text>
-          <Button testID="reconnect" size="sm" variant="secondary" onPress={() => void refreshNow()}>
-            重连
-          </Button>
-        </View>
+          textTestID="offline-reason"
+          text={`离线 · ${errorText()}`}
+          action={{ label: "重连", testID: "reconnect", onPress: () => void refreshNow() }}
+        />
       </If>
 
       {/* The panels hang under the connection line, over the grid: opening one moves
@@ -4268,18 +4235,24 @@ export function Library(props: {
           class="border-b border-border"
           style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6, ...floatingShadow() }}
         >
+          <View
+            testID={`${panel()}-panel-header`}
+            style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 8 }}
+          >
+            <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
+              {panel() === "camera" ? "相机" : panel() === "lens" ? "镜头" : "类型"}
+            </Text>
+            <View style={{ flex: 1 }} />
+            <Button testID="facet-close" size="sm" variant="outline" onPress={() => panel.set("none")}>
+              收起
+            </Button>
+          </View>
           <If when={facetError() !== ""}>
-            <View style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <View style={{ flex: 1 }}>
-                <Text testID="facet-error" class="text-destructive" style={type("body")}>
-                  {panel() === "camera" || panel() === "lens" ? "相机/镜头读不到：" : "类型读不到："}
-                  {facetError()}
-                </Text>
-              </View>
-              <Button testID="facet-retry" size="sm" variant="secondary" onPress={() => void loadFacets(filter().cameraId)}>
-                重试
-              </Button>
-            </View>
+            <InlineError
+              testID="facet-error"
+              text={`${panel() === "camera" || panel() === "lens" ? "相机/镜头读不到：" : "类型读不到："}${facetError()}`}
+              action={{ label: "重试", testID: "facet-retry", onPress: () => void loadFacets(filter().cameraId) }}
+            />
           </If>
           {/* Search and order first: the row that makes a long list usable. It has
               nothing to search or order while the list itself is missing. */}
@@ -4292,39 +4265,42 @@ export function Library(props: {
               onChange={(event) => facetQuery.set(event.value)}
               style={{ width: 200, fontFamily: FONT_SANS, fontSize: 13 }}
             />
-            <View testID="facet-sort" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text class="text-muted-foreground" style={type("muted")}>
-                排序
-              </Text>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 2,
-                  padding: 2,
-                  borderRadius: shape.control,
-                  backgroundColor: colors.muted,
-                }}
+            <View
+              testID="facet-sort"
+              role="tablist"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 2,
+                padding: 2,
+                borderRadius: shape.control,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.muted,
+              }}
+            >
+              <Button
+                testID="facet-sort-count"
+                size="sm"
+                variant={facetSort() === "count" ? "default" : "ghost"}
+                role="tab"
+                selected={facetSort() === "count"}
+                style={{ minWidth: 76, height: 24 }}
+                onPress={() => facetSort.set("count")}
               >
-                <Button
-                  testID="facet-sort-count"
-                  size="sm"
-                  variant={facetSort() === "count" ? "default" : "ghost"}
-                  selected={facetSort() === "count"}
-                  onPress={() => facetSort.set("count")}
-                >
-                  按张数
-                </Button>
-                <Button
-                  testID="facet-sort-name"
-                  size="sm"
-                  variant={facetSort() === "name" ? "default" : "ghost"}
-                  selected={facetSort() === "name"}
-                  onPress={() => facetSort.set("name")}
-                >
-                  按名称
-                </Button>
-              </View>
+                按张数
+              </Button>
+              <Button
+                testID="facet-sort-name"
+                size="sm"
+                variant={facetSort() === "name" ? "default" : "ghost"}
+                role="tab"
+                selected={facetSort() === "name"}
+                style={{ minWidth: 76, height: 24 }}
+                onPress={() => facetSort.set("name")}
+              >
+                按名称
+              </Button>
             </View>
             <View style={{ flex: 1 }} />
           </View>
@@ -4356,8 +4332,11 @@ export function Library(props: {
           {facetPanel().groups.map((group) => (
             <View style={{ width: "100%", gap: 6 }}>
               <If when={group.title !== ""}>
-                <Text class="text-muted-foreground" style={type("muted", { fontWeight: 600 })}>
-                  {group.title}
+                <Text
+                  class="text-muted-foreground"
+                  style={type("muted", { fontSize: 11, fontWeight: 700, letterSpacing: 0.5 })}
+                >
+                  {group.title.toUpperCase()}
                 </Text>
               </If>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -4380,12 +4359,12 @@ export function Library(props: {
           ))}
 
           <If when={facetPanel().hidden > 0}>
-            <Button testID="facet-more" size="sm" variant="secondary" onPress={() => facetExpanded.set(true)}>
+            <Button testID="facet-more" size="sm" variant="outline" onPress={() => facetExpanded.set(true)}>
               {`更多（+${facetPanel().hidden}）`}
             </Button>
           </If>
           <If when={facetExpanded()}>
-            <Button testID="facet-less" size="sm" variant="secondary" onPress={() => facetExpanded.set(false)}>
+            <Button testID="facet-less" size="sm" variant="outline" onPress={() => facetExpanded.set(false)}>
               收起
             </Button>
           </If>
@@ -4591,8 +4570,45 @@ export function Library(props: {
           }}
         >
           {/* Both middles stay mounted, so a switch keeps each one's scroll (rule 3). */}
-          <View style={{ flex: 1, position: "relative", display: place().kind === "albums" ? "flex" : "none" }}>
+          <View style={{ flex: 1, flexDirection: "column", position: "relative", display: place().kind === "albums" ? "flex" : "none" }}>
           <If when={place().kind === "albums"}>
+            {/* The albums page has the timeline's inset, a title, the count and a
+                working primary action. Controls that empty on this page are hidden. */}
+            <If when={albumsHeader()}>
+              <View
+                testID="albums-header"
+                style={{
+                  width: "100%",
+                  height: 52,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  paddingLeft: GRID_LEFT,
+                  paddingRight: GRID_RIGHT,
+                  borderBottomWidth: 1,
+                  borderColor: colors.border,
+                }}
+              >
+                <Text class="text-foreground" style={type("title")}>
+                  相册
+                </Text>
+                <Text testID="albums-count" class="text-muted-foreground" style={type("muted")}>
+                  {`${formatCount(albums().length)} 个`}
+                </Text>
+                <View style={{ flex: 1 }} />
+                <Button
+                  testID="albums-refresh"
+                  size="sm"
+                  busy={albumsLoading()}
+                  onPress={() => {
+                    albumsLoaded.set(false);
+                    void loadAlbums();
+                  }}
+                >
+                  刷新
+                </Button>
+              </View>
+            </If>
             <If when={albumError() !== ""}>
               <Notice
                 testID="album-error"
@@ -4609,7 +4625,7 @@ export function Library(props: {
                 }}
                 style={{
                   position: "absolute",
-                  top: 0,
+                  top: albumsHeader() ? 52 : 0,
                   left: 0,
                   right: 0,
                   bottom: 0,
@@ -4627,13 +4643,24 @@ export function Library(props: {
               testID="album-list"
               style={{
                 flex: 1,
+                width: "100%",
                 // The loading line lays over this pane, not over the window.
                 position: "relative",
                 display: albumOpen() === null || !albumDetailReady() ? "flex" : "none",
               }}
             >
               <Scroll testID="album-grid" style={{ flex: 1 }}>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, padding: PAD }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    gap: 12,
+                    width: "100%",
+                    paddingLeft: GRID_LEFT,
+                    paddingRight: GRID_RIGHT,
+                    paddingVertical: 12,
+                  }}
+                >
                   {albums().map((album) => (
                     <Pressable
                       testID={`album-${album.id}`}
@@ -4699,7 +4726,7 @@ export function Library(props: {
                 </View>
               </Scroll>
               <If when={albumsLoading() && albums().length === 0}>
-                <Loading testID="album-loading" text="正在读相册…" />
+                <Loading testID="album-loading" text="正在读相册…" style={{ top: albumsHeader() ? 52 : 0 }} />
               </If>
               <If when={!albumsLoading() && albums().length === 0 && albumError() === ""}>
                 <Notice
@@ -4715,7 +4742,7 @@ export function Library(props: {
                   }}
                   style={{
                     position: "absolute",
-                    top: 0,
+                    top: albumsHeader() ? 52 : 0,
                     left: 0,
                     right: 0,
                     bottom: 0,
@@ -4870,7 +4897,7 @@ export function Library(props: {
                     wheelLineHeight={wheelLineHeight(albumTile(), albumViewHeight())}
                     onScroll={onAlbumScroll}
                   >
-                    <View style={{ height: albumContent() }}>
+                    <View style={{ height: albumContent(), width: "100%" }}>
                       {albumRows().map((row) => {
                         if (row.kind === "header") {
                           // Each month's name sits at its own boundary, so a new month
@@ -4901,6 +4928,7 @@ export function Library(props: {
                             <Tile
                               item={item}
                               index={at}
+                              size={albumTile()}
                               src={thumbSrc(item, "m")}
                               thumb={thumbState(item, "m")}
                               onOpen={() => openAlbumViewer(item.unitId)}
@@ -4909,13 +4937,14 @@ export function Library(props: {
                           );
                         }
                         for (let fill = row.count; fill < albumColumns(); fill++) {
-                          cells.push(<View style={{ flex: 1 }} />);
+                          cells.push(<View style={{ width: albumTile(), height: albumTile(), flexShrink: 0 }} />);
                         }
                         return (
                           <View
                             style={{
                               flexDirection: "row",
                               gap: GAP,
+                              width: "100%",
                               paddingLeft: GRID_LEFT,
                               paddingRight: GRID_RIGHT,
                               height: albumTile(),
@@ -4970,7 +4999,8 @@ export function Library(props: {
             onMouseEnter={() => timelinePointer.set(true)}
             onMouseLeave={() => timelinePointer.set(false)}
           >
-          {/* Nothing on the grid yet: skeleton tiles and one indicator. */}
+          {/* Nothing on the grid yet: one square skeleton per cell to the bottom of the
+              window, with the loading line in the header strip so it never sits on a tile. */}
           <If when={loading() && loadedCount() === 0 && errorText() === ""}>
             <View
               testID="timeline-skeleton"
@@ -4981,24 +5011,35 @@ export function Library(props: {
                 right: 0,
                 bottom: 0,
                 zIndex: 1,
-                paddingLeft: GRID_LEFT,
-                paddingRight: GRID_RIGHT,
-                paddingTop: HEADER_HEIGHT + 8,
-                gap: GAP,
                 backgroundColor: colors.background,
               }}
             >
-              {[0, 1, 2].map(() => (
-                <View style={{ flexDirection: "row", gap: GAP, height: 140 }}>
-                  {[0, 1, 2, 3, 4, 5].map(() => (
-                    <View style={{ flex: 1 }}>
-                      <Skeleton style={{ flex: 1, width: "100%" }} />
-                    </View>
-                  ))}
-                </View>
-              ))}
+              <View
+                testID="timeline-loading"
+                style={{
+                  height: HEADER_HEIGHT,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingLeft: GRID_LEFT,
+                  paddingRight: GRID_RIGHT,
+                }}
+              >
+                <Spinner size="sm" tint={colors.mutedForeground} />
+                <Text class="text-muted-foreground" style={type("body")}>
+                  载入中…
+                </Text>
+              </View>
+              <View style={{ paddingLeft: GRID_LEFT, paddingRight: GRID_RIGHT, gap: GAP }}>
+                {Array.from({ length: Math.max(3, Math.ceil((windowSize().height - toolbarHeight()) / (tileSize() + GAP)) + 1) }).map(() => (
+                  <View style={{ flexDirection: "row", gap: GAP, height: tileSize() }}>
+                    {Array.from({ length: columns() }).map(() => (
+                      <Skeleton style={{ width: tileSize(), height: tileSize(), flexShrink: 0 }} />
+                    ))}
+                  </View>
+                ))}
+              </View>
             </View>
-            <Loading testID="timeline-loading" text="载入中…" style={{ zIndex: 2 }} />
           </If>
           <Scroll
             testID="photo-grid"
@@ -5009,7 +5050,7 @@ export function Library(props: {
               scrollRef = node;
             }}
           >
-            <View style={{ height: contentHeight() }}>
+            <View style={{ height: contentHeight(), width: "100%" }}>
               <View style={{ height: windowTop() }} />
               {windowRows().map(({ row, index }) => {
                 if (row.kind === "header") {
@@ -5037,6 +5078,7 @@ export function Library(props: {
                     <Tile
                       item={item}
                       index={at}
+                      size={tileSize()}
                       src={item === undefined ? "" : thumbSrc(item, "m")}
                       thumb={item === undefined ? undefined : thumbState(item, "m")}
                       selected={selected() === at}
@@ -5053,13 +5095,14 @@ export function Library(props: {
                   );
                 }
                 for (let i = row.count; i < columns(); i++) {
-                  cells.push(<View style={{ flex: 1 }} />);
+                  cells.push(<View style={{ width: tileSize(), height: tileSize(), flexShrink: 0 }} />);
                 }
                 return (
                   <View
                     style={{
                       flexDirection: "row",
                       gap: GAP,
+                      width: "100%",
                       paddingLeft: GRID_LEFT,
                       paddingRight: GRID_RIGHT,
                       height: tileSize(),
@@ -5166,7 +5209,7 @@ export function Library(props: {
             right: 0,
             bottom: 0,
             zIndex: 30,
-            backgroundColor: alpha(colors.background, 0.72),
+            backgroundColor: "transparent",
           }}
         />
       </If>
@@ -5219,10 +5262,12 @@ export function Library(props: {
               tone="onMedia"
               onPress={() => closeViewer()}
               style={{
-                width: 34,
-                height: 34,
+                width: VIEWER_CONTROL,
+                height: VIEWER_CONTROL,
                 borderRadius: 999,
-                backgroundColor: "rgba(255, 255, 255, 0.16)",
+                backgroundColor: VIEWER_SURFACE,
+                borderWidth: 1,
+                borderColor: VIEWER_BORDER,
               }}
             />
           </View>
@@ -5292,8 +5337,14 @@ export function Library(props: {
                       </Text>
                       <Button
                         testID="viewer-open-original"
-                        variant="secondary"
-                        style={{ borderRadius: 999, backgroundColor: "rgba(0, 0, 0, 0.68)", borderWidth: 0 }}
+                        variant="ghost"
+                        style={{
+                          height: VIEWER_CONTROL,
+                          borderRadius: 999,
+                          backgroundColor: VIEWER_SURFACE,
+                          borderWidth: 1,
+                          borderColor: VIEWER_BORDER,
+                        }}
                         foreground={colors.onMedia}
                         onPress={() => void openOriginal()}
                       >
@@ -5304,18 +5355,9 @@ export function Library(props: {
                   <If when={viewerSharp() === false && viewerSrc() !== "" && viewerNotice() === ""}>
                     <View
                       testID="viewer-sharpening"
-                      style={{
-                        position: "absolute",
-                        bottom: 8,
-                        paddingHorizontal: 8,
-                        paddingVertical: 3,
-                        borderRadius: shape.small,
-                        backgroundColor: "rgba(0, 0, 0, 0.55)",
-                      }}
+                      style={{ position: "absolute", alignItems: "center", justifyContent: "center" }}
                     >
-                      <Text class="text-on-media" style={type("muted")}>
-                        大图载入中…
-                      </Text>
+                      <Spinner size="default" tint={colors.onMedia} />
                     </View>
                   </If>
                 </View>
@@ -5446,10 +5488,14 @@ export function Library(props: {
                 <Button
                   testID="info-toggle"
                   variant="ghost"
+                  disabled={viewerControlsOff()}
                   foreground={colors.onMedia}
                   style={{
+                    height: VIEWER_CONTROL,
                     borderRadius: 999,
-                    backgroundColor: infoOpen() ? "rgba(255, 255, 255, 0.24)" : "rgba(255, 255, 255, 0.12)",
+                    backgroundColor: infoOpen() ? "rgba(255, 255, 255, 0.24)" : VIEWER_SURFACE,
+                    borderWidth: 1,
+                    borderColor: VIEWER_BORDER,
                   }}
                   onPress={() => infoOpen.update((open) => !open)}
                 >
@@ -5464,8 +5510,15 @@ export function Library(props: {
                 <Button
                   testID="open-original"
                   variant="ghost"
+                  disabled={viewerControlsOff()}
                   foreground={colors.onMedia}
-                  style={{ borderRadius: 999, backgroundColor: "rgba(255, 255, 255, 0.12)" }}
+                  style={{
+                    height: VIEWER_CONTROL,
+                    borderRadius: 999,
+                    backgroundColor: VIEWER_SURFACE,
+                    borderWidth: 1,
+                    borderColor: VIEWER_BORDER,
+                  }}
                   onPress={() => void openOriginal()}
                 >
                   打开原图
@@ -5498,42 +5551,56 @@ export function Library(props: {
                 icon={ChevronLeft}
                 tone="onMedia"
                 onPress={() => step(-1)}
-                style={{ width: 34, height: 34, borderRadius: 999, backgroundColor: "rgba(255, 255, 255, 0.12)" }}
+                style={{
+                  width: VIEWER_CONTROL,
+                  height: VIEWER_CONTROL,
+                  borderRadius: 999,
+                  backgroundColor: VIEWER_SURFACE,
+                  borderWidth: 1,
+                  borderColor: VIEWER_BORDER,
+                }}
               />
               <View style={{ flex: 1 }} />
-              {/* Zoom is its own stepper; the arrows only move between photos. */}
+              {/* Zoom is one segmented pill; the arrows only move between photos. */}
               <View
                 testID="zoom-stepper"
                 style={{
+                  height: VIEWER_CONTROL,
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 4,
-                  padding: 3,
+                  gap: 2,
+                  padding: 2,
                   borderRadius: 999,
-                  backgroundColor: "rgba(255, 255, 255, 0.12)",
+                  backgroundColor: VIEWER_SURFACE,
+                  borderWidth: 1,
+                  borderColor: VIEWER_BORDER,
                 }}
               >
                 <Button
                   testID="zoom-out"
                   variant="ghost"
                   size="sm"
+                  disabled={viewerControlsOff()}
                   foreground={colors.onMedia}
-                  style={{ borderRadius: 999, paddingHorizontal: 8 }}
+                  style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
                   onPress={() => setZoom(viewerZoom() - 0.25)}
                 >
                   −
                 </Button>
-                <If when={viewerZoom() > 1.05}>
-                  <Text testID="zoom-level" class="text-on-media" style={type("num", { minWidth: 40, textAlign: "center" })}>
-                    {`${Math.round(viewerZoom() * 100)}%`}
-                  </Text>
-                </If>
+                <View style={{ width: 46, alignItems: "center", justifyContent: "center" }}>
+                  <If when={viewerZoom() > 1.05}>
+                    <Text testID="zoom-level" class="text-on-media" style={type("num", { textAlign: "center" })}>
+                      {`${Math.round(viewerZoom() * 100)}%`}
+                    </Text>
+                  </If>
+                </View>
                 <Button
                   testID="zoom-in"
                   variant="ghost"
                   size="sm"
+                  disabled={viewerControlsOff()}
                   foreground={colors.onMedia}
-                  style={{ borderRadius: 999, paddingHorizontal: 8 }}
+                  style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
                   onPress={() => setZoom(viewerZoom() + 0.25)}
                 >
                   +
@@ -5542,8 +5609,9 @@ export function Library(props: {
                   testID="zoom-actual"
                   variant="ghost"
                   size="sm"
+                  disabled={viewerControlsOff()}
                   foreground={colors.onMedia}
-                  style={{ borderRadius: 999, paddingHorizontal: 8 }}
+                  style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
                   onPress={() => setZoom(1)}
                 >
                   1:1
@@ -5552,8 +5620,9 @@ export function Library(props: {
                   testID="zoom-fit"
                   variant="ghost"
                   size="sm"
+                  disabled={viewerControlsOff()}
                   foreground={colors.onMedia}
-                  style={{ borderRadius: 999, paddingHorizontal: 8 }}
+                  style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
                   onPress={() => setZoom(1)}
                 >
                   适应
@@ -5566,7 +5635,14 @@ export function Library(props: {
                 icon={ChevronRight}
                 tone="onMedia"
                 onPress={() => step(1)}
-                style={{ width: 34, height: 34, borderRadius: 999, backgroundColor: "rgba(255, 255, 255, 0.12)" }}
+                style={{
+                  width: VIEWER_CONTROL,
+                  height: VIEWER_CONTROL,
+                  borderRadius: 999,
+                  backgroundColor: VIEWER_SURFACE,
+                  borderWidth: 1,
+                  borderColor: VIEWER_BORDER,
+                }}
               />
             </View>
           </View>
@@ -5612,14 +5688,12 @@ export function Library(props: {
           class="bg-background border-border"
           style={{
             position: "absolute",
-            top: 54,
-            right: 16,
+            top: toolbarHeight() - 6,
+            right: PAD,
             minWidth: 150,
             alignItems: "flex-start",
-            ...floatingShadow(),
+            ...floatingSurface(),
             zIndex: 80,
-            borderWidth: 1,
-            borderRadius: shape.control,
             padding: 4,
             gap: 2,
           }}

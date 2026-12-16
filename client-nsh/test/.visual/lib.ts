@@ -236,7 +236,7 @@ export async function openAlbumList(app: App) {
   if (!showing) await goAlbums(app);
   await app.waitFor(`id:album-grid >> label:${ALBUM}`, { timeout: 60_000 });
   // A cover exists before its bytes do: a picture taken now would be an empty box.
-  await app.wait(7000);
+  await app.wait(12000);
 }
 
 /**

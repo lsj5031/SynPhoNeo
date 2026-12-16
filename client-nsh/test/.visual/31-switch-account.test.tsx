@@ -1,10 +1,9 @@
-// 31. 切换账号 leaves the library for the editable address form, with the undo
-// toast over it. 撤销 is pressed inside its five seconds: the session is kept and
-// the library returns.
+// 31. 切换账号 leaves the library for the editable address form, without an undo
+// toast competing with the form.
 import { test } from "nsh/test";
 import { clearConditions, NARROW, NORMAL, openLibrary, quietAtMonth, SHOTS, TIMELINE_MONTH } from "./lib";
 
-test("the switch-account form and its undo", async () => {
+test("the switch-account form", async () => {
   const app = await openLibrary();
   await clearConditions(app);
   await quietAtMonth(app, TIMELINE_MONTH);
@@ -19,8 +18,6 @@ test("the switch-account form and its undo", async () => {
   await app.wait(300);
   await app.screenshot(`${SHOTS}/31-switch-account-narrow.png`);
   console.log(`[visual] ${SHOTS}/31-switch-account-narrow.png`);
-  await app.press("id:toast-undo");
-  await app.waitFor("id:photo-grid", { timeout: 30_000 });
   await app.setViewport(NORMAL.width, NORMAL.height);
-  await app.wait(600);
+  await app.wait(400);
 }, 300_000);

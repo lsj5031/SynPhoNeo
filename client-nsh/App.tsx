@@ -1,4 +1,5 @@
-import { effect, mount, signal, Text, View } from "nsh";
+import { effect, Image, mount, signal, Text, View } from "nsh";
+import appIcon from "./icon.png";
 import { Application, Window } from "nsh/desktop";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -158,20 +159,11 @@ function App() {
 
       <If when={status() === "error"}>
         <View testID="startup-error" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
-          <View
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: shape.container,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: colors.primary,
-            }}
-          >
-            <Text style={{ color: colors.primaryForeground, fontSize: 24, fontWeight: 700 }}>
-              S
-            </Text>
-          </View>
+          <Image
+            testID="startup-logo"
+            src={appIcon}
+            style={{ width: 56, height: 56, borderRadius: shape.container, objectFit: "contain" }}
+          />
           <Text class="text-foreground" style={type("title")}>
             SynPhoNeo
           </Text>

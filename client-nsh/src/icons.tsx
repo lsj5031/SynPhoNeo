@@ -111,9 +111,10 @@ export const MoreIcon: IconNode = [
 ];
 
 /** Where an icon takes its color: the media bars are drawn on a dark cover. */
-export type IconTone = "foreground" | "muted" | "onMedia";
+export type IconTone = "foreground" | "muted" | "onMedia" | "destructive";
 
 function tintOf(tone: IconTone): string {
+  if (tone === "destructive") return colors.destructive;
   // Read on every draw, so a change of theme recolors it.
   if (tone === "muted") return colors.mutedForeground;
   if (tone === "onMedia") return colors.onMedia;

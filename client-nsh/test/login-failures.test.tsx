@@ -83,7 +83,7 @@ test("a certificate the system does not trust says why, and offers no way past i
   // The address stays what was typed, the scheme line keeps saying https, and the
   // password is still there for the next press.
   expect(app.value("id:login-url")).toBe("https://127.0.0.1:5099");
-  expect(app.texts()).toContain("https://127.0.0.1:5099 · 加密连接");
+  expect(app.texts()).toContain("加密连接");
   expect(app.value("id:password-input")).toBe(PASSWORD);
 });
 

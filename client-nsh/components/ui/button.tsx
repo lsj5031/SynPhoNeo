@@ -6,6 +6,7 @@
 import type { JSX, StyleProp, ViewRef, ViewStyle } from "nsh";
 import { colors, shape } from "@/lib/ui/theme";
 import { AsText } from "@/lib/ui/utils";
+import { Spinner } from "./spinner";
 import { Pressable } from "../../src/pressable";
 import { type } from "../../src/typography";
 
@@ -78,7 +79,8 @@ export function Button(props: ButtonProps) {
       testID={props.testID}
       label={props.accessibilityLabel}
       role={props.role}
-      disabled={props.disabled === true || props.busy === true}
+      disabled={props.disabled === true}
+      busy={props.busy === true}
       selected={props.selected}
       base={base}
       ink={ink}
@@ -99,6 +101,7 @@ export function Button(props: ButtonProps) {
       }}
       onPress={props.onPress}
     >
+      {props.busy === true ? <Spinner size="sm" tint={ink} /> : undefined}
       <AsText style={type("body", { color: ink, fontSize: dims.font })}>
         {props.children as JSX.Element}
       </AsText>

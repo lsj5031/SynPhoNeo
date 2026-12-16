@@ -31,6 +31,8 @@ export interface PressableProps {
   role?: "button" | "checkbox" | "switch" | "tab" | "menuitem";
   /** No presses, no hover, no ring: faded and `disabled` for a reader. */
   disabled?: boolean;
+  /** Work is running: no second press, but the label stays at full contrast. */
+  busy?: boolean;
   /** Chosen (a toggled filter, the current density): the selection fill at rest. */
   selected?: boolean;
   /** Extra state a reader needs (`pressed` on a toggle, `checked` on the checkbox). */
@@ -58,7 +60,7 @@ export function Pressable(props: PressableProps) {
       testID={props.testID}
       accessibilityLabel={props.label}
       role={props.role ?? "button"}
-      disabled={props.disabled}
+      disabled={props.disabled === true || props.busy === true}
       selected={props.selected}
       accessibilityState={props.accessibilityState}
       hitSlop={TOUCH_SLOP}
@@ -67,7 +69,7 @@ export function Pressable(props: PressableProps) {
       hoverStyle={off() ? undefined : hoverLook(face(), ink())}
       activeStyle={off() ? undefined : pressLook(face(), ink())}
       focusVisibleStyle={focusLook(props.ink === colors.onMedia ? colors.onMedia : colors.ring)}
-      disabledStyle={disabledLook()}
+      disabledStyle={props.busy === true ? { cursor: "default" } : disabledLook()}
     >
       {props.children ?? <></>}
     </BaseButton>

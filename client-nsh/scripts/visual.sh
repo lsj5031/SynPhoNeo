@@ -35,9 +35,10 @@ FLOWS=(
   13-year-range 14-month-list 15-places 16-search 17-search-empty
   18-filter-menu 19-filter-camera 20-filter-type 21-filter-active 22-filter-tags
   23-folder-tree 24-sort-menu 25-more-menu 26-command-palette 27-command-empty
-  28-help 29-settings 30-toast-undo 31-switch-account
+  28-help 29-settings 30-toast-undo
   32-density-small 33-density-medium 34-density-large 35-month-error
   36-toolbar-focus 37-path-search 38-album-sort-menu 39-lightbox-zoom
+  31-switch-account
   41-switch-plaintext 42-switch-error
   43-setup-focus 44-login-remember-off 45-login-picker 46-startup-error
   47-login-busy 48-login-bad-password 49-login-ip-blocked 50-login-otp

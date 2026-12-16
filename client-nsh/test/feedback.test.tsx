@@ -1,6 +1,6 @@
 // The four states of a pressable, as arithmetic: the hover and press tints are the
 // theme's foreground mixed in by 7% and 14%, the press also sinks to 0.98, the ring is
-// 2 pt drawn inside the node, and everything changes over 120 ms. No app and no window:
+// 2 pt drawn 2 pt outside the node, and everything changes over 120 ms. No app and no window:
 // these are the styles the widgets spread.
 import { expect, test } from "nsh/test";
 import {
@@ -42,12 +42,12 @@ test("a press is one step deeper and sinks to 0.97", () => {
   expect(shade("#ff8800", PRESS_ALPHA, INK)).toBe("color-mix(in srgb, #ff8800 86%, #000000)");
 });
 
-test("the keyboard ring is 2 pt, drawn inside the node so nothing clips it", () => {
+test("the focus ring is 2 pt in the teal token, 2 pt outside the node", () => {
   expect(RING_WIDTH).toBe(2);
-  expect(RING_OFFSET).toBe(-2);
+  expect(RING_OFFSET).toBe(2);
   const ring = focusLook(RING);
   expect(ring.outlineWidth).toBe(2);
-  expect(ring.outlineOffset).toBe(-2);
+  expect(ring.outlineOffset).toBe(2);
   expect(ring.outlineStyle).toBe("solid");
   expect(ring.outlineColor).toBe(RING);
 });

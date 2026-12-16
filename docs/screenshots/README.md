@@ -44,6 +44,14 @@ harness to close the pushed panel with a pointer), all 146 files were rewritten 
 unique hashes, and all 146 differ from the set above. Fixtures now use 60 distinct
 thumbnails (`t0`–`t59`) so a screen does not repeat the same six images.
 
+The full set was shot again after the sixth-round fresh-eyes review (2026-12): all 73
+flows passed across three runs (01–31, then 02 and 32–39 in 210 s, then 41–75 in 402 s;
+`01`, `42`, `71` were re-shot after the final focus/header adjustments). All 146 files
+were rewritten with unique hashes, and 142 differ from the set above (`08-setup`,
+`09-setup-error` and their narrow views stayed byte-identical because those two setup
+screens use no changed control). The switch-account flow now runs last among the
+real-library flows because signing out ends the session immediately.
+
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
 Most states are shot on the real library. States that library cannot show (empty

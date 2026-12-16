@@ -9,7 +9,8 @@
 import { signal, Text, View, type ViewStyle } from "nsh";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { colors, shape } from "@/lib/ui/theme";
+import { alpha, colors, shape } from "@/lib/ui/theme";
+import { AlertIcon, Glyph } from "./icons";
 import { type } from "./typography";
 
 export type NoticeTone = "empty" | "error" | "loading";
@@ -103,6 +104,54 @@ export function Loading(props: {
           {props.text}
         </Text>
       </View>
+    </View>
+  );
+}
+
+/**
+ * One inline error row for every section: icon, one 13 pt line and, when there is
+ * one, an action immediately after the words. It is the same fixed 36 pt strip in
+ * the toolbar flow, under the facets panel and in the month box's check.
+ */
+export function InlineError(props: {
+  testID?: string;
+  textTestID?: string;
+  text: string;
+  action?: { label: string; testID: string; onPress: () => void; disabled?: boolean };
+}) {
+  return (
+    <View
+      testID={props.testID}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        height: 36,
+        paddingHorizontal: 16,
+        backgroundColor: alpha(colors.destructive, 0.08),
+        borderBottomWidth: 1,
+        borderColor: alpha(colors.destructive, 0.25),
+      }}
+    >
+      <Glyph icon={AlertIcon} tone="destructive" />
+      <Text
+        testID={props.textTestID}
+        class="text-destructive"
+        style={type("body", { fontSize: 13, fontWeight: 600, flexShrink: 1, numberOfLines: 1 })}
+      >
+        {props.text}
+      </Text>
+      {props.action === undefined ? undefined : (
+        <Button
+          testID={props.action.testID}
+          size="sm"
+          variant="outline"
+          disabled={props.action.disabled === true}
+          onPress={props.action.onPress}
+        >
+          {props.action.label}
+        </Button>
+      )}
     </View>
   );
 }

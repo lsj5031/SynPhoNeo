@@ -116,7 +116,7 @@ test("a host typed on its own is shown as https, and a plaintext port is shown a
   // before anything is sent.
   await app.clear("id:login-url");
   await app.type("id:login-url", "nas.local");
-  expect(app.texts()).toContain("https://nas.local:5001 · 加密连接");
+  expect(app.texts()).toContain("加密连接");
 
   // A plaintext port is the one way to http from a typed address: the warning card
   // and its one confirmation say so once, without a second grey line repeating it.

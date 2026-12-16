@@ -34,7 +34,7 @@ import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
-import { Loading, showToast, ToastHost, TOAST_MS } from "./notice";
+import { Loading, ToastHost, TOAST_MS } from "./notice";
 import { FACETS_PATH, FacetStore } from "./facets";
 import { RememberStore } from "./remember";
 import { sharedThumbs, type ThumbService } from "./thumbs";
@@ -208,8 +208,6 @@ export function AuthGate(props: {
   let keepAlive: KeepAlive | null = null;
   /** One login request at a time: Enter can reach both the field and the button. */
   let busy = false;
-  /** The NAS logout a sign-out schedules for the end of its undo window. */
-  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   /** One silent re-login at a time, however many requests notice the session died. */
   let recovering: Promise<void> | null = null;
   /** The 选择账号 button, so a return to the first screen lands the keyboard on it. */
@@ -234,10 +232,14 @@ export function AuthGate(props: {
     return typed === "" ? active().url : typed;
   }
 
-  /** The scheme and port in use, written out: an http:// address is never hidden. */
+  /** Only the connection fact: the address field already shows the address itself. */
   function connectionText(): string {
-    const connection = connectionOf(shownUrl());
-    return `${addressLabel(connection.url)} · ${connection.plaintext ? "明文连接，密码不加密" : "加密连接"}`;
+    return connectionOf(shownUrl()).plaintext ? "明文连接，密码不加密" : "加密连接";
+  }
+
+  /** An address the form refused: its error is the only line the field needs. */
+  function addressRejected(): boolean {
+    return errorOn() === "address" && errorText() !== "" && !errorText().includes("先确认明文发送");
   }
 
   /** One sentence for the re-login bar: why the silent renewal stopped, and the way on. */
@@ -454,25 +456,14 @@ export function AuthGate(props: {
     busy = true;
     switching.set(true);
     const current = client();
-    /** What this screen was, kept only long enough for 撤销 (rule 6). */
-    const keep = message === "" ? saved : null;
     stopHeartbeat();
     phase.set("checking");
     if (current !== null) {
-      if (keep === null) {
-        try {
-          await current.logout();
-        } catch {
-          // The local session goes regardless: a NAS that is unreachable now must
-          // not keep the app signed in.
-        }
-      } else {
-        // The NAS session stays alive for the undo window and is ended when the toast
-        // goes: that is what makes 撤销 a real undo instead of a second login.
-        leaveTimer = setTimeout(() => {
-          leaveTimer = undefined;
-          void current.logout().catch(() => undefined);
-        }, TOAST_MS);
+      try {
+        await current.logout();
+      } catch {
+        // The local session goes regardless: a NAS that is unreachable now must
+        // not keep the app signed in.
       }
     }
     saved = null;
@@ -504,28 +495,6 @@ export function AuthGate(props: {
     switching.set(false);
     busy = false;
     phase.set("switch");
-    if (keep !== null) {
-      showToast("已退出当前账号 · 5 秒内可撤销", { undo: () => void undoSwitch(keep) });
-    }
-  }
-
-  /** 撤销 on a sign-out: the session this screen had is put back, nothing else changes. */
-  async function undoSwitch(keep: StoredSession) {
-    if (leaveTimer !== undefined) {
-      clearTimeout(leaveTimer);
-      leaveTimer = undefined;
-    }
-    saved = keep;
-    await store.save(keep);
-    client.set(
-      new SynologyPhotos(active(), { sid: keep.sid, did: keep.did, timeoutMs: props.requestTimeoutMs }, credentials),
-    );
-    errorText.set("");
-    notice.set("");
-    // As everywhere: the epoch moves first, so the library mounts once.
-    epoch.update((n) => n + 1);
-    phase.set("ready");
-    startHeartbeat();
   }
 
   /**
@@ -934,7 +903,7 @@ export function AuthGate(props: {
         role="checkbox"
         accessibilityState={{ checked: rememberOn() }}
         onPress={() => rememberOn.update((on) => !on)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingHorizontal: 2 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6, paddingHorizontal: 2 }}
       >
         <CheckBox on={rememberOn()} />
         <Text class="text-foreground" style={type("body")}>
@@ -1050,8 +1019,8 @@ export function AuthGate(props: {
               </Text>
             </If>
 
-            {/* The scheme and the port in use, written out unless the plaintext card
-                below already says it. An http:// address is never hidden. */}
+            {/* The connection fact unless the plaintext card below already says it:
+                the address field above already carries the URL, so it is not repeated. */}
             <If when={!plaintextAsk()}>
               <Text testID="login-scheme" class="text-muted-foreground" style={type("muted")}>
                 {connectionText()}
@@ -1179,11 +1148,13 @@ export function AuthGate(props: {
 
               {rememberBox()}
 
-              {/* A machine without a keychain keeps its reason on screen. */}
+              {/* A machine without a keychain keeps its reason on screen, in its own block. */}
               <If when={vaultState() === "unavailable" && vaultNote() !== ""}>
-                <Text testID="vault-note" class="text-muted-foreground" style={type("muted")}>
-                  {vaultNote()}
-                </Text>
+                <View style={{ marginTop: 6, gap: 4 }}>
+                  <Text testID="vault-note" class="text-muted-foreground" style={type("muted")}>
+                    {vaultNote()}
+                  </Text>
+                </View>
               </If>
             </If>
 
@@ -1193,7 +1164,7 @@ export function AuthGate(props: {
                 class="bg-muted"
                 style={{ borderRadius: shape.control, paddingHorizontal: 10, paddingVertical: 7, marginTop: 4 }}
               >
-                <Text class="text-muted-foreground" style={type("body", { numberOfLines: 1, textOverflow: "ellipsis" })}>
+                <Text class="text-foreground" style={type("body", { fontSize: 13, fontWeight: 600, numberOfLines: 1, textOverflow: "ellipsis" })}>
                   {`${addressLabel(connectionOf(shownUrl()).url)} · ${accountDraft().trim()}`}
                 </Text>
               </View>
@@ -1264,15 +1235,22 @@ export function AuthGate(props: {
               </Text>
             </If>
 
-            {/* The same two things the login page says, on the same rules: the scheme and
-                port in use, and the plaintext yes. */}
-            <If when={!plaintextAsk()}>
-              <Text testID="switch-scheme" class="text-muted-foreground" style={type("muted")}>
-                {addressLabel(connectionOf(shownUrl()).url)}
-              </Text>
+            {/* One security line under the address field: the URL is already in the
+                field, so only the connection fact and, on http, the https action show. */}
+            <If when={!addressRejected() && !connectionOf(shownUrl()).plaintext && !plaintextAsk()}>
               <Text testID="switch-security" class="text-muted-foreground" style={type("muted")}>
-                {connectionOf(shownUrl()).plaintext ? "明文连接，密码不加密" : "加密连接"}
+                加密连接
               </Text>
+            </If>
+            <If when={!addressRejected() && connectionOf(shownUrl()).plaintext && !plaintextAsk()}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text testID="switch-security" class="text-muted-foreground" style={type("muted")}>
+                  明文连接，密码不加密
+                </Text>
+                <Button testID="switch-plaintext-upgrade" size="sm" variant="outline" onPress={upgradeToSecure}>
+                  改用 https://
+                </Button>
+              </View>
             </If>
 
             <If when={plaintextAsk()}>
@@ -1340,7 +1318,7 @@ export function AuthGate(props: {
             role="checkbox"
             accessibilityState={{ checked: rememberOn() }}
             onPress={() => rememberOn.update((on) => !on)}
-            style={{ width: 380, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingHorizontal: 2 }}
+            style={{ width: 380, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6, paddingHorizontal: 2 }}
           >
             <CheckBox on={rememberOn()} />
             <Text class="text-foreground" style={type("body")}>
@@ -1348,13 +1326,15 @@ export function AuthGate(props: {
             </Text>
           </Pressable>
           <If when={vaultState() === "unavailable" && vaultNote() !== ""}>
-            <Text testID="switch-vault-note" class="text-muted-foreground" style={type("muted", { width: 380 })}>
-              {vaultNote()}
-            </Text>
+            <View style={{ width: 380, marginTop: 4 }}>
+              <Text testID="switch-vault-note" class="text-muted-foreground" style={type("muted")}>
+                {vaultNote()}
+              </Text>
+            </View>
           </If>
           {/* 退出登录 keeps the password (log in once); deleting it is the second
               action, and it takes a second press in this same place. */}
-          <View style={{ width: 380, gap: 6 }}>
+          <View style={{ width: 380, gap: 8, marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderColor: colors.border }}>
             <Text
               testID="forget-note"
               class="text-muted-foreground"

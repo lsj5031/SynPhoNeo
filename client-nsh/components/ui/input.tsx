@@ -35,6 +35,7 @@ export function Input(props: AppInputProps): JSX.Element {
           paddingHorizontal: 0,
           borderWidth: 0,
           backgroundColor: "transparent",
+          ...NO_OUTLINE,
         }
       : {
           height: 28,

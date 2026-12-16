@@ -184,7 +184,12 @@ test("the item before the place goes up a level", async () => {
   await app.waitFor("id:album-grid", { timeout: 10_000 });
   expect(app.shows("id:path-up")).toBe(true);
   expect(app.shows("id:path-current")).toBe(false);
+  // Controls that act on a photo list are hidden on the album chooser.
+  expect(app.shows("id:folder-toggle")).toBe(false);
 
+  // Back to the library, where the folder tree is offered.
+  await app.press("id:path-up");
+  await app.waitFor("id:photo-grid", { timeout: 10_000 });
   // 文件夹 › 2026 › 家庭照片: the first step up is the folder that holds it.
   await app.press("id:folder-toggle");
   await app.waitFor("id:folder-node-101", { timeout: 10_000 });

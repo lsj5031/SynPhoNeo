@@ -9,9 +9,10 @@
 // lightens a dark one. The focus ring is drawn inside the node (a negative outline
 // offset), so a scrolling row or a clipped tile cannot cut it off. Nothing here changes
 // a size: only paint, a 0.97 transform and an outline that takes no space.
+// Every control and field uses one ring: 2 pt in the theme's teal ring token, 2 pt offset.
 
 import { reduceMotion, type ViewStyle } from "nsh";
-import { colors, isDark } from "@/lib/ui/theme";
+import { colors, isDark, shape } from "@/lib/ui/theme";
 import { MOTION, transitionTo } from "./motion";
 
 /** How much foreground a hovered control takes: 7% of the way to the text color. */
@@ -29,8 +30,8 @@ export const STATE_MS = MOTION.state.ms;
 /** The keyboard ring's thickness, in points. */
 export const RING_WIDTH = 2;
 
-/** Negative: the ring is drawn inside the node, where nothing can clip it. */
-export const RING_OFFSET = -2;
+/** The ring sits this far outside the node, so it never touches its own border. */
+export const RING_OFFSET = 2;
 
 /** A disabled control's content fades to this (and takes no hand cursor). */
 export const DISABLED_OPACITY = 0.65;
@@ -87,13 +88,26 @@ export function focusLook(ring: string = colors.ring): ViewStyle {
 }
 
 /**
- * The app's one elevation: the panels that float over the page (the palette, the
- * tooltips, the account picker). Light mode only — a dark surface separates by its own
- * lightness, and a shadow there only smudges. 24 pt blur, 8% black.
+ * The app's one floating elevation: every menu, popover, modal and tooltip over the
+ * page takes the same cast shadow, on light and dark alike.
  */
 export function floatingShadow(): ViewStyle {
-  if (isDark()) return {};
-  return { boxShadow: "0 8px 24px rgba(0, 0, 0, 0.08)" };
+  return {
+    boxShadow: isDark()
+      ? "0 1px 2px rgba(0, 0, 0, 0.55), 0 12px 32px rgba(0, 0, 0, 0.45)"
+      : "0 1px 2px rgba(0, 0, 0, 0.10), 0 10px 28px rgba(0, 0, 0, 0.18)",
+  };
+}
+
+/** The shared floating surface: card fill, one border, keyboard corners and shadow. */
+export function floatingSurface(radius: number = shape.control): ViewStyle {
+  return {
+    ...floatingShadow(),
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius,
+  };
 }
 
 /** A disabled control: its content faded, and no pointing hand (it cannot be pressed). */

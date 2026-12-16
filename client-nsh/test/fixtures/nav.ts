@@ -47,7 +47,12 @@ export async function openPath(app: App) {
 export async function goAlbums(app: App) {
   await openPath(app);
   await app.waitFor("id:path-albums", { timeout: 10_000 });
-  await app.press("id:path-albums");
+  // A long album list can still be laying out when the first press lands.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await pressWhenSettled(app, "id:path-albums");
+    await app.wait(300);
+    if (!app.shows("id:path-popover")) return;
+  }
 }
 
 /** One album's own grid. */

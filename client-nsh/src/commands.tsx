@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { colors, shape } from "@/lib/ui/theme";
 import { IconButton, X } from "./icons";
 import { floatingShadow } from "./feedback";
+import { KeyCap, KeyCombo } from "./keycap";
 import { Pressable } from "./pressable";
 import { type } from "./typography";
 
@@ -24,25 +25,30 @@ export interface Command {
 export interface Shortcut {
   keys: string;
   what: string;
+  group: "图库" | "灯箱" | "对话框";
 }
 
-/** Every shortcut the client binds. The help sheet and the spec both read it. */
+/** Every shortcut the client binds, grouped by the context it works in. */
 export const SHORTCUTS: readonly Shortcut[] = [
-  { keys: "Ctrl+K", what: "命令面板" },
-  { keys: "?", what: "快捷键" },
-  { keys: "/", what: "搜索" },
-  { keys: "M", what: "跳到月份" },
-  { keys: "R", what: "刷新" },
-  { keys: "← → ↑ ↓", what: "移动选中" },
-  { keys: "Enter", what: "打开选中" },
-  { keys: "Home / End", what: "第一张 / 最后一格" },
-  { keys: "PageUp / PageDown", what: "上翻 / 下翻一屏" },
-  { keys: "← →", what: "灯箱里上一张 / 下一张" },
-  { keys: "+ / −", what: "放大 / 缩小" },
-  { keys: "0", what: "复位到 1:1" },
-  { keys: "I", what: "拍摄信息" },
-  { keys: "Esc", what: "退一层" },
+  { group: "图库", keys: "Ctrl+K", what: "命令面板" },
+  { group: "图库", keys: "?", what: "快捷键" },
+  { group: "图库", keys: "/", what: "搜索" },
+  { group: "图库", keys: "M", what: "跳到月份" },
+  { group: "图库", keys: "R", what: "刷新" },
+  { group: "图库", keys: "方向键", what: "移动选中" },
+  { group: "图库", keys: "Enter", what: "打开选中" },
+  { group: "图库", keys: "Home / End", what: "第一格 / 最后一格" },
+  { group: "图库", keys: "PageUp / PageDown", what: "上一屏 / 下一屏" },
+  { group: "灯箱", keys: "← / →", what: "上一张 / 下一张" },
+  { group: "灯箱", keys: "+ / −", what: "放大 / 缩小" },
+  { group: "灯箱", keys: "0", what: "适应窗口" },
+  { group: "灯箱", keys: "I", what: "拍摄信息" },
+  { group: "对话框", keys: "Esc", what: "关闭当前对话框" },
+  { group: "对话框", keys: "↑ / ↓", what: "选择项目" },
+  { group: "对话框", keys: "Enter", what: "执行选中项" },
 ];
+
+const SHORTCUT_GROUPS: readonly ("图库" | "灯箱" | "对话框")[] = ["图库", "灯箱", "对话框"];
 
 /** Narrow a command list by what was typed; title, hint and keywords all count. */
 export function matchCommands(commands: readonly Command[], query: string): Command[] {
@@ -53,27 +59,6 @@ export function matchCommands(commands: readonly Command[], query: string): Comm
       command.title.toLowerCase().includes(needle) ||
       (command.hint ?? "").toLowerCase().includes(needle) ||
       (command.keywords ?? "").toLowerCase().includes(needle),
-  );
-}
-
-/** One keystroke line, in a monospace face so the keys line up. */
-function Key(props: { children: string }) {
-  return (
-    <Text
-      class="text-foreground"
-      style={{
-        fontFamily: "monospace",
-        fontSize: 12,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-        borderRadius: shape.small,
-        backgroundColor: colors.muted,
-        minWidth: 76,
-        textAlign: "center",
-      }}
-    >
-      {props.children}
-    </Text>
   );
 }
 
@@ -102,19 +87,30 @@ export function ShortcutsHelp(props: { onClose: () => void }) {
           <View style={{ flex: 1 }} />
           <IconButton testID="help-close" label="关闭" icon={X} tone="muted" onPress={props.onClose} />
         </View>
-        <View style={{ gap: 6 }}>
-          {SHORTCUTS.map((shortcut) => (
-            <View
-              testID={`shortcut-${shortcut.keys}`}
-              style={{ flexDirection: "row", alignItems: "center", gap: 12 }}
-            >
-              <Key>{shortcut.keys}</Key>
-              <Text class="text-muted-foreground" style={type("body", { flex: 1 })}>
-                {shortcut.what}
-              </Text>
-            </View>
-          ))}
-        </View>
+        <Scroll style={{ maxHeight: 520 }}>
+          <View style={{ gap: 12, paddingRight: 4, paddingBottom: 4 }}>
+            {SHORTCUT_GROUPS.map((group) => (
+              <View style={{ gap: 2 }}>
+                <Text class="text-muted-foreground" style={type("muted", { fontWeight: 600 })}>
+                  {group}
+                </Text>
+                {SHORTCUTS.filter((shortcut) => shortcut.group === group).map((shortcut) => (
+                  <View
+                    testID={`shortcut-${shortcut.keys}`}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 14 }}
+                  >
+                    <View style={{ width: 132, flexDirection: "row", alignItems: "center" }}>
+                      <KeyCombo keys={shortcut.keys} />
+                    </View>
+                    <Text class="text-muted-foreground" style={type("body", { flex: 1 })}>
+                      {shortcut.what}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        </Scroll>
       </View>
     </View>
   );
@@ -165,6 +161,8 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
 
   const rowHeight = 34;
   const rowPitch = rowHeight + 2;
+  /** Room under the last row for the footer, so no row sits under it. */
+  const FOOTER_HEIGHT = 28;
   const listHeight = () => {
     const count = matches().length;
     if (count === 0) return 0;
@@ -174,7 +172,7 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
     const rows = Math.max(1, Math.floor(room / rowPitch));
     return Math.min(content, rows * rowPitch);
   };
-  const contentHeight = () => matches().length * rowPitch - 2;
+  const contentHeight = () => matches().length * rowPitch - 2 + FOOTER_HEIGHT;
   const listHasMore = () => contentHeight() > listHeight();
   const thumbHeight = () => {
     const view = listHeight();
@@ -217,8 +215,8 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
           </View>
         ) : (
           <View style={{ position: "relative" }}>
-          <Scroll style={{ height: listHeight() }} onScroll={(event) => scrollTop.set(event.offset.y)}>
-            <View style={{ gap: 2 }}>
+          <Scroll style={{ height: listHeight() }} scrollbar={false} onScroll={(event) => scrollTop.set(event.offset.y)}>
+            <View style={{ gap: 2, paddingBottom: FOOTER_HEIGHT }}>
               {matches().map((command, index) => (
                 <Pressable
                   testID={`command-${command.id}`}
@@ -252,10 +250,10 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
             <View
               style={{
                 position: "absolute",
-                right: 2,
-                top: 2,
-                bottom: 2,
-                width: 3,
+                right: 4,
+                top: 4,
+                bottom: 4,
+                width: 4,
                 borderRadius: shape.full,
                 backgroundColor: colors.muted,
                 pointerEvents: "none",
@@ -276,16 +274,25 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
           ) : undefined}
           </View>
         )}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 6 }}>
-          <Text class="text-muted-foreground" style={type("muted")}>
-            ↑↓ 选择
-          </Text>
-          <Text class="text-muted-foreground" style={type("muted")}>
-            Enter 执行
-          </Text>
-          <Text class="text-muted-foreground" style={type("muted")}>
-            Esc 关闭
-          </Text>
+        <View style={{ height: FOOTER_HEIGHT, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 6, flexShrink: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <KeyCap>↑↓</KeyCap>
+            <Text class="text-muted-foreground" style={type("muted")}>
+              选择
+            </Text>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <KeyCap>Enter</KeyCap>
+            <Text class="text-muted-foreground" style={type("muted")}>
+              执行
+            </Text>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <KeyCap>Esc</KeyCap>
+            <Text class="text-muted-foreground" style={type("muted")}>
+              关闭
+            </Text>
+          </View>
         </View>
       </View>
     </View>

@@ -31,7 +31,7 @@ test("清空筛选 says what it did and 撤销 brings the camera back", async ()
   await app.waitUntil(() => app.texts().some((text) => text.includes("60 / 60 张")), { timeout: 15_000 });
 });
 
-test("切换账号 is undoable: the session is only ended when the toast goes", async () => {
+test("切换账号 goes straight to the sign-in form, with no undo toast over it", async () => {
   const app = await open("../FixtureFacets.tsx", {
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
@@ -40,9 +40,6 @@ test("切换账号 is undoable: the session is only ended when the toast goes", 
 
   await app.press("id:switch-account");
   await app.waitFor("id:password-input", { timeout: 10_000 });
-  await app.waitUntil(() => app.texts().some((text) => text.includes("已退出当前账号")), { timeout: 5_000 });
-
-  await app.press("id:toast-undo");
-  await app.waitUntil(() => app.shows("id:photo-grid"), { timeout: 15_000 });
-  expect(app.shows("id:password-input")).toBe(false);
+  expect(app.shows("id:toast-undo")).toBe(false);
+  expect(app.texts().some((text) => text.includes("已退出当前账号"))).toBe(false);
 });
