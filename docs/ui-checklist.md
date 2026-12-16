@@ -23,7 +23,7 @@ Narrow 是窗口最小大小 960×640 pt（1920×1280 px，工具栏自动切到
 | 屏幕 | 状态 | Normal 1280×860 | Narrow 960×640 |
 | --- | --- | --- | --- |
 | 启动 | 读取配置：骨架屏 + 「连接 NAS…」 | - [ ] manual（启动瞬间，窗口接上前已过去） | - [ ] manual（启动瞬间，窗口接上前已过去） |
-| 启动 | 配置损坏：启动失败页（重试 / 改地址） | - [x] `screenshots/46-startup-error.png` | - [x] `screenshots/46-startup-error-narrow.png` |
+| 启动 | 配置损坏：启动失败页（填写地址） | - [x] `screenshots/46-startup-error.png` | - [x] `screenshots/46-startup-error-narrow.png` |
 | 首启表单 | 默认（空字段） | - [x] `screenshots/08-setup.png` | - [x] `screenshots/08-setup-narrow.png` |
 | 首启表单 | 地址校验失败 | - [x] `screenshots/09-setup-error.png` | - [x] `screenshots/09-setup-error-narrow.png` |
 | 首启表单 | 保存中（按钮禁用） | - [ ] manual（本地保存 <100 ms，拍不到稳定帧） | - [ ] manual（本地保存 <100 ms，拍不到稳定帧） |
@@ -92,7 +92,7 @@ Narrow 是窗口最小大小 960×640 pt（1920×1280 px，工具栏自动切到
 | 相册详情 | 载入中（相册卡片显示「正在读…」） | - [x] `screenshots/71-album-loading.png` | - [x] `screenshots/71-album-loading-narrow.png` |
 | 相册详情 | 空相册 | - [x] `screenshots/64-album-empty.png` | - [x] `screenshots/64-album-empty-narrow.png` |
 | 相册详情 | 读取失败 | - [x] `screenshots/65-album-error.png` | - [x] `screenshots/65-album-error-narrow.png` |
-| 相册详情 | 输入通行短语 / 密码不对 | - [x] `screenshots/66-album-passphrase.png`<br>`screenshots/67-album-passphrase-wrong.png` | - [x] `screenshots/66-album-passphrase-narrow.png`<br>`screenshots/67-album-passphrase-wrong-narrow.png` |
+| 相册详情 | 输入通行短语 / 口令不对 | - [x] `screenshots/66-album-passphrase.png`<br>`screenshots/67-album-passphrase-wrong.png` | - [x] `screenshots/66-album-passphrase-narrow.png`<br>`screenshots/67-album-passphrase-wrong-narrow.png` |
 | 相册详情 | 排序菜单 | - [x] `screenshots/38-album-sort-menu.png` | - [x] `screenshots/38-album-sort-menu-narrow.png` |
 
 ## 灯箱（大图）
@@ -115,7 +115,7 @@ Narrow 是窗口最小大小 960×640 pt（1920×1280 px，工具栏自动切到
 | 命令面板 | 打开（命令列表 + 月份命令） | - [x] `screenshots/26-command-palette.png` | - [x] `screenshots/26-command-palette-narrow.png` |
 | 命令面板 | 无匹配命令 | - [x] `screenshots/27-command-empty.png` | - [x] `screenshots/27-command-empty-narrow.png` |
 | 快捷键 | 帮助面板（全部快捷键） | - [x] `screenshots/28-help.png` | - [x] `screenshots/28-help-narrow.png` |
-| 设置 | 设置面板（缓存 / 每页 / 路径 / 账号） | - [x] `screenshots/29-settings.png` | - [x] `screenshots/29-settings-narrow.png` |
+| 设置 | 设置面板（缓存 / 账号） | - [x] `screenshots/29-settings.png` | - [x] `screenshots/29-settings-narrow.png` |
 | 提示条 | 清空筛选后可撤销 | - [x] `screenshots/30-toast-undo.png` | - [x] `screenshots/30-toast-undo-narrow.png` |
 | 提示条 | 清空缓存后（可撤销） | - [x] `screenshots/75-toast-cache.png` | - [x] `screenshots/75-toast-cache-narrow.png` |
 

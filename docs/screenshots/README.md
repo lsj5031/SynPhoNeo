@@ -31,6 +31,13 @@ differ from the set above; the other 49 screens do not use the changed parts. Th
 pictures (56, 61, 70, 71, 72) now hold the fixture response until the picture is taken,
 so the loading state stays on screen instead of racing a four-second delay.
 
+The full set was shot again after the fourth-round fresh-eyes review (2026-12): all 73
+flows passed in one batch run (1375 s), all 146 files were rewritten with unique hashes,
+and 115 pictures differ from the set above; the other 31 files do not use the changed
+parts. The harness now restarts the real-library window after every live flow and waits
+for its port to close; `jumpTo`, `pathGo` and the command-palette opening retry if a press
+arrives during a transition.
+
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
 Most states are shot on the real library. States that library cannot show (empty
