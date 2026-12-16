@@ -1,10 +1,11 @@
 // The app's one text field: `nsh/base`'s Input with the theme's field look, so every
 // address, account, password, search and month box is the same visible box. A field
 // at rest has the edge colour (3:1 on the page), the card fill, and the app's one thin
-// focus ring when it takes the keyboard. `plain` is for a field that sits inside a
-// framed control of its own (the search field, whose frame draws the ring); `noRing`
-// is for one whose ring is drawn outside it (the month box). Both suppress the native
-// browser outline so no field draws a second, heavier ring.
+// focus ring when it takes the keyboard. On focus the field border turns transparent,
+// so only the 2 pt ring shows and the field never reads as two boxes. `plain` is for a
+// field that sits inside a framed control of its own (the search field, whose frame
+// draws the ring); `noRing` is for one whose ring is drawn outside it (the month box).
+// Both suppress the native browser outline so no field draws a second, heavier ring.
 //
 // `split` keeps the rest of the props reactive: the value, placeholder and handlers
 // pass through as live bindings, so a controlled field follows its signal.
@@ -42,7 +43,7 @@ export function Input(props: AppInputProps): JSX.Element {
           paddingHorizontal: 8,
           borderRadius: shape.control,
           borderWidth: 1,
-          borderColor: props.invalid === true ? colors.destructive : focused() ? colors.ring : colors.edge,
+          borderColor: focused() ? "transparent" : props.invalid === true ? colors.destructive : colors.edge,
           backgroundColor: colors.card,
           color: colors.foreground,
           placeholderColor: colors.mutedForeground,

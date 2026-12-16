@@ -152,7 +152,7 @@ export class CertificateError extends UnreachableError {
  */
 function unreachableCopy(detail: string): string {
   console.error(`[net] ${detail}`);
-  return "连不上这台 NAS。检查地址与端口，或确认 NAS 已经开机。";
+  return "连不上这台 NAS。检查地址、端口，确认已开机。";
 }
 
 /** A NAS Auth error (400–407 class), carrying the gateway's status and copy. */

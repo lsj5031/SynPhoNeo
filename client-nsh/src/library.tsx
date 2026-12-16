@@ -1,5 +1,5 @@
 // The timeline: month sections over the whole library, a sticky month header, the
-// year axis on the right, and a virtualised list that only builds the rows near the
+// year axis on the left, and a virtualised list that only builds the rows near the
 // viewport. Layout math lives in timeline.ts; this file is the view and paging.
 
 import {
@@ -122,6 +122,7 @@ import {
   contentHeight as contentHeightOf,
   firstPhotoRowOfSection,
   flatSection,
+  GRID_GUTTER,
   headerRowOfSection,
   monthSections,
   rowAtOffset,
@@ -156,10 +157,14 @@ const MAX_ZOOM = 5;
 const VIEWER_CONTROL = 32;
 const VIEWER_SURFACE = "rgba(255, 255, 255, 0.14)";
 const VIEWER_BORDER = "rgba(255, 255, 255, 0.22)";
-/** The grid's own gutter left and right of the tiles; the right one holds the scrollbar. */
-const GRID_LEFT = AXIS_WIDTH;
+/** The grid's own gutter left and right of the tiles; the right one holds the scrollbar.
+    The year axis is a sibling on the left, so the tiles start at its edge with no extra inset. */
+const GRID_LEFT = 0;
 const SCROLLBAR_GUTTER = 16;
 const GRID_RIGHT = SCROLLBAR_GUTTER;
+/** One height, one text size and one corner for every control in the toolbar row. */
+const TOOLBAR_CONTROL_HEIGHT = 32;
+const TOOLBAR_CONTROL_STYLE = { minHeight: TOOLBAR_CONTROL_HEIGHT, height: TOOLBAR_CONTROL_HEIGHT, borderRadius: shape.control };
 
 /** The first match of the path search in a label, so the list shows why a row matched. */
 function highlightParts(text: string, query: string): Array<{ text: string; match: boolean }> {
@@ -269,9 +274,8 @@ function Tile(props: {
           <Glyph icon={X} tone="muted" />
         </View>
       </If>
-      {/* The keyboard's photo sits on a photograph: one ring cannot stay visible on a
-          white beach and a dark forest, so it is drawn twice — white outside, a dark
-          edge inside — and the pair reads on any picture. */}
+      {/* The keyboard's photo wears the app's one focus ring, so the chosen tile and
+          every other keyboard focus share one mark. */}
       <If when={props.selected === true}>
         <View
           testID="tile-focus-ring"
@@ -282,19 +286,7 @@ function Tile(props: {
             top: 0,
             bottom: 0,
             borderWidth: 2,
-            borderColor: colors.onMedia,
-            borderRadius: shape.control,
-          }}
-        />
-        <View
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: 0,
-            bottom: 0,
-            borderWidth: 1,
-            borderColor: colors.scrim,
+            borderColor: colors.ring,
             borderRadius: shape.control,
           }}
         />
@@ -607,9 +599,9 @@ export function Library(props: {
   const pageSize = computed(() => props.client().pageSize);
   const gridInner = computed(() => Math.max(1, gridWidth() - GRID_LEFT - GRID_RIGHT));
   const columns = computed(() =>
-    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((gridInner() + GAP) / (DENSITY_TILE[density()] + GAP)))),
+    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((gridInner() + GRID_GUTTER) / (DENSITY_TILE[density()] + GRID_GUTTER)))),
   );
-  const tileSize = computed(() => Math.max(1, Math.floor((gridInner() - (columns() - 1) * GAP) / columns())));
+  const tileSize = computed(() => Math.max(1, Math.floor((gridInner() - (columns() - 1) * GRID_GUTTER) / columns())));
   /** Zero photos or a load in flight: the tools that act on the list have nothing to act on. */
   const toolbarIdle = computed(() => loading() || total() === 0);
   const spans = computed(() => yearSpans(sections(), rows()));
@@ -629,9 +621,9 @@ export function Library(props: {
    */
   const albumWidth = computed(() => Math.max(240, gridWidth()));
   const albumColumns = computed(() =>
-    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT) + GAP) / (DENSITY_TILE[density()] + GAP)))),
+    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT) + GRID_GUTTER) / (DENSITY_TILE[density()] + GRID_GUTTER)))),
   );
-  const albumTile = computed(() => Math.max(1, Math.floor((Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT) - (albumColumns() - 1) * GAP) / albumColumns())));
+  const albumTile = computed(() => Math.max(1, Math.floor((Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT) - (albumColumns() - 1) * GRID_GUTTER) / albumColumns())));
   /**
    * The album's rows are built in one effect, like the timeline's: a new column count
    * or a new page gives a fresh array, and every row is drawn from that same array.
@@ -659,7 +651,7 @@ export function Library(props: {
     const first = Math.max(0, Math.min(windowStart(), all.length - 1));
     const top = begins[first] ?? 0;
     const viewport = viewHeight() > 0 ? viewHeight() : tileSize() * 5;
-    const bottom = top + viewport + OVERSCAN_ROWS * (tileSize() + GAP);
+    const bottom = top + viewport + OVERSCAN_ROWS * (tileSize() + GRID_GUTTER);
     const last = Math.min(all.length - 1, rowAtOffset(begins, bottom));
     const out: Array<{ row: TimelineRow; index: number }> = [];
     for (let index = first; index <= last; index++) {
@@ -819,6 +811,8 @@ export function Library(props: {
     toggle?: boolean;
     /** Keep the list open after this row runs (a disclosure, not a place). */
     keepOpen?: boolean;
+    /** This row is where the user is now. */
+    current?: boolean;
     run: () => void;
   }
 
@@ -833,6 +827,7 @@ export function Library(props: {
         label: "全部照片",
         group: "",
         depth: 0,
+        current: place().kind === "timeline",
         run: () => showTimeline(),
       });
     }
@@ -842,6 +837,7 @@ export function Library(props: {
         label: "全部相册",
         group: "",
         depth: 0,
+        current: albumChooser(),
         run: () => showAlbums(),
       });
     }
@@ -852,6 +848,7 @@ export function Library(props: {
         label: album.name,
         group: "相册",
         depth: 1,
+        current: place().kind === "albums" && albumOpen() === album.id,
         run: () => void openAlbumAt(album.id),
       });
     }
@@ -876,6 +873,10 @@ export function Library(props: {
         note: notes.get(row.node.id),
         group: "文件夹",
         depth: row.depth + 1,
+        current: (() => {
+          const now = place();
+          return now.kind === "folder" && now.id === row.node.id;
+        })(),
         run: () => selectFolder(row.node),
       });
     }
@@ -897,9 +898,9 @@ export function Library(props: {
     let height = 2;
     let previous = "";
     for (const entry of pathEntries()) {
-      if (entry.group !== "" && entry.group !== previous) height += 22;
+      if (entry.group !== "" && entry.group !== previous) height += 24;
       previous = entry.group;
-      height += 31;
+      height += 32;
     }
     const room = Math.max(140, windowSize().height - 180);
     return Math.min(height, room);
@@ -1190,7 +1191,7 @@ export function Library(props: {
   });
 
   function rowHeight(row: TimelineRow): number {
-    return row.kind === "header" ? HEADER_HEIGHT : tileSize();
+    return row.kind === "header" ? HEADER_HEIGHT : tileSize() + GRID_GUTTER;
   }
 
   function pageOf(index: number): number {
@@ -1313,7 +1314,7 @@ export function Library(props: {
     }
 
     // Two screenfuls ahead, too: a fast fling should not show placeholders for long.
-    const perRow = tileSize() + 8;
+    const perRow = tileSize() + GRID_GUTTER;
     const ahead = Math.ceil(event.size.height / perRow) * 2;
     touchRow(Math.min(all.length - 1, row + ahead), false);
   }
@@ -1372,7 +1373,7 @@ export function Library(props: {
 
   /** How many rows a PageUp/PageDown crosses. */
   function rowsPerScreen(): number {
-    return Math.max(1, Math.floor((viewHeight() > 0 ? viewHeight() : 700) / (tileSize() + GAP)));
+    return Math.max(1, Math.floor((viewHeight() > 0 ? viewHeight() : 700) / (tileSize() + GRID_GUTTER)));
   }
 
   /** A jump that was issued before the load it needs had finished. */
@@ -1807,6 +1808,8 @@ export function Library(props: {
   const viewerSpinner = computed(() => !viewerIsVideo() && viewerSrc() === "" && viewerNotice() === "");
   /** The photo is not on screen yet, or failed: zoom and information have nothing to act on. */
   const viewerControlsOff = computed(() => viewerSpinner() || viewerNotice() !== "" || viewerSrc() === "");
+  /** 打开原图 waits until the sharp picture is here; the quick thumbnail standing in is not the image yet. */
+  const openOriginalOff = computed(() => viewerControlsOff() || (!viewerIsVideo() && viewerSharp() === false));
 
   /**
    * A tile's source: from the cache when the service has it, else the NAS URL
@@ -1934,6 +1937,10 @@ export function Library(props: {
     selected.set(-1);
     scrollY.set(0);
     sticky.set("");
+    // A drag preview belongs to the axis the pointer was on: a new place starts
+    // without one, so an old month never hangs over the grid beside the new one.
+    axisPreview.set("");
+    dragSection = undefined;
     scrollRef?.scrollTo({ y: 0, animated: false });
   }
 
@@ -1975,6 +1982,8 @@ export function Library(props: {
       topPhotoCache = 0;
     }
     sticky.set("");
+    axisPreview.set("");
+    dragSection = undefined;
     layoutScroll = 0;
     windowStart.set(0);
     scrollRef?.scrollTo({ y: 0, animated: false });
@@ -3011,7 +3020,7 @@ export function Library(props: {
       more =
         page.length > 0 &&
         albumPhotos().length < albumTotal() &&
-        rowsNow * (albumTile() + GAP) + HEADER_HEIGHT < (albumViewHeight() > 0 ? albumViewHeight() : 600);
+        rowsNow * (albumTile() + GRID_GUTTER) + HEADER_HEIGHT < (albumViewHeight() > 0 ? albumViewHeight() : 600);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
@@ -3134,7 +3143,7 @@ export function Library(props: {
     // A couple of rows before the end: the next page is already on its way when the
     // last row comes into view.
     const viewport = albumViewHeight() > 0 ? albumViewHeight() : 600;
-    const nearEnd = event.offset.y + viewport >= albumContent() - (albumTile() + GAP) * 2;
+    const nearEnd = event.offset.y + viewport >= albumContent() - (albumTile() + GRID_GUTTER) * 2;
     if (albumPhotos().length < albumTotal() && nearEnd) {
       void loadAlbumPhotos(albumPhotos().length);
     }
@@ -3152,9 +3161,6 @@ export function Library(props: {
     if (albumPhotos().length > 0 || albumPhotosError() !== "") return true;
     return !albumPhotosBusy();
   });
-  /** The header and list stay in place while an album's photos are on the wire. */
-  const albumsHeader = computed(() => albumOpen() === null || !albumDetailReady());
-
   // Coming back to the list is a placement, not an arrival: the list has been mounted
   // all along (so its scroll and its cards are where they were) and a page, list or
   // grid that is drawn over a page of the same colour cannot fade in — the take showed
@@ -3557,9 +3563,14 @@ export function Library(props: {
             {/* In the album list the breadcrumb is the back arrow: the list itself is
                 the place, and its chevron opened the same list it came from. */}
             <If when={albumChooser()}>
-              <Text class="text-foreground" style={type("body", { fontWeight: 600, paddingHorizontal: 4, paddingVertical: 4 })}>
-                相册
-              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, height: TOOLBAR_CONTROL_HEIGHT }}>
+                <Text class="text-foreground" style={type("body", { fontWeight: 600, paddingHorizontal: 4 })}>
+                  相册
+                </Text>
+                <Text testID="albums-count" class="text-muted-foreground" style={type("muted")}>
+                  {`${formatCount(albums().length)} 个`}
+                </Text>
+              </View>
             </If>
             <If when={!albumChooser()}>
             {/* A name too long for the room is cut in the middle, and the whole path
@@ -3579,7 +3590,7 @@ export function Library(props: {
                 testID="path-current"
                 label={pathText()}
                 onPress={() => togglePath()}
-                style={{ flexShrink: 1, minWidth: 0, paddingHorizontal: 4, paddingVertical: 4 }}
+                style={{ flexShrink: 1, minWidth: 0, minHeight: TOOLBAR_CONTROL_HEIGHT, justifyContent: "center", paddingHorizontal: 4 }}
               >
                 <Text
                   class="text-foreground"
@@ -3648,13 +3659,15 @@ export function Library(props: {
                   {pathEntries().map((entry, index) => {
                     const previousGroup = pathEntries()[index - 1]?.group ?? "";
                     const heading = entry.group !== "" && entry.group !== previousGroup ? entry.group : "";
+                    const here = entry.current === true;
+                    const picked = index === pathIndex();
                     return (
                     <View>
                       {heading === "" ? undefined : (
                         <Text
                           testID={`path-group-${heading}`}
                           class="text-muted-foreground"
-                          style={type("muted", { fontWeight: 600, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 2 })}
+                          style={type("muted", { fontSize: 11, fontWeight: 700, letterSpacing: 1, paddingHorizontal: 8, paddingTop: 8, paddingBottom: 4 })}
                         >
                           {heading}
                         </Text>
@@ -3677,16 +3690,17 @@ export function Library(props: {
                         <Pressable
                           testID={`path-${entry.key}`}
                           label={entry.label}
-                          selected={index === pathIndex()}
-                          base={index === pathIndex() ? colors.muted : undefined}
+                          selected={here || picked}
+                          base={here ? alpha(colors.primary, 0.12) : picked ? colors.muted : undefined}
                           onPress={() => runPath(index)}
                           style={{
                             flex: 1,
                             flexDirection: "row",
                             alignItems: "center",
                             gap: 6,
+                            height: 32,
                             paddingLeft: 6 + entry.depth * 12,
-                            paddingVertical: 5,
+                            paddingRight: 8,
                             borderRadius: shape.control,
                           }}
                         >
@@ -3694,7 +3708,7 @@ export function Library(props: {
                             {highlightParts(entry.label, pathQuery()).map((part) => (
                               <Text
                                 class="text-foreground"
-                                style={type("body", part.match ? { fontWeight: 700, backgroundColor: colors.muted } : undefined)}
+                                style={type("body", here ? { fontWeight: 600 } : part.match ? { fontWeight: 700, backgroundColor: colors.muted } : undefined)}
                               >
                                 {part.text}
                               </Text>
@@ -3703,6 +3717,12 @@ export function Library(props: {
                           <If when={(entry.note ?? "") !== ""}>
                             <Text testID={`path-${entry.key}-note`} class="text-muted-foreground" style={type("muted")}>
                               {entry.note}
+                            </Text>
+                          </If>
+                          <View style={{ flex: 1 }} />
+                          <If when={here}>
+                            <Text testID={`path-${entry.key}-current`} style={type("muted", { color: colors.primary, fontWeight: 700 })}>
+                              ✓
                             </Text>
                           </If>
                         </Pressable>
@@ -3759,13 +3779,15 @@ export function Library(props: {
             // The path gives up its width first: a search box too narrow to read is no
             // search box at all.
             minWidth: tight() ? 100 : 132,
+            height: TOOLBAR_CONTROL_HEIGHT,
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
             paddingHorizontal: 6,
             borderRadius: shape.control,
             borderWidth: 1,
-            borderColor: searchFocused() ? colors.ring : colors.edge,
+            borderColor: searchFocused() ? "transparent" : colors.edge,
+            backgroundColor: colors.card,
             ...(searchFocused() ? focusLook(colors.ring) : {}),
           }}
           >
@@ -3800,21 +3822,16 @@ export function Library(props: {
         {/* One entry for the narrowing choices the filter row used to hold. An album's
             list takes no filter on this DSM (docs/api-probe.md §15). */}
         <If when={place().kind !== "albums"}>
-        <View style={{ position: "relative" }}>
+        <View style={{ position: "relative", flexShrink: 0 }}>
           <Button
             testID="filter-open"
-            size="sm"
             variant="secondary"
             disabled={toolbarIdle()}
-            selected={
-              filter().cameraId !== undefined ||
-              filter().lensId !== undefined ||
-              filter().itemType !== undefined ||
-              filter().tagIds.length > 0
-            }
+            selected={chips().length > 0}
+            style={TOOLBAR_CONTROL_STYLE}
             onPress={() => filterMenuOpen.update((open) => !open)}
           >
-            筛选
+            {chips().length > 0 ? `筛选 ${chips().length}` : "筛选"}
           </Button>
           <If when={filterMenuOpen()}>
             <View
@@ -3843,17 +3860,19 @@ export function Library(props: {
                 <Pressable
                   testID={row.id}
                   label={row.label}
+                  selected={row.active}
+                  base={row.active ? alpha(colors.primary, 0.12) : undefined}
                   onPress={() => {
                     filterMenuOpen.set(false);
                     row.open();
                   }}
                   style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 7, borderRadius: shape.control }}
                 >
-                  <Text class="text-foreground" style={type("body", { flex: 1 })}>
+                  <Text class="text-foreground" style={type("body", { flex: 1, fontWeight: row.active ? 600 : 400 })}>
                     {row.label}
                   </Text>
                   <If when={row.active}>
-                    <Text class="text-muted-foreground" style={type("muted")}>
+                    <Text style={type("muted", { color: colors.primary, fontWeight: 700 })}>
                       ✓
                     </Text>
                   </If>
@@ -3871,15 +3890,15 @@ export function Library(props: {
             {chips().map((chip) => (
               <Button
                 testID={chip.key === "folder" ? "folder-chip" : `chip-${chip.key}`}
-                size="sm"
                 variant="secondary"
+                style={TOOLBAR_CONTROL_STYLE}
                 onPress={chip.clear}
               >
                 {chip.label} ×
               </Button>
             ))}
             <If when={showClear()}>
-              <Button testID="filter-clear" size="sm" variant="secondary" onPress={clearFilter}>
+              <Button testID="filter-clear" variant="secondary" style={TOOLBAR_CONTROL_STYLE} onPress={clearFilter}>
                 清空所有条件
               </Button>
             </If>
@@ -3950,6 +3969,7 @@ export function Library(props: {
               // secondary label (`faint` was 3.5:1 on the dark bar: too dim to read).
               style={{
                 width: 116,
+                height: TOOLBAR_CONTROL_HEIGHT,
                 fontFamily: FONT_SANS,
                 fontSize: 13,
                 color: colors.mutedForeground,
@@ -4020,6 +4040,7 @@ export function Library(props: {
         <View
           testID="density-control"
           style={{
+            height: TOOLBAR_CONTROL_HEIGHT,
             flexDirection: "row",
             alignItems: "center",
             gap: 2,
@@ -4046,7 +4067,7 @@ export function Library(props: {
               accessibilityState={{ selected: density() === entry.key }}
               style={{
                 width: 40,
-                height: 24,
+                height: 26,
                 alignItems: "center",
                 justifyContent: "center",
                 borderRadius: shape.control,
@@ -4072,8 +4093,21 @@ export function Library(props: {
         {/* The account and tool buttons sit at the right edge at every width, so
             every menu they open anchors to the same right edge. */}
         <View style={{ flex: 1 }} />
+        <If when={albumChooser()}>
+          <Button
+            testID="albums-refresh"
+            busy={albumsLoading()}
+            style={TOOLBAR_CONTROL_STYLE}
+            onPress={() => {
+              albumsLoaded.set(false);
+              void loadAlbums();
+            }}
+          >
+            刷新
+          </Button>
+        </If>
         <If when={props.onSwitchAccount !== undefined && !tight()}>
-          <Button testID="switch-account" size="sm" variant="outline" onPress={() => props.onSwitchAccount?.()}>
+          <Button testID="switch-account" variant="outline" style={TOOLBAR_CONTROL_STYLE} onPress={() => props.onSwitchAccount?.()}>
             {compact() ? "账号" : "切换账号"}
           </Button>
         </If>
@@ -4219,21 +4253,24 @@ export function Library(props: {
         />
       </If>
 
-      {/* The panels hang under the connection line, over the grid: opening one moves
-          nothing under the pointer (rule 3). The row they used to sit under is gone. */}
+      {/* The panels take their own height above the grid: opening one pushes the grid
+          down whole, so no tile row is sliced by the panel's bottom edge. */}
       <View style={{ position: "relative", zIndex: 30 }}>
-      {/* Absolute, so opening a panel moves nothing (rule 3): it hangs under the bar
-          and covers the top of the grid instead of pushing it. It carries no border: with
-          no panel open it has no size, and a border would still draw a 1 px line. */}
-      <View
-        style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 40 }}
-        class="bg-background"
-      >
+      <View class="bg-background">
       <If when={panel() === "camera" || panel() === "lens" || panel() === "type"}>
         <View
           testID={`${panel()}-panel`}
-          class="border-b border-border"
-          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6, ...floatingShadow() }}
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 8,
+            paddingHorizontal: PAD,
+            paddingVertical: 8,
+            borderBottomWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.background,
+            ...floatingShadow(),
+          }}
         >
           <View
             testID={`${panel()}-panel-header`}
@@ -4242,7 +4279,6 @@ export function Library(props: {
             <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
               {panel() === "camera" ? "相机" : panel() === "lens" ? "镜头" : "类型"}
             </Text>
-            <View style={{ flex: 1 }} />
             <Button testID="facet-close" size="sm" variant="outline" onPress={() => panel.set("none")}>
               收起
             </Button>
@@ -4388,8 +4424,17 @@ export function Library(props: {
       <If when={panel() === "tags"}>
         <View
           testID="tag-panel"
-          class="border-b border-border"
-          style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6 }}
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 8,
+            paddingHorizontal: PAD,
+            paddingVertical: 8,
+            borderBottomWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.background,
+            ...floatingShadow(),
+          }}
         >
           {tags().map((tag) => (
             <Button
@@ -4562,6 +4607,54 @@ export function Library(props: {
             </Scroll>
           </View>
 
+        {/* One rail on the left for every grid: the years when the order has them,
+            otherwise the same 56 pt place so the grid starts at the same edge. */}
+        <If when={place().kind === "albums" && albumOpen() !== null && byDate(openAlbumSort())}>
+          <YearAxis
+            testID="album-axis"
+            yearTestID={(year) => `album-axis-${year}`}
+            spans={albumSpans()}
+            current={albumCurrentYear()}
+            preview={albumAxisPreview()}
+            active={axisActive()}
+            revealed={axisPointer()}
+            onPreview={(ratio) => previewAlbumRatio(ratio)}
+            onRelease={(moved) => {
+              albumAxisPreview.set("");
+              if (moved) commitAlbumAxis();
+            }}
+            onPick={(year) => jumpAlbumToYear(year)}
+          />
+        </If>
+
+        <If when={!keywordMode() && place().kind !== "albums" && byDate(librarySort())}>
+          <YearAxis
+            testID="timeline-axis"
+            yearTestID={(year) => `axis-${year}`}
+            spans={spans()}
+            current={currentYear()}
+            preview={axisPreview()}
+            active={axisActive()}
+            revealed={timelinePointer()}
+            onPreview={(ratio) => previewRatio(ratio)}
+            onRelease={(moved) => {
+              // A drag jumps down the axis; a press that did not move is the year's own.
+              axisPreview.set("");
+              if (moved) commitAxis();
+            }}
+            onPick={(year) => setYearRange(year)}
+          />
+        </If>
+
+        <If
+          when={
+            !(place().kind === "albums" && albumOpen() !== null && byDate(openAlbumSort())) &&
+            !(!keywordMode() && place().kind !== "albums" && byDate(librarySort()))
+          }
+        >
+          <View style={{ width: AXIS_WIDTH, flexShrink: 0 }} />
+        </If>
+
         <View
           style={{ flex: 1 }}
           onLayout={(event) => {
@@ -4572,43 +4665,8 @@ export function Library(props: {
           {/* Both middles stay mounted, so a switch keeps each one's scroll (rule 3). */}
           <View style={{ flex: 1, flexDirection: "column", position: "relative", display: place().kind === "albums" ? "flex" : "none" }}>
           <If when={place().kind === "albums"}>
-            {/* The albums page has the timeline's inset, a title, the count and a
-                working primary action. Controls that empty on this page are hidden. */}
-            <If when={albumsHeader()}>
-              <View
-                testID="albums-header"
-                style={{
-                  width: "100%",
-                  height: 52,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                  paddingLeft: GRID_LEFT,
-                  paddingRight: GRID_RIGHT,
-                  borderBottomWidth: 1,
-                  borderColor: colors.border,
-                }}
-              >
-                <Text class="text-foreground" style={type("title")}>
-                  相册
-                </Text>
-                <Text testID="albums-count" class="text-muted-foreground" style={type("muted")}>
-                  {`${formatCount(albums().length)} 个`}
-                </Text>
-                <View style={{ flex: 1 }} />
-                <Button
-                  testID="albums-refresh"
-                  size="sm"
-                  busy={albumsLoading()}
-                  onPress={() => {
-                    albumsLoaded.set(false);
-                    void loadAlbums();
-                  }}
-                >
-                  刷新
-                </Button>
-              </View>
-            </If>
+            {/* One header: the toolbar already names the album list with its count
+                and 刷新, so the list starts directly under the bar. */}
             <If when={albumError() !== ""}>
               <Notice
                 testID="album-error"
@@ -4625,7 +4683,7 @@ export function Library(props: {
                 }}
                 style={{
                   position: "absolute",
-                  top: albumsHeader() ? 52 : 0,
+                  top: 0,
                   left: 0,
                   right: 0,
                   bottom: 0,
@@ -4726,7 +4784,7 @@ export function Library(props: {
                 </View>
               </Scroll>
               <If when={albumsLoading() && albums().length === 0}>
-                <Loading testID="album-loading" text="正在读相册…" style={{ top: albumsHeader() ? 52 : 0 }} />
+                <Loading testID="album-loading" text="正在读相册…" />
               </If>
               <If when={!albumsLoading() && albums().length === 0 && albumError() === ""}>
                 <Notice
@@ -4742,7 +4800,7 @@ export function Library(props: {
                   }}
                   style={{
                     position: "absolute",
-                    top: albumsHeader() ? 52 : 0,
+                    top: 0,
                     left: 0,
                     right: 0,
                     bottom: 0,
@@ -4943,11 +5001,12 @@ export function Library(props: {
                           <View
                             style={{
                               flexDirection: "row",
-                              gap: GAP,
+                              alignItems: "flex-start",
+                              gap: GRID_GUTTER,
                               width: "100%",
                               paddingLeft: GRID_LEFT,
                               paddingRight: GRID_RIGHT,
-                              height: albumTile(),
+                              height: albumTile() + GRID_GUTTER,
                             }}
                           >
                             {cells}
@@ -5030,9 +5089,9 @@ export function Library(props: {
                   载入中…
                 </Text>
               </View>
-              <View style={{ paddingLeft: GRID_LEFT, paddingRight: GRID_RIGHT, gap: GAP }}>
-                {Array.from({ length: Math.max(3, Math.ceil((windowSize().height - toolbarHeight()) / (tileSize() + GAP)) + 1) }).map(() => (
-                  <View style={{ flexDirection: "row", gap: GAP, height: tileSize() }}>
+              <View style={{ paddingLeft: GRID_LEFT, paddingRight: GRID_RIGHT }}>
+                {Array.from({ length: Math.max(3, Math.ceil((windowSize().height - toolbarHeight()) / (tileSize() + GRID_GUTTER)) + 1) }).map(() => (
+                  <View style={{ flexDirection: "row", alignItems: "flex-start", gap: GRID_GUTTER, height: tileSize() + GRID_GUTTER }}>
                     {Array.from({ length: columns() }).map(() => (
                       <Skeleton style={{ width: tileSize(), height: tileSize(), flexShrink: 0 }} />
                     ))}
@@ -5101,11 +5160,12 @@ export function Library(props: {
                   <View
                     style={{
                       flexDirection: "row",
-                      gap: GAP,
+                      alignItems: "flex-start",
+                      gap: GRID_GUTTER,
                       width: "100%",
                       paddingLeft: GRID_LEFT,
                       paddingRight: GRID_RIGHT,
-                      height: tileSize(),
+                      height: tileSize() + GRID_GUTTER,
                     }}
                   >
                     {cells}
@@ -5157,46 +5217,6 @@ export function Library(props: {
           </View>
         </View>
 
-        {/* One axis, two places: the years of an album's own list, or the library's. */}
-        <If when={place().kind === "albums" && albumOpen() !== null && byDate(openAlbumSort())}>
-          <YearAxis
-            testID="album-axis"
-            yearTestID={(year) => `album-axis-${year}`}
-            spans={albumSpans()}
-            current={albumCurrentYear()}
-            preview={albumAxisPreview()}
-            active={axisActive()}
-            revealed={axisPointer()}
-            onPreview={(ratio) => previewAlbumRatio(ratio)}
-            onRelease={(moved) => {
-              albumAxisPreview.set("");
-              if (moved) commitAlbumAxis();
-            }}
-            onPick={(year) => jumpAlbumToYear(year)}
-          />
-        </If>
-
-        <If when={!keywordMode() && place().kind !== "albums" && byDate(librarySort())}>
-          <YearAxis
-            testID="timeline-axis"
-            yearTestID={(year) => `axis-${year}`}
-            spans={spans()}
-            current={currentYear()}
-            preview={axisPreview()}
-            active={axisActive()}
-            revealed={timelinePointer()}
-            onPreview={(ratio) => previewRatio(ratio)}
-            onRelease={(moved) => {
-              // A drag jumps down the axis; a press that did not move is the year's own.
-              axisPreview.set("");
-              if (moved) commitAxis();
-            }}
-            onPick={(year) => setYearRange(year)}
-          />
-        </If>
-        <If when={keywordMode() && place().kind !== "albums"}>
-          <View style={{ width: AXIS_WIDTH, flexShrink: 0 }} />
-        </If>
       </View>
 
       <If when={props.reloginFailed?.() === true}>
@@ -5355,9 +5375,17 @@ export function Library(props: {
                   <If when={viewerSharp() === false && viewerSrc() !== "" && viewerNotice() === ""}>
                     <View
                       testID="viewer-sharpening"
-                      style={{ position: "absolute", alignItems: "center", justifyContent: "center" }}
+                      style={{
+                        position: "absolute",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        width: 48,
+                        height: 48,
+                        borderRadius: shape.full,
+                        backgroundColor: "rgba(0, 0, 0, 0.55)",
+                      }}
                     >
-                      <Spinner size="default" tint={colors.onMedia} />
+                      <Spinner diameter={24} tint={colors.onMedia} />
                     </View>
                   </If>
                 </View>
@@ -5466,101 +5494,79 @@ export function Library(props: {
             </View>
           </If>
 
-          {/* The chrome sits on its own dark ground so it reads on snow and on a dark
-              frame alike. */}
+          {/* One bottom bar: arrows, the zoom group and the photo actions share one row. */}
           <View style={{ backgroundColor: "rgba(0, 0, 0, 0.68)", zIndex: 2 }}>
-            {/* The EXIF and the path are behind 信息 (rule 2); the way to the original
-                file is always one press away. With no picture to describe there is no
-                info bar at all, only the error notice's 打开原图. */}
-            <If when={viewerNotice() === ""}>
-              <View
-                testID="exif-bar"
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  minHeight: 40,
-                  paddingHorizontal: 20,
-                  paddingVertical: 8,
-                  gap: 12,
-                }}
-              >
-                {/* Always there: a pointer can open the line and close it again. */}
-                <Button
-                  testID="info-toggle"
-                  variant="ghost"
-                  disabled={viewerControlsOff()}
-                  foreground={colors.onMedia}
+            <View
+              testID="viewer-bar"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                minHeight: 52,
+                paddingHorizontal: 20,
+                paddingVertical: 10,
+                gap: 12,
+              }}
+            >
+              <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <IconButton
+                  testID="viewer-prev"
+                  label="上一张"
+                  icon={ChevronLeft}
+                  tone="onMedia"
+                  onPress={() => step(-1)}
                   style={{
-                    height: VIEWER_CONTROL,
-                    borderRadius: 999,
-                    backgroundColor: infoOpen() ? "rgba(255, 255, 255, 0.24)" : VIEWER_SURFACE,
-                    borderWidth: 1,
-                    borderColor: VIEWER_BORDER,
-                  }}
-                  onPress={() => infoOpen.update((open) => !open)}
-                >
-                  信息
-                </Button>
-                <If when={infoOpen()}>
-                  <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1, numberOfLines: 2 })}>
-                    {exifLine(exifFields(), viewerSize())}
-                  </Text>
-                </If>
-                <View style={{ flex: 1 }} />
-                <Button
-                  testID="open-original"
-                  variant="ghost"
-                  disabled={viewerControlsOff()}
-                  foreground={colors.onMedia}
-                  style={{
+                    width: VIEWER_CONTROL,
                     height: VIEWER_CONTROL,
                     borderRadius: 999,
                     backgroundColor: VIEWER_SURFACE,
                     borderWidth: 1,
                     borderColor: VIEWER_BORDER,
                   }}
-                  onPress={() => void openOriginal()}
-                >
-                  打开原图
-                </Button>
+                />
+                <If when={viewerNotice() === ""}>
+                  <Button
+                    testID="info-toggle"
+                    variant="ghost"
+                    disabled={viewerControlsOff()}
+                    foreground={colors.onMedia}
+                    style={{
+                      height: VIEWER_CONTROL,
+                      borderRadius: 999,
+                      backgroundColor: infoOpen() ? "rgba(255, 255, 255, 0.24)" : VIEWER_SURFACE,
+                      borderWidth: 1,
+                      borderColor: VIEWER_BORDER,
+                    }}
+                    onPress={() => infoOpen.update((open) => !open)}
+                  >
+                    信息
+                  </Button>
+                  <If when={infoOpen()}>
+                    <Text
+                      testID="exif-line"
+                      class="text-on-media"
+                      style={type("body", { flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis" })}
+                    >
+                      {exifLine(exifFields(), viewerSize())}
+                    </Text>
+                  </If>
+                  <Button
+                    testID="open-original"
+                    variant="ghost"
+                    disabled={openOriginalOff()}
+                    foreground={colors.onMedia}
+                    style={{
+                      height: VIEWER_CONTROL,
+                      borderRadius: 999,
+                      backgroundColor: VIEWER_SURFACE,
+                      borderWidth: 1,
+                      borderColor: VIEWER_BORDER,
+                    }}
+                    onPress={() => void openOriginal()}
+                  >
+                    打开原图
+                  </Button>
+                </If>
               </View>
-            </If>
-
-            <If when={originalError() !== ""}>
-              <Text
-                testID="original-error"
-                class="text-destructive"
-                style={type("body", { paddingHorizontal: 16 })}
-              >
-                {originalError()}
-              </Text>
-            </If>
-
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                paddingHorizontal: 20,
-                paddingVertical: 10,
-                gap: 14,
-              }}
-            >
-              <IconButton
-                testID="viewer-prev"
-                label="上一张"
-                icon={ChevronLeft}
-                tone="onMedia"
-                onPress={() => step(-1)}
-                style={{
-                  width: VIEWER_CONTROL,
-                  height: VIEWER_CONTROL,
-                  borderRadius: 999,
-                  backgroundColor: VIEWER_SURFACE,
-                  borderWidth: 1,
-                  borderColor: VIEWER_BORDER,
-                }}
-              />
-              <View style={{ flex: 1 }} />
               {/* Zoom is one segmented pill; the arrows only move between photos. */}
               <View
                 testID="zoom-stepper"
@@ -5628,23 +5634,33 @@ export function Library(props: {
                   适应
                 </Button>
               </View>
-              <View style={{ flex: 1 }} />
-              <IconButton
-                testID="viewer-next"
-                label="下一张"
-                icon={ChevronRight}
-                tone="onMedia"
-                onPress={() => step(1)}
-                style={{
-                  width: VIEWER_CONTROL,
-                  height: VIEWER_CONTROL,
-                  borderRadius: 999,
-                  backgroundColor: VIEWER_SURFACE,
-                  borderWidth: 1,
-                  borderColor: VIEWER_BORDER,
-                }}
-              />
+              <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", minWidth: 0 }}>
+                <IconButton
+                  testID="viewer-next"
+                  label="下一张"
+                  icon={ChevronRight}
+                  tone="onMedia"
+                  onPress={() => step(1)}
+                  style={{
+                    width: VIEWER_CONTROL,
+                    height: VIEWER_CONTROL,
+                    borderRadius: 999,
+                    backgroundColor: VIEWER_SURFACE,
+                    borderWidth: 1,
+                    borderColor: VIEWER_BORDER,
+                  }}
+                />
+              </View>
             </View>
+            <If when={originalError() !== ""}>
+              <Text
+                testID="original-error"
+                class="text-destructive"
+                style={type("body", { paddingHorizontal: 20, paddingBottom: 8 })}
+              >
+                {originalError()}
+              </Text>
+            </If>
           </View>
         </View>
       </If>

@@ -99,7 +99,7 @@ export function ShortcutsHelp(props: { onClose: () => void }) {
                     testID={`shortcut-${shortcut.keys}`}
                     style={{ flexDirection: "row", alignItems: "center", gap: 14 }}
                   >
-                    <View style={{ width: 132, flexDirection: "row", alignItems: "center" }}>
+                    <View style={{ width: 150, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end" }}>
                       <KeyCombo keys={shortcut.keys} />
                     </View>
                     <Text class="text-muted-foreground" style={type("body", { flex: 1 })}>

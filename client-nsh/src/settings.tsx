@@ -3,7 +3,7 @@
 // photos, so none of it sits in the toolbar; no row is information without a control.
 
 import { effect, keymap, Text, View } from "nsh";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonVariant } from "@/components/ui/button";
 import { colors, shape } from "@/lib/ui/theme";
 import { IconButton, X } from "./icons";
 import { floatingShadow } from "./feedback";
@@ -14,7 +14,7 @@ function Row(props: {
   testID: string;
   name: string;
   value: string;
-  action: { label: string; testID: string; onPress: () => void };
+  action: { label: string; testID: string; onPress: () => void; variant?: ButtonVariant };
 }) {
   return (
     <View
@@ -22,7 +22,7 @@ function Row(props: {
       style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, borderBottomWidth: 1 }}
       class="border-border"
     >
-      <Text class="text-foreground" style={type("body", { width: 110 })}>
+      <Text class="text-foreground" style={type("body", { width: 88 })}>
         {props.name}
       </Text>
       <Text
@@ -32,7 +32,7 @@ function Row(props: {
       >
         {props.value}
       </Text>
-      <Button testID={props.action.testID} size="sm" variant="secondary" onPress={props.action.onPress}>
+      <Button testID={props.action.testID} variant={props.action.variant ?? "secondary"} onPress={props.action.onPress}>
         {props.action.label}
       </Button>
     </View>
@@ -45,7 +45,7 @@ export function SettingsSheet(props: {
   cache?: { text: string; onClear: () => void };
   /** The signed-in account, shown on the account row beside the switch button. */
   account?: string;
-  /** Signs out to the address form; there is no confirmation, only the library's undo. */
+  /** Signs out to the address form; there is no confirmation. */
   onSwitchAccount?: () => void;
 }) {
   effect(() => keymap.bind({ escape: () => props.onClose() }));
@@ -61,7 +61,7 @@ export function SettingsSheet(props: {
       <View
         testID="settings-sheet"
         class="bg-background border border-border"
-        style={{ width: 620, borderRadius: shape.modal, padding: 20, gap: 6, ...floatingShadow() }}
+        style={{ width: 360, borderRadius: shape.modal, padding: 20, gap: 6, ...floatingShadow() }}
       >
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Text class="text-foreground" style={type("title")}>
@@ -76,7 +76,7 @@ export function SettingsSheet(props: {
             testID="setting-cache"
             name="缩略图缓存"
             value={props.cache.text}
-            action={{ label: "清空", testID: "setting-cache-clear", onPress: props.cache.onClear }}
+            action={{ label: "清空", testID: "setting-cache-clear", onPress: props.cache.onClear, variant: "destructive" }}
           />
         )}
         {props.onSwitchAccount === undefined ? undefined : (

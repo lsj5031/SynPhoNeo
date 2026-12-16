@@ -4,7 +4,7 @@
 // sizes and the label's ink.
 
 import type { JSX, StyleProp, ViewRef, ViewStyle } from "nsh";
-import { colors, shape } from "@/lib/ui/theme";
+import { alpha, colors, shape } from "@/lib/ui/theme";
 import { AsText } from "@/lib/ui/utils";
 import { Spinner } from "./spinner";
 import { Pressable } from "../../src/pressable";
@@ -72,7 +72,8 @@ export function Button(props: ButtonProps) {
   const dims = SIZES[props.size ?? "default"];
   const ink = props.foreground ?? inkOf(variant);
   const edge = edgeOf(variant);
-  const base = props.selected === true && variant === "secondary" ? colors.selection : fillOf(variant);
+  const selectedFace = props.selected === true && variant === "secondary";
+  const base = selectedFace ? alpha(colors.primary, 0.12) : fillOf(variant);
   return (
     <Pressable
       ref={props.ref}
@@ -92,7 +93,7 @@ export function Button(props: ButtonProps) {
         borderStyle: "solid",
         // The outline button's edge is the one a person needs to see: 3:1 on its
         // neighbour, where the decorative hairline is not.
-        borderColor: edge > 0 ? (variant === "outline" ? colors.edge : colors.border) : "transparent",
+        borderColor: edge > 0 ? (selectedFace ? alpha(colors.primary, 0.45) : variant === "outline" ? colors.edge : colors.border) : "transparent",
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
@@ -102,7 +103,7 @@ export function Button(props: ButtonProps) {
       onPress={props.onPress}
     >
       {props.busy === true ? <Spinner size="sm" tint={ink} /> : undefined}
-      <AsText style={type("body", { color: ink, fontSize: dims.font })}>
+      <AsText style={type("body", { color: selectedFace ? colors.primary : ink, fontSize: dims.font })}>
         {props.children as JSX.Element}
       </AsText>
     </Pressable>

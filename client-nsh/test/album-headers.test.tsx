@@ -154,7 +154,7 @@ test("the pinned bar names the month under it", async () => {
   const seen: string[] = [];
   for (let step = 0; step < 8; step += 1) {
     if (step > 0) {
-      await app.scroll("id:album-photos", 400);
+      await app.scroll("id:album-photos", 500);
       await app.wait(250);
     }
     const named = barMonth(app);

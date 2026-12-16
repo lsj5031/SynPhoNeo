@@ -1,4 +1,4 @@
-// The year axis: the years down the side of a grid, each as tall as its share of the
+// The year axis: the years down the left side of a grid, each as tall as its share of the
 // photos (PRD §5.3), a drag that previews the month under the pointer, and a press on
 // a year that did not drag. The library and an album both draw this — one
 // implementation, so the two cannot drift apart (specs/synphoneo-ui.md §9.3).
@@ -83,7 +83,7 @@ export function YearAxis(props: {
         alignSelf: "stretch",
         height: "100%",
         flexDirection: "column",
-        borderLeftWidth: 1,
+        borderRightWidth: 1,
         paddingVertical: 4,
       }}
       class="border-border"
@@ -103,7 +103,7 @@ export function YearAxis(props: {
         <View style={{ flex: 1, width: "100%", position: "relative" }}>
           <View
             class="bg-border"
-            style={{ position: "absolute", right: 6, top: 0, bottom: 0, width: 1 }}
+            style={{ position: "absolute", left: 6, top: 0, bottom: 0, width: 1 }}
           />
           <If when={currentSpan !== undefined}>
             <View
@@ -111,7 +111,7 @@ export function YearAxis(props: {
               class="bg-foreground"
               style={{
                 position: "absolute",
-                right: 5,
+                left: 5,
                 top: `${(currentSpan?.start ?? 0) * 100}%`,
                 height: `${Math.max(0.02, (currentSpan?.end ?? 0) - (currentSpan?.start ?? 0)) * 100}%`,
                 width: 3,
@@ -180,12 +180,12 @@ export function YearAxis(props: {
         </View>
       </If>
 
-      {/* The month the drag is on, just left of the axis. */}
+      {/* The month the drag is on, just right of the axis. */}
       <If when={props.preview !== ""}>
         <View
           testID="axis-preview"
           class="bg-muted"
-          style={{ position: "absolute", top: 4, right: 60, padding: 6, borderRadius: shape.control }}
+          style={{ position: "absolute", top: 4, left: 60, padding: 6, borderRadius: shape.control }}
         >
           <Text class="text-foreground" style={type("body")}>
             {props.preview}

@@ -118,6 +118,7 @@ export function InlineError(props: {
   textTestID?: string;
   text: string;
   action?: { label: string; testID: string; onPress: () => void; disabled?: boolean };
+  style?: ViewStyle;
 }) {
   return (
     <View
@@ -131,6 +132,7 @@ export function InlineError(props: {
         backgroundColor: alpha(colors.destructive, 0.08),
         borderBottomWidth: 1,
         borderColor: alpha(colors.destructive, 0.25),
+        ...props.style,
       }}
     >
       <Glyph icon={AlertIcon} tone="destructive" />

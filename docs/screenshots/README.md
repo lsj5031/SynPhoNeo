@@ -52,6 +52,13 @@ were rewritten with unique hashes, and 142 differ from the set above (`08-setup`
 screens use no changed control). The switch-account flow now runs last among the
 real-library flows because signing out ends the session immediately.
 
+The full set was shot again after the seventh-round review (2026-12): all 73 flows
+passed and all 146 files were rewritten with unique SHA-256 hashes; 138 differ from the
+set above and 8 stayed byte-identical (`08-setup`, `09-setup-error`, `46-startup-error`,
+`73-lightbox-error`, both sizes) because those screens use none of the changed parts.
+The switch-account flow signs out the real NAS; after that a confirming `01` rerun stops
+at the two-step verification page, so the next real session needs the OTP by hand.
+
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
 Most states are shot on the real library. States that library cannot show (empty
@@ -93,7 +100,7 @@ state. The network side is a fixture; the window, the UI and the flows are real.
 | `28-help` | shortcuts sheet |
 | `29-settings` | settings sheet |
 | `30-toast-undo` | undo toast after clearing the filter |
-| `31-switch-account` | switch-account form, with the sign-out undo toast |
+| `31-switch-account` | switch-account form |
 | `32-density-small` | thumbnail density: small (real library) |
 | `33-density-medium` | thumbnail density: medium (real library) |
 | `34-density-large` | thumbnail density: large (real library) |

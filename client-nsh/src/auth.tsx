@@ -34,7 +34,7 @@ import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { KeepAlive, type ProbeResult } from "./keepalive";
 import { identityOf, MONTHS_PATH, MonthStore } from "./months";
-import { Loading, ToastHost, TOAST_MS } from "./notice";
+import { InlineError, Loading, ToastHost, TOAST_MS } from "./notice";
 import { FACETS_PATH, FacetStore } from "./facets";
 import { RememberStore } from "./remember";
 import { sharedThumbs, type ThumbService } from "./thumbs";
@@ -91,6 +91,27 @@ function CheckBox(props: { on: boolean }) {
   );
 }
 
+/** One connection fact and its secondary action, the same row on the login and switch pages. */
+function SecurityAction(props: {
+  testID?: string;
+  textTestID: string;
+  text: string;
+  actionLabel: string;
+  actionTestID: string;
+  onPress: () => void;
+}) {
+  return (
+    <View testID={props.testID} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28 }}>
+      <Text testID={props.textTestID} class="text-muted-foreground" style={type("body")}>
+        {props.text}
+      </Text>
+      <Button testID={props.actionTestID} variant="secondary" onPress={props.onPress}>
+        {props.actionLabel}
+      </Button>
+    </View>
+  );
+}
+
 /** One plain line and one action: the safe upgrade first, the plaintext yes once a login asks for it. */
 function PlaintextNotice(props: {
   testID: string;
@@ -101,26 +122,39 @@ function PlaintextNotice(props: {
   onContinue: () => void;
 }) {
   return (
-    <View
+    <SecurityAction
       testID={props.testID}
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 }}
-    >
-      <Text testID={`${props.testID}-text`} class="text-muted-foreground" style={type("body", { flex: 1 })}>
-        {PLAINTEXT_WARNING}
-      </Text>
-      <If when={props.confirm}>
-        <Button testID={props.continueTestID} size="sm" variant="outline" onPress={props.onContinue}>
-          仍用明文
-        </Button>
-      </If>
-      <If when={!props.confirm}>
-        <Button testID={props.upgradeTestID} size="sm" variant="outline" onPress={props.onUpgrade}>
-          改用 https://
-        </Button>
+      textTestID={`${props.testID}-text`}
+      text={PLAINTEXT_WARNING}
+      actionLabel={props.confirm ? "仍用明文" : "改用 https://"}
+      actionTestID={props.confirm ? props.continueTestID : props.upgradeTestID}
+      onPress={props.confirm ? props.onContinue : props.onUpgrade}
+    />
+  );
+}
+
+/** A field's error row in a fixed 36 pt slot, so the form below it never moves. */
+function FieldErrorSlot(props: { testID: string; text: string }) {
+  return (
+    <View style={{ height: 36, justifyContent: "center" }}>
+      <If when={props.text !== ""}>
+        <InlineError
+          testID={props.testID}
+          text={props.text}
+          style={{ width: "100%", borderRadius: shape.control, borderWidth: 1, borderBottomWidth: 1, paddingHorizontal: 10 }}
+        />
       </If>
     </View>
   );
 }
+
+const FORM_ERROR_STYLE = {
+  width: 380,
+  borderRadius: shape.control,
+  borderWidth: 1,
+  borderBottomWidth: 1,
+  paddingHorizontal: 10,
+};
 
 export function AuthGate(props: {
   config: NasConfig;
@@ -1013,11 +1047,7 @@ export function AuthGate(props: {
 
             {/* A host, a port or a certificate is this field's problem, so its reason
                 sits here and the password stays where it was typed. */}
-            <If when={errorOn() === "address" && errorText() !== ""}>
-              <Text testID="login-address-error" class="text-destructive" style={type("body")}>
-                {errorText()}
-              </Text>
-            </If>
+            <FieldErrorSlot testID="login-address-error" text={errorOn() === "address" ? errorText() : ""} />
 
             {/* The connection fact unless the plaintext card below already says it:
                 the address field above already carries the URL, so it is not repeated. */}
@@ -1130,9 +1160,7 @@ export function AuthGate(props: {
               />
 
               <If when={errorOn() === "password" && errorText() !== ""}>
-                <Text testID="login-error" class="text-destructive" style={type("body")}>
-                  {errorText()}
-                </Text>
+                <InlineError testID="login-error" text={errorText()} style={FORM_ERROR_STYLE} />
               </If>
 
               <Button
@@ -1183,9 +1211,7 @@ export function AuthGate(props: {
                 style={{ width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
               />
               <If when={errorOn() === "password" && errorText() !== ""}>
-                <Text testID="login-error" class="text-destructive" style={type("body")}>
-                  {errorText()}
-                </Text>
+                <InlineError testID="login-error" text={errorText()} style={FORM_ERROR_STYLE} />
               </If>
               <Button testID="otp-submit" size="lg" busy={signingIn()} onPress={() => void signIn()} style={{ width: "100%" }}>
                 {signingIn() ? "验证中…" : "验证"}
@@ -1229,11 +1255,7 @@ export function AuthGate(props: {
               onSubmit={() => void submitSwitch()}
               style={{ fontFamily: FONT_SANS, fontSize: 13 }}
             />
-            <If when={errorOn() === "address" && errorText() !== ""}>
-              <Text testID="switch-address-error" class="text-destructive" style={type("body")}>
-                {errorText()}
-              </Text>
-            </If>
+            <FieldErrorSlot testID="switch-address-error" text={errorOn() === "address" ? errorText() : ""} />
 
             {/* One security line under the address field: the URL is already in the
                 field, so only the connection fact and, on http, the https action show. */}
@@ -1243,14 +1265,13 @@ export function AuthGate(props: {
               </Text>
             </If>
             <If when={!addressRejected() && connectionOf(shownUrl()).plaintext && !plaintextAsk()}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <Text testID="switch-security" class="text-muted-foreground" style={type("muted")}>
-                  明文连接，密码不加密
-                </Text>
-                <Button testID="switch-plaintext-upgrade" size="sm" variant="outline" onPress={upgradeToSecure}>
-                  改用 https://
-                </Button>
-              </View>
+              <SecurityAction
+                textTestID="switch-security"
+                text="明文连接，密码不加密"
+                actionLabel="改用 https://"
+                actionTestID="switch-plaintext-upgrade"
+                onPress={upgradeToSecure}
+              />
             </If>
 
             <If when={plaintextAsk()}>
@@ -1292,16 +1313,12 @@ export function AuthGate(props: {
               style={{ fontFamily: FONT_SANS, fontSize: 13 }}
             />
             <If when={errorOn() === "password" && errorText() !== ""}>
-              <Text testID="switch-error" class="text-destructive" style={type("body")}>
-                {errorText()}
-              </Text>
+              <InlineError testID="switch-error" text={errorText()} style={FORM_ERROR_STYLE} />
             </If>
           </View>
 
           <If when={errorOn() === "config" && errorText() !== ""}>
-            <Text testID="switch-error" class="text-destructive" style={type("body", { width: 380 })}>
-              {errorText()}
-            </Text>
+            <InlineError testID="switch-error" text={errorText()} style={FORM_ERROR_STYLE} />
           </If>
 
           <Button
