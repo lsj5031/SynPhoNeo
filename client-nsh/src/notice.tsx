@@ -8,6 +8,7 @@
 
 import { signal, Text, View, type ViewStyle } from "nsh";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { colors, shape } from "@/lib/ui/theme";
 import { type } from "./typography";
 
@@ -29,14 +30,14 @@ export function Notice(props: {
       style={{
         alignItems: "center",
         justifyContent: "center",
-        gap: 8,
+        gap: 10,
         padding: 24,
         ...props.style,
       }}
     >
       <Text
         class={tone === "error" ? "text-destructive" : "text-foreground"}
-        style={type("body", { fontWeight: 600 })}
+        style={type("title")}
       >
         {props.title}
       </Text>
@@ -49,7 +50,7 @@ export function Notice(props: {
         </Text>
       )}
       {props.action === undefined ? undefined : (
-        <Button testID={props.action.testID} size="sm" variant="secondary" onPress={props.action.onPress}>
+        <Button testID={props.action.testID} variant="secondary" onPress={props.action.onPress}>
           {props.action.label}
         </Button>
       )}
@@ -86,12 +87,22 @@ export function Loading(props: {
         ...props.style,
       }}
     >
-      <Text
-        class={props.onMedia === true ? "text-on-media" : "text-muted-foreground"}
-        style={type("body", { textAlign: "center" })}
-      >
-        {props.text}
-      </Text>
+      {/* The line stays the exact centre of the pane; the ring sits above it
+          without taking layout space, so the centre never drifts. */}
+      <View style={{ position: "relative", alignItems: "center", justifyContent: "center" }}>
+        <Spinner
+          testID="loading-spinner"
+          size="default"
+          tint={props.onMedia === true ? colors.onMedia : colors.mutedForeground}
+          style={{ position: "absolute", top: -32, left: "50%", marginLeft: -8 }}
+        />
+        <Text
+          class={props.onMedia === true ? "text-on-media" : "text-muted-foreground"}
+          style={type("body", { textAlign: "center" })}
+        >
+          {props.text}
+        </Text>
+      </View>
     </View>
   );
 }

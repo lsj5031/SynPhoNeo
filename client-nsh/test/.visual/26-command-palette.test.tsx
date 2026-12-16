@@ -1,13 +1,12 @@
 import { test } from "nsh/test";
 // 26. The command palette, open on every command.
-import { clearConditions, escape, openLibrary, quietAtMonth, shotPair, TIMELINE_MONTH } from "./lib";
+import { clearConditions, escape, openCommandPalette, openLibrary, quietAtMonth, shotPair, TIMELINE_MONTH } from "./lib";
 import type { App } from "./lib";
 
 async function show(app: App) {
   await escape(app);
   await quietAtMonth(app, TIMELINE_MONTH);
-  await app.keyboard.press("mod+k");
-  await app.waitFor("id:command-palette", { timeout: 15_000 });
+  await openCommandPalette(app);
   await app.wait(500);
 }
 

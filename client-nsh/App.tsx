@@ -147,9 +147,11 @@ function App() {
             />
           </View>
           <If when={formError() !== ""}>
-            <Text testID="setup-error" class="text-destructive" style={type("body")}>
-              {formError()}
-            </Text>
+            <View style={{ width: 380 }}>
+              <Text testID="setup-error" class="text-destructive" style={type("body")}>
+                {formError()}
+              </Text>
+            </View>
           </If>
           <Button testID="setup-save" size="lg" style={{ width: 380 }} onPress={() => void submitForm()}>
             {saving() ? "保存中…" : "保存并连接"}

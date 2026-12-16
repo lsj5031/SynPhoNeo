@@ -25,6 +25,12 @@ previous set. `70-albums-loading-narrow.png` stayed byte-identical because that 
 no visible filled rounded control at narrow width (only flat text and transparent icon
 buttons), so it is not a duplicate capture.
 
+The full set was shot again after the third-round review (2026-12): all 73 flows passed in
+one batch run (1071 s), all 146 files were rewritten with unique hashes, and 97 pictures
+differ from the set above; the other 49 screens do not use the changed parts. The loading
+pictures (56, 61, 70, 71, 72) now hold the fixture response until the picture is taken,
+so the loading state stays on screen instead of racing a four-second delay.
+
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
 Most states are shot on the real library. States that library cannot show (empty

@@ -490,6 +490,8 @@ export function Library(props: {
   const monthFocused = signal(false);
   /** The list of months under the box: open while there is something to match. */
   const monthOpen = signal(false);
+  /** The box's text was not a month: the hint sits under the field, like its list. */
+  const monthHint = signal(false);
   /** The search box has the keyboard: `/` goes there, and the field says so. */
   const searchFocused = signal(false);
   /** The search box is open: a magnifier until a press or Ctrl+F opens it. */
@@ -524,9 +526,9 @@ export function Library(props: {
   /** Tiles on screen when the cache was cleared, for the "再取一次" after it. */
   let cacheClearedAt = 0;
   /** The search input, for `/`. */
-  let keywordInput: { focus(): void } | null = null;
+  let keywordInput: { focus(): void; blur(): void } | null = null;
   /** The month box, for `M`. */
-  let monthInput: { focus(): void } | null = null;
+  let monthInput: { focus(): void; blur(): void } | null = null;
   /** The path popover's search box, focused by Ctrl+L when the list is long. */
   let pathSearchRef: { focus(): void } | null = null;
   /** True while the lightbox is on its way back into its tile (rule 3). */
@@ -1426,6 +1428,7 @@ export function Library(props: {
   /** Puts the list away; the box goes back to naming the month the view is on. */
   function closeMonth() {
     monthOpen.set(false);
+    monthHint.set(false);
     monthChoice.set(-1);
     monthTyping.set(false);
     monthDraft.set("");
@@ -1484,7 +1487,7 @@ export function Library(props: {
     const choice = pickedMonth();
     if (choice === undefined) {
       if (monthDraft().trim() === "") return;
-      showToast("写成 2025-11 或 2026");
+      monthHint.set(true);
       return;
     }
     jumpToMonth(choice);
@@ -1826,7 +1829,9 @@ export function Library(props: {
   async function reload(next: PhotoFilter) {
     const query = queryOf(next);
     const queryKey = JSON.stringify(query);
-    const changed = queryKey !== JSON.stringify(queryOf(filter()));
+    // Compare with the query the rows on screen came from, not with the place after
+    // the press: switching to an empty folder used to keep the old grid's rows.
+    const changed = queryKey !== loadedQuery;
     // A refresh of the same view keeps the pages on screen until the NAS answers:
     // an offline or expired answer then leaves the loaded grid where it was.
     const refresh = !changed && loadedQuery === queryKey && rows().length > 0;
@@ -2241,6 +2246,9 @@ export function Library(props: {
     const drafts = { keyword: keywordDraft(), folder: folderPath() };
     keywordDraft.set("");
     folderPath.set("");
+    // Clearing every condition also folds an empty search box back into the
+    // magnifier; an order of blur vs press can leave it open otherwise.
+    searchOpen.set(false);
     panel.set("none");
     applyFilter(NO_FILTER, "clear");
     showClearedToast(previous, drafts);
@@ -2833,6 +2841,10 @@ export function Library(props: {
   function openAlbumViewer(unitId: number) {
     const at = albumPhotos().findIndex((photo) => photo.unitId === unitId);
     if (at < 0) return;
+    // The keyboard belongs to the lightbox now: a field that kept it from a month
+    // jump would swallow its arrows, + and 0.
+    monthInput?.blur();
+    keywordInput?.blur();
     viewerScope.set("album");
     viewer.set(at);
   }
@@ -3169,7 +3181,16 @@ export function Library(props: {
   effect(() => {
     const columnsNow = columns();
     const current = sections();
-    if (current.length === 0) return;
+    if (current.length === 0) {
+      // An empty grid has no rows: clear the last place's rows and heights, or an
+      // empty folder would draw stale month headers and placeholder columns.
+      if (builtColumns !== -1) {
+        builtColumns = -1;
+        rows.set([]);
+        starts.set([]);
+      }
+      return;
+    }
     const nextRows = buildRows(current, columnsNow);
     const begins = rowStarts(nextRows, tileSize());
     const changedColumns = builtColumns !== -1 && builtColumns !== columnsNow;
@@ -3746,11 +3767,13 @@ export function Library(props: {
                 monthTyping.set(true);
                 monthDraft.set(text);
                 monthChoice.set(-1);
+                monthHint.set(false);
                 monthOpen.set(text.trim() !== "");
               }}
               onBlur={() => {
                 monthFocused.set(false);
                 monthTyping.set(false);
+                monthHint.set(false);
                 // With the focus gone the box goes back to naming the month in view.
                 monthCleared.set(false);
               }}
@@ -3827,6 +3850,31 @@ export function Library(props: {
                     </Pressable>
                   );
                 })}
+              </View>
+            </If>
+            <If when={monthHint()}>
+              <View
+                testID="month-hint"
+                class="bg-background border border-border"
+                style={{
+                  position: "absolute",
+                  top: "100%",
+                  right: 0,
+                  marginTop: 6,
+                  minWidth: 190,
+                  ...floatingShadow(),
+                  zIndex: 46,
+                  borderWidth: 1,
+                  borderRadius: shape.control,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                }}
+              >
+                <Text class="text-destructive" style={type("body")}>
+                  写成 2025-11 或 2026
+                </Text>
               </View>
             </If>
           </View>
@@ -3977,8 +4025,11 @@ export function Library(props: {
             alignItems: "center",
             justifyContent: "center",
             gap: 8,
-            paddingVertical: 6,
+            paddingVertical: 8,
             paddingHorizontal: PAD,
+            backgroundColor: colors.card,
+            borderBottomWidth: 1,
+            borderColor: colors.border,
           }}
         >
           <Text class="text-destructive" style={type("body", { textAlign: "center" })}>
@@ -4007,14 +4058,21 @@ export function Library(props: {
           style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: PAD, paddingVertical: 6, ...floatingShadow() }}
         >
           <If when={facetError() !== ""}>
-            <Text testID="facet-error" class="text-destructive" style={type("muted", { paddingVertical: 2 })}>
-              {panel() === "camera" || panel() === "lens" ? "相机/镜头读不到：" : "类型读不到："}
-              {facetError()}
-            </Text>
+            <View style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Text testID="facet-error" class="text-destructive" style={type("body")}>
+                  {panel() === "camera" || panel() === "lens" ? "相机/镜头读不到：" : "类型读不到："}
+                  {facetError()}
+                </Text>
+              </View>
+              <Button testID="facet-retry" size="sm" variant="secondary" onPress={() => void loadFacets(filter().cameraId)}>
+                重试
+              </Button>
+            </View>
           </If>
           {/* Search and order first: the row that makes a long list usable. It has
               nothing to search or order while the list itself is missing. */}
-          <If when={facetError() === ""}>
+          <If when={facetError() === "" && !facetPanel().empty}>
           <View style={{ width: "100%", flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Input
               testID="facet-search"
@@ -4106,7 +4164,7 @@ export function Library(props: {
           </If>
 
           <If when={facetPanel().empty && facetError() === ""}>
-            <Text class="text-muted-foreground" style={type("muted")}>
+            <Text class="text-muted-foreground" style={type("body", { paddingVertical: 4 })}>
               {panel() === "camera"
                 ? "没有相机信息"
                 : panel() === "lens"
@@ -4429,48 +4487,63 @@ export function Library(props: {
                     and empty until the passphrase is right (docs/api-probe.md §17). */}
                 <If when={albumLocked()}>
                   <View
-                    testID="album-passphrase"
                     style={{
-                      width: 380,
-                      margin: PAD,
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      alignItems: "center",
+                      justifyContent: "center",
                       padding: PAD,
-                      gap: 8,
-                      borderRadius: shape.container,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                      backgroundColor: colors.background,
+                      zIndex: 21,
                     }}
                   >
-                    <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
-                      这个共享相册需要口令
-                    </Text>
-                    <Text class="text-muted-foreground" style={type("body")}>
-                      向分享者要口令后在这里输入。
-                    </Text>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Input
-                        testID="album-passphrase-input"
-                        autoFocus
-                        accessibilityLabel="共享相册的口令"
-                        value={albumPassphrase()}
-                        placeholder="口令"
-                        masked
-                        submitBehavior="submit"
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        onChange={(event) => albumPassphrase.set(event.value)}
-                        onSubmit={() => submitAlbumPassphrase()}
-                        style={{ flex: 1, fontFamily: FONT_SANS, fontSize: 13 }}
-                      />
-                      <Button testID="album-passphrase-open" size="sm" onPress={() => submitAlbumPassphrase()}>
-                        打开
-                      </Button>
-                    </View>
-                    <If when={albumPassphraseError() !== ""}>
-                      <Text testID="album-passphrase-error" class="text-destructive" style={type("muted")}>
-                        {albumPassphraseError()}
+                    <View
+                      testID="album-passphrase"
+                      class="bg-card border border-border"
+                      style={{
+                        width: 380,
+                        padding: 20,
+                        gap: 10,
+                        borderRadius: shape.container,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        backgroundColor: colors.card,
+                        ...floatingShadow(),
+                      }}
+                    >
+                      <Text class="text-foreground" style={type("title")}>
+                        这个共享相册需要口令
                       </Text>
-                    </If>
+                      <Text class="text-muted-foreground" style={type("body")}>
+                        向分享者要口令后在这里输入。
+                      </Text>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <Input
+                          testID="album-passphrase-input"
+                          autoFocus
+                          accessibilityLabel="共享相册的口令"
+                          value={albumPassphrase()}
+                          placeholder="口令"
+                          masked
+                          submitBehavior="submit"
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          onChange={(event) => albumPassphrase.set(event.value)}
+                          onSubmit={() => submitAlbumPassphrase()}
+                          style={{ flex: 1, fontFamily: FONT_SANS, fontSize: 13 }}
+                        />
+                        <Button testID="album-passphrase-open" onPress={() => submitAlbumPassphrase()}>
+                          打开
+                        </Button>
+                      </View>
+                      <If when={albumPassphraseError() !== ""}>
+                        <Text testID="album-passphrase-error" class="text-destructive" style={type("body")}>
+                          {albumPassphraseError()}
+                        </Text>
+                      </If>
+                    </View>
                   </View>
                 </If>
                 {/* One notice, one place, one next step (rule 7). It hangs over the
@@ -4493,9 +4566,10 @@ export function Library(props: {
                     }}
                     style={{
                       position: "absolute",
-                      top: STICKY_HEIGHT,
+                      top: 0,
                       left: 0,
                       right: 0,
+                      bottom: 0,
                       zIndex: 20,
                       padding: PAD,
                       backgroundColor: colors.background,
@@ -4509,8 +4583,16 @@ export function Library(props: {
                   <Notice
                     testID="album-photos-empty"
                     title="这个相册是空的"
-                    action={{ label: "重试", testID: "album-photos-retry", onPress: () => void loadAlbumPhotos(0) }}
-                    style={{ padding: PAD }}
+                    action={{ label: "刷新", testID: "album-photos-refresh", onPress: () => void loadAlbumPhotos(0) }}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      zIndex: 20,
+                      padding: PAD,
+                    }}
                   />
                 </If>
 
@@ -4671,6 +4753,9 @@ export function Library(props: {
                       selected={selected() === at}
                       onOpen={(openAt) => {
                         selected.set(openAt);
+                        // See openAlbumViewer: the lightbox takes the keyboard.
+                        monthInput?.blur();
+                        keywordInput?.blur();
                         viewerScope.set("timeline");
                         viewer.set(openAt);
                       }}
@@ -4786,7 +4871,9 @@ export function Library(props: {
             right: 0,
             bottom: 0,
             left: 0,
-            zIndex: 50,
+            // Above the toast layer: a grid toast from before must not sit over
+            // the lightbox and its prev/next controls.
+            zIndex: 85,
             // Opening: the grid dims as the photo grows out of its tile, instead of
             // the window going black on the press and then waiting. Closing: the
             // black goes with the photo, not before it; and a close never holds the
@@ -4871,7 +4958,6 @@ export function Library(props: {
                       </Text>
                       <Button
                         testID="viewer-open-original"
-                        size="sm"
                         variant="secondary"
                         onPress={() => void openOriginal()}
                       >
@@ -5015,23 +5101,20 @@ export function Library(props: {
               gap: 12,
             }}
           >
-            {/* Only while the panel is shut: an open one is closed with I or Esc. */}
-            <If when={!infoOpen()}>
-              <Button
-                testID="info-toggle"
-                size="sm"
-                variant="ghost"
-                foreground={colors.onMedia}
-                style={{
-                  backgroundColor: "rgba(255, 255, 255, 0.12)",
-                  borderWidth: 1,
-                  borderColor: "rgba(255, 255, 255, 0.32)",
-                }}
-                onPress={() => infoOpen.set(true)}
-              >
-                信息
-              </Button>
-            </If>
+            {/* Always there: a pointer can open the line and close it again. */}
+            <Button
+              testID="info-toggle"
+              variant="ghost"
+              foreground={colors.onMedia}
+              style={{
+                backgroundColor: "rgba(255, 255, 255, 0.12)",
+                borderWidth: 1,
+                borderColor: infoOpen() ? "rgba(255, 255, 255, 0.66)" : "rgba(255, 255, 255, 0.32)",
+              }}
+              onPress={() => infoOpen.update((open) => !open)}
+            >
+              信息
+            </Button>
             <If when={infoOpen()}>
               <Text testID="exif-line" class="text-on-media" style={type("body", { flex: 1, numberOfLines: 2 })}>
                 {exifLine(exifFields(), viewerSize())}
@@ -5043,7 +5126,6 @@ export function Library(props: {
             <If when={viewerNotice() === ""}>
               <Button
                 testID="open-original"
-                size="sm"
                 variant="ghost"
                 foreground={colors.onMedia}
                 style={{
@@ -5078,14 +5160,28 @@ export function Library(props: {
               gap: 12,
             }}
           >
-            <IconButton label="上一张" icon={ChevronLeft} tone="onMedia" onPress={() => step(-1)} />
+            <IconButton
+              testID="viewer-prev"
+              label="上一张"
+              icon={ChevronLeft}
+              tone="onMedia"
+              onPress={() => step(-1)}
+              style={{ width: 28, height: 28, backgroundColor: "rgba(255, 255, 255, 0.12)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.32)" }}
+            />
             {/* A reading, not a control: it shows only while the photo is zoomed. */}
             <If when={viewerZoom() > 1.05}>
               <Text testID="zoom-level" class="text-on-media" style={type("num")}>
                 {`${Math.round(viewerZoom() * 100)}%`}
               </Text>
             </If>
-            <IconButton label="下一张" icon={ChevronRight} tone="onMedia" onPress={() => step(1)} />
+            <IconButton
+              testID="viewer-next"
+              label="下一张"
+              icon={ChevronRight}
+              tone="onMedia"
+              onPress={() => step(1)}
+              style={{ width: 28, height: 28, backgroundColor: "rgba(255, 255, 255, 0.12)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.32)" }}
+            />
           </View>
         </View>
       </If>

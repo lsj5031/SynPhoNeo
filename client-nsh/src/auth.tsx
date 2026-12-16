@@ -1211,9 +1211,7 @@ export function AuthGate(props: {
             {reLogin() ? "重新登录" : "切换账号"}
           </Text>
           <Text class="text-muted-foreground" style={type("body")}>
-            {reLogin()
-              ? "会话已结束。用同一个账号登录，会回到刚才的相册和位置。"
-              : "用另一个账号或另一台 NAS 登录。"}
+            {reLogin() ? "登录后会回到刚才的相册和位置。" : "用另一个账号或另一台 NAS 登录。"}
           </Text>
 
           <If when={notice() !== ""}>
@@ -1331,7 +1329,7 @@ export function AuthGate(props: {
               记住这台 NAS 的密码
             </Text>
           </Pressable>
-          <If when={vaultNote() !== ""}>
+          <If when={vaultState() === "unavailable" && vaultNote() !== ""}>
             <Text testID="switch-vault-note" class="text-muted-foreground" style={type("muted", { width: 380 })}>
               {vaultNote()}
             </Text>

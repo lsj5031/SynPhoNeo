@@ -29,6 +29,50 @@ export const NARROW = { width: 960, height: 640 };
  * The window the visual run drives: a development session signed in as SynPhoNeo
  * on the real NAS. It says plainly when there is none, and takes no picture.
  */
+/**
+ * Puts every overlay away with presses, not keys: an attached window hears the
+ * pointer even when it does not hold the keyboard, and a focused text field keeps
+ * the global Escape binding from firing. Order is top layer first.
+ */
+export async function dismiss(app: App) {
+  const layers: Array<[string, string]> = [
+    ["id:viewer-label", "label:关闭 (Esc)"],
+    ["id:settings-sheet", "id:settings-close"],
+    ["id:help-sheet", "id:help-close"],
+    ["id:command-palette", "id:command-backdrop"],
+    ["id:sort-menu", "id:sort-backdrop"],
+    ["id:month-list", "id:month-backdrop"],
+    ["id:path-popover", "id:path-backdrop"],
+    ["id:folder-panel", "id:folder-backdrop"],
+    ["id:toolbar-more-menu", "id:toolbar-more"],
+    ["id:filter-menu", "id:filter-open"],
+  ];
+  for (let pass = 0; pass < 4; pass++) {
+    let acted = false;
+    for (const [shown, closer] of layers) {
+      if (!app.shows(shown)) continue;
+      try {
+        await app.press(closer);
+        acted = true;
+        await app.wait(250);
+      } catch {
+        // A backdrop that cannot be pressed is left to the next closer.
+      }
+      break;
+    }
+    if (!acted) break;
+  }
+  if (app.shows("id:viewer-label") || app.shows("id:viewer-image")) {
+    try {
+      await app.press("label:关闭 (Esc)");
+      await app.waitUntil(() => !app.shows("id:viewer-label"), { timeout: 15_000 });
+      await app.wait(500);
+    } catch {
+      // The close is pressed again by the caller if the lightbox stays up.
+    }
+  }
+}
+
 export async function openLibrary(): Promise<App> {
   let app: App;
   try {
@@ -49,16 +93,14 @@ export async function openLibrary(): Promise<App> {
     throw new Error("visual: no signed-in library; no screenshot was taken");
   }
   await app.setViewport(NORMAL.width, NORMAL.height);
-  // The window keeps its place between runs: a lightbox left open covers the
-  // toolbar the next flow starts from.
-  // Presses, not keys: an attached window hears the pointer even when it does not
-  // hold the keyboard, and this runs first, before any step gave it the focus.
-  if (app.shows("id:viewer-image") || app.shows("id:viewer-label")) {
-    await app.press("label:关闭 (Esc)");
-    await app.waitUntil(() => !app.shows("id:viewer-label"), { timeout: 15_000 });
-    // The tile goes back into the grid before the next press can land on it.
-    await app.wait(500);
+  // The window keeps its place and density between flows: close what is left
+  // open and go back to the default demo density (medium).
+  await dismiss(app);
+  if (app.shows("id:density-medium")) {
+    await app.press("id:density-medium");
+    await app.wait(250);
   }
+  await app.wait(250);
   return app;
 }
 
@@ -81,18 +123,44 @@ export async function openFirstRun(): Promise<App> {
  * Goes to a place through the list under the path, as a person does. Presses only: an
  * attached window hears the pointer even when another app holds the keyboard.
  */
-async function pathGo(app: App, row: string) {
-  // The album list has no chevron: from it, the back arrow reaches the library.
-  if (!app.shows("id:path-open")) {
-    await app.press("id:path-up");
-    await app.waitFor("id:path-open", { timeout: 15_000 });
+/** Opens the command palette through its menu entry, not a keyboard shortcut. */
+export async function openCommandPalette(app: App) {
+  await dismiss(app);
+  if (!app.shows("id:toolbar-more-menu")) {
+    await app.press("id:toolbar-more");
+    await app.waitFor("id:toolbar-more-menu", { timeout: 15_000 });
+    await app.wait(250);
   }
+  await app.press("id:more-palette");
+  await app.waitFor("id:command-palette", { timeout: 15_000 });
+  await app.wait(300);
+}
+
+/** Opens the place list under the path, from any place and any overlay state. */
+export async function openPlaces(app: App) {
+  if (app.shows("id:path-popover")) return;
+  // The album list has no chevron: from it, the back arrow reaches the library.
+  for (let up = 0; up < 3 && !app.shows("id:path-open") && app.shows("id:path-up"); up++) {
+    await app.press("id:path-up");
+    await app.wait(500);
+  }
+  await app.waitFor("id:path-open", { timeout: 15_000 });
   await app.press("id:path-open");
+  await app.wait(350);
+  // A press that toggled it closed (an already-open list) is pressed again.
+  if (!app.shows("id:path-popover")) await app.press("id:path-open");
   await app.waitFor("id:path-popover", { timeout: 15_000 });
+}
+
+async function pathGo(app: App, row: string) {
+  await dismiss(app);
+  await openPlaces(app);
   // The list is rebuilt as the albums and folders arrive: let it settle, then press.
-  await app.wait(900);
+  await app.waitFor(row, { timeout: 15_000 });
+  await app.wait(700);
   await app.press(row);
   await app.waitUntil(() => !app.shows("id:path-popover"), { timeout: 10_000 });
+  await app.wait(200);
 }
 
 /** The whole library, by date. */
@@ -107,8 +175,19 @@ export async function goAlbums(app: App) {
 
 /** The month box: typed, then Enter takes the first month it lists. */
 export async function jumpTo(app: App, month: string) {
+  await app.clear("id:month-jump");
   await app.type("id:month-jump", month);
-  await app.submit("id:month-jump");
+  // Pick the month from its list with the pointer: it closes the box on every
+  // window, where Enter can be lost to keyboard focus. No month row means a
+  // nothing-matched state, which submits the text as typed.
+  const row = `id:month-list >> text:${monthLabel(month)}`;
+  try {
+    await app.waitFor(row, { timeout: 5_000 });
+    await app.press(row);
+  } catch {
+    await app.submit("id:month-jump");
+  }
+  await app.waitUntil(() => !app.shows("id:month-list"), { timeout: 10_000 });
 }
 
 /** Waits until the month's header is on screen and its first screen of photos is drawn. */
@@ -185,11 +264,15 @@ export async function timelineAt(app: App, month: string) {
  * is opened on top of the grid and photographed after the resize.
  */
 export async function quietAtMonth(app: App, month: string) {
-  // Already at the month with no jump toast: opening the overlay again after a
-  // resize needs a settled grid, not a second jump across the NAS.
-  const toastShowing = app.texts().some((text) => text.startsWith("已跳到"));
-  if (app.texts().includes(month) && !toastShowing) {
-    await app.wait(300);
+  // Already at the month on the timeline: no second jump across the NAS is needed.
+  // The header writes the month as `2026 年 9 月`, not `2026-09`.
+  const texts = app.texts();
+  const onTimeline = texts.includes("全部照片") && !texts.some((text) => text.includes("相册 ›"));
+  const atMonth = onTimeline && texts.includes(monthLabel(month));
+  const toastShowing = texts.some((text) => text.startsWith("已跳到"));
+  if (atMonth) {
+    if (toastShowing) await app.wait(5200);
+    else await app.wait(300);
     return;
   }
   await timelineAt(app, month);
@@ -210,13 +293,22 @@ export async function albumAt(app: App, month: string) {
  */
 export async function clearSearchWord(app: App) {
   if (!app.shows("id:keyword-input")) return;
-  await app.keyboard.press("mod+f");
-  await app.wait(350);
-  await app.keyboard.press("mod+a");
-  await app.keyboard.press("backspace");
-  await app.wait(600);
-  await app.keyboard.press("tab");
-  await app.wait(400);
+  if (app.value("id:keyword-input") !== "") {
+    await app.clear("id:keyword-input");
+    await app.wait(200);
+  }
+  // Press a neutral toolbar control: it blurs the empty box (which folds back into
+  // the magnifier), then the same control closes the menu it opened. Pointer presses
+  // work even when the attached window does not hold the keyboard focus.
+  const control = app.shows("id:filter-open") ? "id:filter-open" : "id:toolbar-more";
+  for (let attempt = 0; attempt < 3 && app.shows("id:keyword-input"); attempt++) {
+    await app.press(control);
+    await app.wait(200);
+  }
+  if (app.shows("id:filter-menu") || app.shows("id:toolbar-more-menu")) {
+    await app.press(control);
+    await app.wait(200);
+  }
 }
 
 /**
@@ -326,8 +418,8 @@ export async function closeIfShown(app: App, testID: string) {
   }
 }
 
-/** Escape, for the layers that close on it (command palette, month list). */
+/** Closes any open layer with pointer presses (never relies on keyboard focus). */
 export async function escape(app: App) {
-  await app.keyboard.press("escape");
-  await app.wait(300);
+  await dismiss(app);
+  await app.wait(150);
 }

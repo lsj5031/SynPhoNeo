@@ -19,6 +19,5 @@ test("the month box rejects a bad month", async () => {
     if (!app.texts().some((text) => text.includes("写成"))) await badMonth(app);
   }, 250);
   await app.clear("id:month-jump");
-  await app.keyboard.press("escape");
   await app.wait(300);
 }, 300_000);

@@ -1,15 +1,12 @@
 // 37. The place list's search box while narrowing the albums and folders.
 import { test } from "nsh/test";
-import { clearConditions, escape, openLibrary, quietAtMonth, shotPair, TIMELINE_MONTH } from "./lib";
+import { clearConditions, escape, openLibrary, openPlaces, quietAtMonth, shotPair, TIMELINE_MONTH } from "./lib";
 import type { App } from "./lib";
 
 async function show(app: App) {
   await escape(app);
-  if (!app.shows("id:path-popover")) {
-    await app.press("id:path-open");
-    await app.waitFor("id:path-popover", { timeout: 15_000 });
-    await app.wait(800);
-  }
+  await openPlaces(app);
+  await app.wait(800);
   if (app.shows("id:path-search") && app.value("id:path-search") !== "2026") {
     await app.clear("id:path-search");
     await app.type("id:path-search", "2026");

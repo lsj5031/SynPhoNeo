@@ -104,7 +104,7 @@ export function fetchThumbBytes(
     runBeforeDeadline(
       async (signal) => {
         const response = await fetch(thumbUrl(base(), sid(), item, size), { signal });
-        if (!response.ok) throw new Error(`缩略图 HTTP ${response.status}`);
+        if (!response.ok) throw new Error(`NAS 返回了错误（${response.status}）`);
         return new Uint8Array(await response.arrayBuffer());
       },
       timeoutMs,

@@ -58,6 +58,11 @@ MOCK_PORT=8795
 TEMP_ROOT="${TEMP:-/tmp}/synphoneo-visual"
 FIRST_RUN="$TEMP_ROOT/first-run"
 STASH="$TEMP_ROOT/legacy"
+# The real window remembers its last place, density and scroll in view.json. The
+# harness starts from the app's fresh default every time and puts the file back.
+REAL_VIEW="$APPDATA/io.github.lsj5031.synphoneo/view.json"
+SAVED_VIEW="$STASH/view.json.saved"
+VIEW_STASHED=0
 rm -rf "$TEMP_ROOT"
 mkdir -p "$TEMP_ROOT/backup"
 
@@ -84,6 +89,21 @@ stash_legacy() {
 restore_legacy() {
   if [ -f "$STASH/client.json" ]; then mv "$STASH/client.json" nas.config.json; fi
   if [ -f "$STASH/repo.json" ]; then mv "$STASH/repo.json" ../nas.config.json; fi
+}
+
+stash_view() {
+  mkdir -p "$STASH"
+  if [ "$VIEW_STASHED" = "0" ] && [ -f "$REAL_VIEW" ]; then
+    cp "$REAL_VIEW" "$SAVED_VIEW"
+  fi
+  rm -f "$REAL_VIEW"
+  VIEW_STASHED=1
+}
+
+restore_view() {
+  if [ "$VIEW_STASHED" = "1" ]; then
+    if [ -f "$SAVED_VIEW" ]; then cp "$SAVED_VIEW" "$REAL_VIEW"; else rm -f "$REAL_VIEW"; fi
+  fi
 }
 
 is_login_flow() {
@@ -165,12 +185,14 @@ finish() {
   stop_library
   stop_login
   stop_mock
+  restore_view
   rm -rf "$FIRST_RUN"
 }
 trap finish EXIT
 
 start_library() {
   if [ -n "$RUN_PID" ]; then return 0; fi
+  stash_view
   LOG="$TEMP_ROOT/run.log"
   echo "[visual] starting a window on the real library"
   nsh run --target windows --port "$PORT" >"$LOG" 2>&1 &

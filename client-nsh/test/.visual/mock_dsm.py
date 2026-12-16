@@ -282,7 +282,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "image failed"}, status=500)
                 return
             if sc == "image-slow" and size == "xl":
-                time.sleep(4)
+                # Held until well after the flow takes its picture: the window is torn
+                # down with the request still on the wire, so the loading state stays put.
+                time.sleep(20)
             path = os.path.join(THUMBS, f"t{unit % 8}.jpg")
             try:
                 with open(path, "rb") as fh:
@@ -410,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if api == "SYNO.Foto.Browse.Folder" and method == "list":
             if sc == "folder-slow":
-                time.sleep(4)
+                time.sleep(20)
             if sc == "folder-error":
                 self.send_json(auth_error(801))
                 return
@@ -435,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if api == "SYNO.Foto.Browse.Album" and method == "list":
             if sc == "album-list-slow":
-                time.sleep(4)
+                time.sleep(20)
             if sc == "album-error":
                 self.send_json(auth_error(801))
                 return
@@ -499,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if api == "SYNO.Foto.Browse.Timeline":
             if sc == "timeline-slow":
-                time.sleep(5)
+                time.sleep(20)
             if sc == "empty-library":
                 self.send_json(timeline_body([]))
                 return
@@ -515,7 +517,7 @@ class Handler(BaseHTTPRequestHandler):
             album_id = None if album_raw == "" or album_raw.startswith("[") else album_raw
             if sc == "timeline-slow" and album_id is None:
                 # The first page, not just the month buckets, is still on the wire.
-                time.sleep(5)
+                time.sleep(20)
             passphrase = first("passphrase")
             if sc == "album-open-error" and album_id is not None:
                 # A 200 the parser refuses: the error notice, not the "empty" screen
@@ -548,7 +550,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if method in ("list", "list_with_filter"):
                     if sc == "album-slow":
-                        time.sleep(4)
+                        time.sleep(20)
                     offset = int(first("offset") or 0)
                     limit = int(first("limit") or 120)
                     first_idx = album["firstIndex"]

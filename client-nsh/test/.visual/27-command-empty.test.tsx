@@ -1,13 +1,12 @@
 import { test } from "nsh/test";
 // 27. The command palette with a query that matches nothing.
-import { clearConditions, escape, openLibrary, quietAtMonth, shotPair, TIMELINE_MONTH } from "./lib";
+import { clearConditions, escape, openCommandPalette, openLibrary, quietAtMonth, shotPair, TIMELINE_MONTH } from "./lib";
 import type { App } from "./lib";
 
 async function show(app: App) {
   await escape(app);
   await quietAtMonth(app, TIMELINE_MONTH);
-  await app.keyboard.press("mod+k");
-  await app.waitFor("id:command-palette", { timeout: 15_000 });
+  await openCommandPalette(app);
   await app.type("id:command-input", "zzzz");
   await app.waitFor("id:command-empty", { timeout: 15_000 });
 }

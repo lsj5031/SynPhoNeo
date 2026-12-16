@@ -1,13 +1,12 @@
 import { test } from "nsh/test";
 // 15. The place list under the path: the library, the albums and the folder tree.
-import { clearConditions, escape, openLibrary, quietAtMonth, shotPair, TIMELINE_MONTH } from "./lib";
+import { clearConditions, escape, openLibrary, openPlaces, quietAtMonth, shotPair, TIMELINE_MONTH } from "./lib";
 import type { App } from "./lib";
 
 async function show(app: App) {
   await escape(app);
   await quietAtMonth(app, TIMELINE_MONTH);
-  await app.press("id:path-open");
-  await app.waitFor("id:path-popover", { timeout: 15_000 });
+  await openPlaces(app);
   await app.wait(1200);
 }
 
