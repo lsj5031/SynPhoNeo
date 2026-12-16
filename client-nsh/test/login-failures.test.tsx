@@ -80,10 +80,10 @@ test("a certificate the system does not trust says why, and offers no way past i
   expect(app.shows("id:plaintext-warning")).toBe(false);
   expect(app.texts().every((text) => !text.includes("改用 http"))).toBe(true);
 
-  // The address stays what was typed, the scheme line keeps saying https, and the
+  // The address stays what was typed, no orphan encryption label appears, and the
   // password is still there for the next press.
   expect(app.value("id:login-url")).toBe("https://127.0.0.1:5099");
-  expect(app.texts()).toContain("加密连接");
+  expect(app.texts()).not.toContain("加密连接");
   expect(app.value("id:password-input")).toBe(PASSWORD);
 });
 

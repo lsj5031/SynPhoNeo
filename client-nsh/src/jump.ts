@@ -199,6 +199,8 @@ export function monthChoices(text: string, sections: readonly TimelineSection[],
         return monthIndex(b.year, b.month) - monthIndex(a.year, a.month);
       })
       .slice(0, MONTH_CHOICES)
+      // The chosen rows read newest first, the same order as the timeline.
+      .sort((a, b) => monthIndex(b.year, b.month) - monthIndex(a.year, a.month))
       .map((section) => rowOf(section));
 
   if (query.kind === "month") {
@@ -214,7 +216,14 @@ export function monthChoices(text: string, sections: readonly TimelineSection[],
           if (near !== far) return near - far;
           return monthIndex(b.year, b.month) - monthIndex(a.year, a.month);
         });
-      return { query, rows: [...found, ...rest].slice(0, MONTH_CHOICES).map((section) => rowOf(section)) };
+      const chosen = [...found, ...rest].slice(0, MONTH_CHOICES);
+      // The typed month stays in the list; the rows read newest first.
+      return {
+        query,
+        rows: chosen
+          .sort((a, b) => monthIndex(b.year, b.month) - monthIndex(a.year, a.month))
+          .map((section) => rowOf(section)),
+      };
     }
     return { query, rows: [rowOf(nearestTo(target))] };
   }

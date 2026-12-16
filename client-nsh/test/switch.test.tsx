@@ -33,6 +33,7 @@ test("切换账号 sits on the main screen and opens the form with the old value
   expect(app.texts()).toContain("切换账号");
 
   await openSwitchForm(app);
+  expect(app.texts()).toContain("切换并登录");
 
   // The address and the account are the saved ones and editable; the password is new.
   expect(app.value("id:switch-url")).toBe(URL);

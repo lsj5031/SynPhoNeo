@@ -633,6 +633,11 @@ export function Library(props: {
   const albumContent = computed(() => contentHeightOf(albumRows(), albumTile()));
   /** The axis's years, set with the rows: an empty grid is a set of empty spans. */
   const albumSpans = signal<YearSpan[]>([]);
+  /** The axes are drawn only while they hold years: an empty rail is not shown. */
+  const albumAxis = computed(() => place().kind === "albums" && albumOpen() !== null && byDate(openAlbumSort()));
+  const timelineAxis = computed(() => !keywordMode() && place().kind !== "albums" && byDate(librarySort()));
+  const albumAxisShown = computed(() => albumAxis() && albumSpans().length > 0);
+  const timelineAxisShown = computed(() => timelineAxis() && spans().length > 0);
   const albumCurrentYear = computed(
     () => albumSections().find((section) => section.label === albumSticky())?.year ?? 0,
   );
@@ -667,16 +672,27 @@ export function Library(props: {
     return count;
   });
   const open = computed(() => viewer() !== null);
+  /** An album's own grid is open (not the chooser): its count is the NAS's, not "loaded". */
+  const albumView = computed(() => place().kind === "albums" && albumOpen() !== null);
   const countLabel = computed(() => {
     if (searching()) return "搜索中…";
-    // An album says the NAS's own count for it, next to its name in the path.
-    if (place().kind === "albums" && albumOpen() !== null) return `${formatCount(albumTotal())} 张`;
+    // An album says the NAS's own count for it, next to its name in the path. A failed
+    // read clears the count instead of showing a stale number beside the error.
+    if (albumView()) return albumPhotosError() === "" ? `${formatCount(albumTotal())} 张` : "";
     // A folder (or a filter) with nothing in it is not still loading.
     if (total() === 0) return loading() ? "" : "0 张";
     const loaded = loadedCount();
     if (loaded === 0) return `${formatCount(total())} 张`;
     return `${formatCount(loaded)} / ${formatCount(total())} 张`;
   });
+  /** The count slot's hover text: an album's count is its own, never "loaded". */
+  const countTitle = computed(() =>
+    albumView()
+      ? albumPhotosError() === ""
+        ? `相册里共 ${formatCount(albumTotal())} 张`
+        : "相册里的照片读不到"
+      : `已载入 ${formatCount(loadedCount())} 张，共 ${formatCount(total())} 张`,
+  );
 
   /** Where the drawn window starts and how much content is left under it. */
   const windowTop = computed(() => {
@@ -893,15 +909,20 @@ export function Library(props: {
     }
     return list;
   });
-  /** Enough height for the rows, capped to the window so the last row stays in view. */
+  /**
+   * Enough height for every row and heading, with room under the last one so it is
+   * never cut mid-line by the scroll's edge, capped to the window.
+   */
   const pathListHeight = computed(() => {
     let height = 2;
     let previous = "";
     for (const entry of pathEntries()) {
-      if (entry.group !== "" && entry.group !== previous) height += 24;
+      // A heading is 16 pt line height + 8 top + 4 bottom padding = 28.
+      if (entry.group !== "" && entry.group !== previous) height += 28;
       previous = entry.group;
-      height += 32;
+      height += 33; // a 32 pt row and its 1 pt gap
     }
+    height += 10; // bottom padding
     const room = Math.max(140, windowSize().height - 180);
     return Math.min(height, room);
   });
@@ -1514,6 +1535,28 @@ export function Library(props: {
 
   /** The list is drawn only while it has a month to name. */
   const monthListShown = computed(() => monthOpen() && monthList().rows.length > 0);
+  /**
+   * The row Enter takes before an arrow moves the choice: the typed month itself
+   * when it is listed, else the month of the list nearest the one in view.
+   */
+  const monthDefaultIndex = computed(() => {
+    const rows = monthList().rows;
+    if (rows.length === 0) return 0;
+    const query = monthList().query;
+    if (query.kind === "month") {
+      const exact = rows.findIndex((row) => row.year === query.year && row.month === query.month);
+      if (exact >= 0) return exact;
+    }
+    if (query.kind === "year" || query.kind === "monthNumber") {
+      let best = 0;
+      for (let index = 1; index < rows.length; index++) {
+        if (Math.abs(rows[index]!.distance) < Math.abs(rows[best]!.distance)) best = index;
+      }
+      return best;
+    }
+    return 0;
+  });
+  const pickedMonthIndex = () => (monthChoice() < 0 ? monthDefaultIndex() : monthChoice());
 
   // Typing a month asks for that month's page while the keys are still going: Enter
   // lands on photos that are already here (or already on their way), not on a request
@@ -1534,11 +1577,11 @@ export function Library(props: {
     ensureItems(section.offset, section.offset + pageSize() * 2 - 1);
   });
 
-  /** The row Enter takes: the highlighted one, else the first. */
+  /** The row Enter takes: the highlighted one, else the list's default row. */
   function pickedMonth(): MonthChoice | undefined {
     const rows = monthList().rows;
     if (rows.length === 0) return undefined;
-    return rows[Math.min(Math.max(monthChoice(), 0), rows.length - 1)];
+    return rows[Math.min(Math.max(pickedMonthIndex(), 0), rows.length - 1)];
   }
 
   /** Puts the list away; the box goes back to naming the month the view is on. */
@@ -1567,13 +1610,14 @@ export function Library(props: {
   }
 
   /**
-   * Up/Down walk the list from the row Enter would take now (the first, while nothing
-   * is highlighted), wrapping at both ends. So the first press of Down visibly moves.
+   * Up/Down walk the list from the row Enter would take now (the default row, while
+   * nothing is highlighted), wrapping at both ends. So the first press of Down
+   * visibly moves.
    */
   function moveMonthChoice(delta: number) {
     const rows = monthList().rows;
     if (rows.length === 0) return;
-    const at = monthChoice() < 0 ? 0 : monthChoice();
+    const at = pickedMonthIndex();
     monthChoice.set(delta > 0 ? (at + 1) % rows.length : (at - 1 + rows.length) % rows.length);
   }
 
@@ -3655,7 +3699,7 @@ export function Library(props: {
                 />
               </If>
               <Scroll style={{ height: pathListHeight() }}>
-                <View style={{ gap: 1 }}>
+                <View style={{ gap: 1, paddingBottom: 10 }}>
                   {pathEntries().map((entry, index) => {
                     const previousGroup = pathEntries()[index - 1]?.group ?? "";
                     const heading = entry.group !== "" && entry.group !== previousGroup ? entry.group : "";
@@ -3752,20 +3796,22 @@ export function Library(props: {
                 style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: shape.control, ...floatingShadow() }}
               >
                 <Text style={{ color: colors.background, fontSize: 12 }}>
-                  {`已载入 ${formatCount(loadedCount())} 张，共 ${formatCount(total())} 张`}
+                  {countTitle()}
                 </Text>
               </Tooltip>
             }
           >
             <View style={{ width: 152, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <If when={total() > 0 && loadedCount() > 0}>
+              <If when={!albumView() && total() > 0 && loadedCount() > 0}>
                 <Text testID="count-prefix" class="text-muted-foreground" style={type("muted")}>
                   已载入
                 </Text>
               </If>
-              <Text testID="count-label" class="text-muted-foreground" style={type("muted", { numberOfLines: 1 })}>
-                {countLabel()}
-              </Text>
+              <If when={countLabel() !== ""}>
+                <Text testID="count-label" class="text-muted-foreground" style={type("muted", { numberOfLines: 1 })}>
+                  {countLabel()}
+                </Text>
+              </If>
             </View>
           </View>
         </If>
@@ -3997,8 +4043,8 @@ export function Library(props: {
                 }}
               >
                 {monthList().rows.map((row, index) => {
-                  // The first row is what Enter takes until an arrow moves the choice.
-                  const active = index === (monthChoice() < 0 ? 0 : monthChoice());
+                  // The default row is what Enter takes until an arrow moves the choice.
+                  const active = index === pickedMonthIndex();
                   return (
                     <Pressable
                       testID={`month-choice-${index}`}
@@ -4609,7 +4655,7 @@ export function Library(props: {
 
         {/* One rail on the left for every grid: the years when the order has them,
             otherwise the same 56 pt place so the grid starts at the same edge. */}
-        <If when={place().kind === "albums" && albumOpen() !== null && byDate(openAlbumSort())}>
+        <If when={albumAxisShown()}>
           <YearAxis
             testID="album-axis"
             yearTestID={(year) => `album-axis-${year}`}
@@ -4627,7 +4673,7 @@ export function Library(props: {
           />
         </If>
 
-        <If when={!keywordMode() && place().kind !== "albums" && byDate(librarySort())}>
+        <If when={timelineAxisShown()}>
           <YearAxis
             testID="timeline-axis"
             yearTestID={(year) => `axis-${year}`}
@@ -4646,12 +4692,7 @@ export function Library(props: {
           />
         </If>
 
-        <If
-          when={
-            !(place().kind === "albums" && albumOpen() !== null && byDate(openAlbumSort())) &&
-            !(!keywordMode() && place().kind !== "albums" && byDate(librarySort()))
-          }
-        >
+        <If when={!albumAxisShown() && !timelineAxisShown()}>
           <View style={{ width: AXIS_WIDTH, flexShrink: 0 }} />
         </If>
 
@@ -4790,14 +4831,6 @@ export function Library(props: {
                 <Notice
                   testID="album-empty"
                   title="这个 NAS 上没有相册"
-                  action={{
-                    label: "刷新",
-                    testID: "album-refresh",
-                    onPress: () => {
-                      albumsLoaded.set(false);
-                      void loadAlbums();
-                    },
-                  }}
                   style={{
                     position: "absolute",
                     top: 0,
@@ -5634,7 +5667,7 @@ export function Library(props: {
                   适应
                 </Button>
               </View>
-              <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", minWidth: 0 }}>
+              <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end" }}>
                 <IconButton
                   testID="viewer-next"
                   label="下一张"

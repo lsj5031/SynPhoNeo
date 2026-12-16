@@ -48,9 +48,13 @@ test("the sticky header names the month, and changes when one is crossed", async
 test("the pointer anywhere in the grid opens the year rail, as in an album", async () => {
   const app = await signIn();
 
-  // At rest the rail is the current year's own line: no year is drawn.
+  // At rest the rail is the current year's own line: no year is drawn, and the line
+  // is a visible mark (not an empty rail).
   await app.waitUntil(() => app.shows("id:timeline-axis"), { timeout: 10_000 });
   expect(app.shows("id:axis-2024")).toBe(false);
+  const mark = app.layout("id:timeline-axis-year-line");
+  expect(mark).not.toBeNull();
+  expect(mark!.height).toBeGreaterThan(4);
 
   // The pointer over the photos, not over the rail: the whole grid opens it, which is
   // the rule the album grid already follows.
@@ -62,6 +66,21 @@ test("the pointer anywhere in the grid opens the year rail, as in an album", asy
   // Off the grid it folds back to the line.
   await app.hover("id:main-toolbar");
   await app.waitUntil(() => !app.shows("id:axis-2024"), { timeout: 5_000 });
+});
+
+test("an empty library shows no empty year rail", async () => {
+  const app = await open("../FixtureApp.tsx", {
+    network: dsmRoutes({ auth: "no-otp", buckets: [], total: 0 }),
+    ...VIEWPORT,
+    platform: "windows",
+  });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", PASSWORD);
+  await app.press("id:password-submit");
+  await app.waitFor("id:empty-hint", { timeout: 20_000 });
+  // Nothing to put on the axis: the rail and its borders are gone, only the 56 pt
+  // alignment place stays so the grid edge does not jump.
+  expect(app.shows("id:timeline-axis")).toBe(false);
 });
 
 test("to the end and back to the top leaves no blank stretch", async () => {

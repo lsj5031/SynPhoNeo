@@ -66,6 +66,8 @@ export function YearAxis(props: {
     void reveal.play(axisFadeFrames());
   });
   const currentSpan = props.spans.find((span) => span.year === props.current);
+  /** The track's real height (the outer column minus its 4 pt top and bottom padding). */
+  const trackHeight = () => Math.max(0, barHeight() - 8);
   let startY = 0;
   let wasDrag = false;
 
@@ -112,8 +114,8 @@ export function YearAxis(props: {
               style={{
                 position: "absolute",
                 left: 5,
-                top: `${(currentSpan?.start ?? 0) * 100}%`,
-                height: `${Math.max(0.02, (currentSpan?.end ?? 0) - (currentSpan?.start ?? 0)) * 100}%`,
+                top: Math.round(trackHeight() * (currentSpan?.start ?? 0)),
+                height: Math.max(2, Math.round(trackHeight() * ((currentSpan?.end ?? 0) - (currentSpan?.start ?? 0)))),
                 width: 3,
                 borderRadius: shape.small,
               }}

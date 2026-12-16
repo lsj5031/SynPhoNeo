@@ -267,9 +267,6 @@ export function AuthGate(props: {
   }
 
   /** Only the connection fact: the address field already shows the address itself. */
-  function connectionText(): string {
-    return connectionOf(shownUrl()).plaintext ? "明文连接，密码不加密" : "加密连接";
-  }
 
   /** An address the form refused: its error is the only line the field needs. */
   function addressRejected(): boolean {
@@ -1049,14 +1046,6 @@ export function AuthGate(props: {
                 sits here and the password stays where it was typed. */}
             <FieldErrorSlot testID="login-address-error" text={errorOn() === "address" ? errorText() : ""} />
 
-            {/* The connection fact unless the plaintext card below already says it:
-                the address field above already carries the URL, so it is not repeated. */}
-            <If when={!plaintextAsk()}>
-              <Text testID="login-scheme" class="text-muted-foreground" style={type("muted")}>
-                {connectionText()}
-              </Text>
-            </If>
-
             {/* A password on http:// travels in the clear. The address still works, but
                 nothing is sent until this host is confirmed once, and the safe answer —
                 the same machine over https — is the one that comes first. */}
@@ -1257,13 +1246,8 @@ export function AuthGate(props: {
             />
             <FieldErrorSlot testID="switch-address-error" text={errorOn() === "address" ? errorText() : ""} />
 
-            {/* One security line under the address field: the URL is already in the
-                field, so only the connection fact and, on http, the https action show. */}
-            <If when={!addressRejected() && !connectionOf(shownUrl()).plaintext && !plaintextAsk()}>
-              <Text testID="switch-security" class="text-muted-foreground" style={type("muted")}>
-                加密连接
-              </Text>
-            </If>
+            {/* Only a plaintext connection has something to do here: on https there
+                is no control, so no orphan label sits between the fields. */}
             <If when={!addressRejected() && connectionOf(shownUrl()).plaintext && !plaintextAsk()}>
               <SecurityAction
                 textTestID="switch-security"
@@ -1328,7 +1312,7 @@ export function AuthGate(props: {
             style={{ width: 380 }}
             onPress={() => void submitSwitch()}
           >
-            {switching() ? "连接中…" : "切换并登录"}
+            {switching() ? "连接中…" : reLogin() ? "登录" : "切换并登录"}
           </Button>
           <Pressable
             testID="remember-password"

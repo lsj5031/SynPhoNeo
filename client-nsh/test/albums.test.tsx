@@ -260,6 +260,51 @@ test("a library bigger than one answer shows every album", async () => {
   expect(app.shows("id:album-empty")).toBe(false);
 });
 
+test("an empty album list has one refresh action, in the toolbar", async () => {
+  const app = await signIn({ ...big(0) });
+
+  await goAlbums(app);
+  await app.waitFor("id:album-empty", { timeout: 20_000 });
+  expect(app.shows("id:albums-refresh")).toBe(true);
+  expect(app.texts().filter((text) => text === "刷新").length).toBe(1);
+  expect(app.shows("id:album-refresh")).toBe(false);
+});
+
+test("an album whose list is not readable says so plainly and shows no stale count", async () => {
+  const base = dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total });
+  const handler = base[ENDPOINT];
+  const network = {
+    ...base,
+    [ENDPOINT]: async (request: { url: string; body?: string | null }) => {
+      const params = new URLSearchParams(request.body ?? "");
+      if (
+        params.get("api") === "SYNO.Foto.Browse.Item" &&
+        params.get("method") === "list" &&
+        params.get("album_id") === String(ALBUMS[0].id)
+      ) {
+        return { body: { success: true, data: { list: "bad" } } };
+      }
+      return handler(request);
+    },
+  };
+  const app = await open("../FixtureApp.tsx", { network, width: 1600, height: 1000 });
+  await app.waitFor("id:password-input", { timeout: 20_000 });
+  await app.type("id:password-input", "fixture-password");
+  await app.press("id:password-submit");
+  await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+
+  await goAlbums(app);
+  await app.waitFor(`id:album-${ALBUMS[0].id}`, { timeout: 10_000 });
+  await app.press(`id:album-${ALBUMS[0].id}`);
+  await app.waitFor("id:album-photos-error", { timeout: 20_000 });
+
+  // Plain words, and the toolbar count is cleared rather than keeping the NAS count.
+  expect(app.texts()).toContain("相册的内容读不出来，请重试。");
+  expect(app.texts().some((text) => text.includes("格式不对") || text.includes("NAS 返回"))).toBe(false);
+  expect(app.shows("id:count-label")).toBe(false);
+  expect(app.texts().some((text) => text.includes("已载入"))).toBe(false);
+});
+
 test("a page that fails after the first keeps the albums already read, and the retry finishes", async () => {
   const total = 260;
   const options: StubOptions = { ...big(total), albumFailAfterFirstPage: true };

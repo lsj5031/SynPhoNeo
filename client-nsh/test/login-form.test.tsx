@@ -105,18 +105,19 @@ test("an address typed in full signs in, and the pair is kept for the next start
   );
 });
 
-test("a host typed on its own is shown as https, and a plaintext port is shown as http", async () => {
+test("a host typed on its own is https with no orphan label, and a plaintext port shows the warning", async () => {
   const app = await open("../FixtureLogin.tsx", {
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
 
   await app.waitFor("id:login-url", { timeout: 20_000 });
-  // A bare host is https on DSM's secure port, and the line under the field says so
-  // before anything is sent.
+  // A bare host is https on DSM's secure port. With no control to operate there is
+  // no grey “加密连接” label between the address and the account field.
   await app.clear("id:login-url");
   await app.type("id:login-url", "nas.local");
-  expect(app.texts()).toContain("加密连接");
+  expect(app.texts()).not.toContain("加密连接");
+  expect(app.shows("id:login-scheme")).toBe(false);
 
   // A plaintext port is the one way to http from a typed address: the warning card
   // and its one confirmation say so once, without a second grey line repeating it.

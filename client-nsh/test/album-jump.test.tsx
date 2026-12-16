@@ -156,7 +156,7 @@ test("the box takes the shapes a person writes, and says where Enter goes", asyn
   expect(app.texts()).toContain("2024 年 3 月");
   await app.keyboard.press("escape");
 
-  // A year is its months, nearest first.
+  // A year is its months, newest first like the timeline.
   await typeMonth(app, "2024");
   expect(app.count("id:month-choice-0")).toBe(1);
   expect(app.count("id:month-choice-1")).toBe(1);
@@ -212,11 +212,11 @@ test("a jump lands the month's header under the bar, up and down the album", asy
   expect(await waitHeaderUnderBar(app, 2)).toBe(0);
   expect(barMonth(app)).toBe("2024 年 3 月");
 
-  // A click on a row jumps too. From March, 2024's months are nearest first, so
-  // June is the second row: the click takes that one.
+  // A click on a row jumps too. A year's months read newest first, so June is the
+  // first row even from March: the click takes that one.
   await typeMonth(app, "2024");
   expect(app.count("id:month-choice-1")).toBe(1);
-  await app.press("id:month-choice-1");
+  await app.press("id:month-choice-0");
   expect(await waitHeaderUnderBar(app, 1)).toBe(0);
   expect(barMonth(app)).toBe("2024 年 6 月");
 

@@ -74,8 +74,11 @@ test("a password that no longer works shows the bar once and stops probing", asy
   await app.wait(TWO_MINUTES);
   expect(logins(app).length).toBe(attempts);
 
-  // The button opens the prefilled form.
+  // The button opens the prefilled form, with the plain sign-in label: no account is
+  // being switched here.
   await app.press("id:relogin-open");
   await app.waitFor("id:switch-url", { timeout: 20_000 });
   expect(app.value("id:switch-account-input")).toBe("fixture");
+  expect(app.texts()).toContain("登录");
+  expect(app.texts()).not.toContain("切换并登录");
 });

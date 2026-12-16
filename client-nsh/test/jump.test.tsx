@@ -48,9 +48,19 @@ test("the list is the months the text names, or the nearest one with photos", ()
   expect(march.rows.map((row) => row.label)).toEqual(["2024 年 3 月"]);
   expect(march.rows[0]?.detail).toBe("40 张");
 
-  // A year is its own months, nearest first.
+  // A year is its own months, newest first — the same order as the timeline.
   const year = monthChoices("2024", SECTIONS, "2025-2");
   expect(year.rows.map((row) => row.label)).toEqual(["2024 年 12 月", "2024 年 3 月"]);
+
+  // A typed month stays in the list, and every row reads newest first even across a
+  // year boundary (the old order alternated around the typed month).
+  const exact = monthChoices("2024-03", SECTIONS, "2025-2");
+  expect(exact.rows.map((row) => row.label)).toEqual([
+    "2025 年 2 月",
+    "2024 年 12 月",
+    "2024 年 3 月",
+    "2023 年 11 月",
+  ]);
 
   // A month that cannot exist is just a month with no photos: the nearest month is
   // the one row, with nothing said about it.

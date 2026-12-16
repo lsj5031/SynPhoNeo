@@ -226,6 +226,18 @@ test("one list under the path, and Esc puts it away", async () => {
   expect(app.shows("id:photo-grid")).toBe(true);
 });
 
+test("the path's list leaves room under its last row so nothing is cut mid-line", async () => {
+  const app = await signIn();
+  await openPath(app);
+  await app.waitFor("id:path-empty-folders", { timeout: 15_000 });
+  const popover = app.layout("id:path-popover");
+  const last = app.layout("id:path-empty-folders");
+  expect(popover).not.toBeNull();
+  expect(last).not.toBeNull();
+  // The last row sits wholly inside the popover, with the bottom padding still below it.
+  expect(last!.y + last!.height).toBeLessThanOrEqual(popover!.y + popover!.height - 8);
+});
+
 test("a chosen place ends the path's list, and Esc takes it from its search box", async () => {
   const app = await signIn();
 

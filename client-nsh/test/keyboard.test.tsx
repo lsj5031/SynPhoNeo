@@ -67,6 +67,14 @@ test("/ goes to the search box, and Ctrl+K runs a command from the keyboard", as
   // Ctrl+K: the palette, typed into, chosen with the arrows and Enter.
   await app.keyboard.press("mod+k");
   await app.waitFor("id:command-palette", { timeout: 10_000 });
+  // With no matching row, the move and run hints are gone; Esc still closes.
+  await app.type("id:command-input", "zzzz");
+  await app.waitFor("id:command-empty", { timeout: 10_000 });
+  expect(app.shows("id:command-hint-select")).toBe(false);
+  expect(app.shows("id:command-hint-enter")).toBe(false);
+  expect(app.texts()).toContain("关闭");
+  expect(app.texts()).not.toContain("执行");
+  await app.clear("id:command-input");
   await app.type("id:command-input", "相册");
   await app.waitFor("id:command-view-albums", { timeout: 10_000 });
   await app.keyboard.press("enter");

@@ -275,18 +275,21 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
           </View>
         )}
         <View style={{ height: FOOTER_HEIGHT, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 6, flexShrink: 0 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <KeyCap>↑↓</KeyCap>
-            <Text class="text-muted-foreground" style={type("muted")}>
-              选择
-            </Text>
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <KeyCap>Enter</KeyCap>
-            <Text class="text-muted-foreground" style={type("muted")}>
-              执行
-            </Text>
-          </View>
+          {/* With no row to choose, the move and run hints would be lies: only close stays. */}
+          <If when={matches().length > 0}>
+            <View testID="command-hint-select" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <KeyCap>↑↓</KeyCap>
+              <Text class="text-muted-foreground" style={type("muted")}>
+                选择
+              </Text>
+            </View>
+            <View testID="command-hint-enter" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <KeyCap>Enter</KeyCap>
+              <Text class="text-muted-foreground" style={type("muted")}>
+                执行
+              </Text>
+            </View>
+          </If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <KeyCap>Esc</KeyCap>
             <Text class="text-muted-foreground" style={type("muted")}>

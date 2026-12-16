@@ -792,7 +792,7 @@ export class SynologyPhotos {
     })) as { list?: unknown } | null;
 
     const list = (data ?? {}).list;
-    if (!Array.isArray(list)) throw new SynologyError(undefined, "NAS 返回的相册内容格式不对");
+    if (!Array.isArray(list)) throw new SynologyError(undefined, "相册的内容读不出来，请重试。");
     return list.map(mapRow);
   }
 
