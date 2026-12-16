@@ -142,7 +142,7 @@ test("the box takes the shapes a person writes, and says where Enter goes", asyn
   // 2024/3 and 2403 are the same month, named in the list before Enter is pressed.
   await typeMonth(app, "2024/3");
   expect(app.texts()).toContain("2024 年 3 月");
-  expect(app.texts()).toContain("· 30 张 · 下方 11 个月");
+  expect(app.texts()).toContain("· 30 张");
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:month-list"), { timeout: 5000 });
 

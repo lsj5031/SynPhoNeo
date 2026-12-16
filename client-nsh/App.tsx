@@ -1,5 +1,5 @@
 import { effect, mount, signal, Text, View } from "nsh";
-import { Window } from "nsh/desktop";
+import { Application, Window } from "nsh/desktop";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,6 +17,7 @@ import { upgradeDataDir } from "./src/upgrade";
 import { messageOf } from "./src/shared";
 import { sweepThumbCache } from "./src/thumbs";
 import { FONT_SANS, type } from "./src/typography";
+import { colors, shape } from "./lib/ui/theme";
 
 const PAD = 16;
 const GAP = 8;
@@ -117,7 +118,7 @@ function App() {
             填一下 NAS 的地址
           </Text>
           <Text class="text-muted-foreground" style={type("body")}>
-            只需要地址和账号，密码在下一步输入。
+            填好地址和账号后连接 NAS。
           </Text>
           <View style={{ width: 380, gap: 8 }}>
             <Text class="text-muted-foreground" style={type("body")}>
@@ -125,12 +126,18 @@ function App() {
             </Text>
             <Input
               testID="setup-url"
+              invalid={formError() !== ""}
               value={urlDraft()}
               placeholder="192.168.1.10:5000"
               onChange={(event) => urlDraft.set(event.value)}
               onSubmit={() => void submitForm()}
               style={{ width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
             />
+            <If when={formError() !== ""}>
+              <Text testID="setup-error" class="text-destructive" style={type("body")}>
+                {formError()}
+              </Text>
+            </If>
             <Text class="text-muted-foreground" style={type("body")}>
               登录账号
             </Text>
@@ -143,13 +150,6 @@ function App() {
               style={{ width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
             />
           </View>
-          <If when={formError() !== ""}>
-            <View style={{ width: 380 }}>
-              <Text testID="setup-error" class="text-destructive" style={type("body")}>
-                {formError()}
-              </Text>
-            </View>
-          </If>
           <Button testID="setup-save" size="lg" style={{ width: 380 }} onPress={() => void submitForm()}>
             {saving() ? "保存中…" : "保存并连接"}
           </Button>
@@ -158,24 +158,46 @@ function App() {
 
       <If when={status() === "error"}>
         <View testID="startup-error" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
+          <View
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: shape.container,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: colors.primary,
+            }}
+          >
+            <Text style={{ color: colors.primaryForeground, fontSize: 24, fontWeight: 700 }}>
+              S
+            </Text>
+          </View>
           <Text class="text-foreground" style={type("title")}>
+            SynPhoNeo
+          </Text>
+          <Text class="text-foreground" style={type("body", { fontWeight: 600 })}>
             地址读不出来
           </Text>
           <Text class="text-muted-foreground" style={type("body", { textAlign: "center" })}>
             上次保存的设置读不出来。重新填写地址和账号就能继续。
           </Text>
-          <Button
-            testID="startup-edit"
-            size="lg"
-            onPress={() => {
-              urlDraft.set("");
-              accountDraft.set("");
-              formError.set("");
-              status.set("setup");
-            }}
-          >
-            填写地址
-          </Button>
+          <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+            <Button
+              testID="startup-edit"
+              size="lg"
+              onPress={() => {
+                urlDraft.set("");
+                accountDraft.set("");
+                formError.set("");
+                status.set("setup");
+              }}
+            >
+              填写地址
+            </Button>
+            <Button testID="startup-exit" size="lg" variant="secondary" onPress={() => Application.quit()}>
+              退出
+            </Button>
+          </View>
         </View>
       </If>
 

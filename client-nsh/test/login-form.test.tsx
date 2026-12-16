@@ -125,7 +125,8 @@ test("a host typed on its own is shown as https, and a plaintext port is shown a
   expect(app.shows("id:login-scheme")).toBe(false);
   expect(app.texts()).not.toContain("http://nas.local:5000 · 明文连接，密码不加密");
   expect(app.shows("id:plaintext-warning")).toBe(true);
-  expect(app.shows("id:plaintext-continue")).toBe(true);
+  // One action at a time: the safe upgrade first, the plaintext yes once a login asks.
+  expect(app.shows("id:plaintext-continue")).toBe(false);
   expect(app.shows("id:plaintext-upgrade")).toBe(true);
 });
 

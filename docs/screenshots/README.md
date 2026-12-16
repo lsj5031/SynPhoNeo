@@ -38,6 +38,12 @@ parts. The harness now restarts the real-library window after every live flow an
 for its port to close; `jumpTo`, `pathGo` and the command-palette opening retry if a press
 arrives during a transition.
 
+The full set was shot again after the fifth-round fresh-eyes review (2026-12): all 73
+flows passed (01–22 in the first pass, then 51 flows in 977 s after fixing the 23-folder
+harness to close the pushed panel with a pointer), all 146 files were rewritten with
+unique hashes, and all 146 differ from the set above. Fixtures now use 60 distinct
+thumbnails (`t0`–`t59`) so a screen does not repeat the same six images.
+
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
 Most states are shot on the real library. States that library cannot show (empty

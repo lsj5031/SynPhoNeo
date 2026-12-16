@@ -43,7 +43,7 @@ export async function dismiss(app: App) {
     ["id:sort-menu", "id:sort-backdrop"],
     ["id:month-list", "id:month-backdrop"],
     ["id:path-popover", "id:path-backdrop"],
-    ["id:folder-panel", "id:folder-backdrop"],
+    ["id:folder-panel", "id:folder-toggle"],
     ["id:toolbar-more-menu", "id:toolbar-more"],
     ["id:filter-menu", "id:filter-open"],
   ];

@@ -87,7 +87,7 @@ test("a year on the axis narrows the library, its months and its axis", async ()
     ]),
   );
   // The range is the path's last item, not a chip in the filter row.
-  expect(app.texts()).toContain("2023");
+  expect(app.texts().some((text) => text.includes("2023"))).toBe(true);
   expect(app.shows("id:chip-date")).toBe(false);
 
   // Scrolling inside the filtered list keeps loading with the same condition.

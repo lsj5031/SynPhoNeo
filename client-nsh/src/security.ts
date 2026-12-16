@@ -23,8 +23,7 @@ const IMPLIED_HTTP_PORT = 80;
  * What the login form says when an http:// connection would carry the password: the
  * words are named here so every screen says the same thing.
  */
-export const PLAINTEXT_WARNING =
-  "这个地址用 http://，DSM 密码会以明文在网络上传输，同一网络里的人可以读到。";
+export const PLAINTEXT_WARNING = "此地址用 http://，密码会明文传输。";
 
 /**
  * What a certificate the system will not accept means: the senders cannot check that

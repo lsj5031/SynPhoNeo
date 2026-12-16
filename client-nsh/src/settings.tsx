@@ -5,6 +5,7 @@
 import { effect, keymap, Text, View } from "nsh";
 import { Button } from "@/components/ui/button";
 import { colors, shape } from "@/lib/ui/theme";
+import { IconButton, X } from "./icons";
 import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { type } from "./typography";
@@ -60,16 +61,14 @@ export function SettingsSheet(props: {
       <View
         testID="settings-sheet"
         class="bg-background border border-border"
-        style={{ width: 620, borderRadius: shape.container, padding: 18, gap: 6, ...floatingShadow() }}
+        style={{ width: 620, borderRadius: shape.modal, padding: 20, gap: 6, ...floatingShadow() }}
       >
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Text class="text-foreground" style={type("title")}>
             设置
           </Text>
           <View style={{ flex: 1 }} />
-          <Button testID="settings-close" size="sm" variant="secondary" onPress={props.onClose}>
-            关闭
-          </Button>
+          <IconButton testID="settings-close" label="关闭" icon={X} tone="muted" onPress={props.onClose} />
         </View>
 
         {props.cache === undefined ? undefined : (

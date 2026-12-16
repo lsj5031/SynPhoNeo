@@ -133,15 +133,6 @@ function monthIndex(year: number, month: number): number {
 }
 
 /**
- * How far a month is from the one on screen, as the list says it: the grid runs
- * newest first, so a month later in time is above the one in view.
- */
-function distanceText(distance: number): string {
-  if (distance === 0) return "就是这里";
-  return distance > 0 ? `上方 ${distance} 个月` : `下方 ${-distance} 个月`;
-}
-
-/**
  * The month with photos nearest `year`/`month`; a tie goes to the earlier month, so
  * February between January and May lands on January. `undefined` for a list with no
  * months at all. The month box and an album's forward read both use this one rule.
@@ -191,7 +182,7 @@ export function monthChoices(text: string, sections: readonly TimelineSection[],
       label: section.label || jumpLabel(section),
       count: section.count,
       distance,
-      detail: `${formatCount(section.count)} 张 · ${distanceText(distance)}`,
+      detail: `${formatCount(section.count)} 张`,
     };
   };
 
@@ -211,9 +202,21 @@ export function monthChoices(text: string, sections: readonly TimelineSection[],
       .map((section) => rowOf(section));
 
   if (query.kind === "month") {
+    const target = monthIndex(query.year, query.month);
     const found = sections.filter((section) => section.year === query.year && section.month === query.month);
-    if (found.length > 0) return { query, rows: found.map((section) => rowOf(section)) };
-    return { query, rows: [rowOf(nearestTo(monthIndex(query.year, query.month)))] };
+    if (found.length > 0) {
+      const rest = sections
+        .filter((section) => !(section.year === query.year && section.month === query.month))
+        .slice()
+        .sort((a, b) => {
+          const near = Math.abs(monthIndex(a.year, a.month) - target);
+          const far = Math.abs(monthIndex(b.year, b.month) - target);
+          if (near !== far) return near - far;
+          return monthIndex(b.year, b.month) - monthIndex(a.year, a.month);
+        });
+      return { query, rows: [...found, ...rest].slice(0, MONTH_CHOICES).map((section) => rowOf(section)) };
+    }
+    return { query, rows: [rowOf(nearestTo(target))] };
   }
 
   if (query.kind === "impossible") {

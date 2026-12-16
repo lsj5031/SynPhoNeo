@@ -1,5 +1,4 @@
-// The folder tree floats over the grid (specs/synphoneo-ui.md, rule 3): opening it
-// must not move a single tile, because it is out of the row rather than beside it.
+// The folder tree pushes the grid beside it: opening it never covers a tile.
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes } from "./fixtures/dsm";
@@ -19,29 +18,28 @@ async function signIn() {
   return app;
 }
 
-test("the folder overlay leaves every tile where it was", async () => {
+test("the folder panel pushes the grid and never covers its first tile", async () => {
   const app = await signIn();
 
-  // The yardsticks: the grid's own box, the first tile, and the one after it (the
-  // second tile's x says how wide a column is, so it also counts the columns).
   const gridBefore = app.layout("id:photo-grid");
   const firstBefore = app.layout("label:IMG_00001.jpg");
-  const secondBefore = app.layout("label:IMG_00002.jpg");
   expect(gridBefore).not.toBe(null);
   expect(firstBefore).not.toBe(null);
-  expect(secondBefore).not.toBe(null);
 
   await app.press("id:folder-toggle");
   await app.waitFor("id:folder-panel", { timeout: 10_000 });
   await app.waitFor("id:folder-node-90", { timeout: 10_000 });
 
+  const panel = app.layout("id:folder-panel");
   const gridAfter = app.layout("id:photo-grid");
   const firstAfter = app.layout("label:IMG_00001.jpg");
-  const secondAfter = app.layout("label:IMG_00002.jpg");
-  // Same width, same column, same first row: the overlay took nothing from the grid.
-  expect(gridAfter).toEqual(gridBefore);
-  expect(firstAfter).toEqual(firstBefore);
-  expect(secondAfter).toEqual(secondBefore);
+  expect(panel).not.toBe(null);
+  expect(gridAfter).not.toBe(null);
+  expect(firstAfter).not.toBe(null);
+  if (panel === null || gridBefore === null || gridAfter === null || firstBefore === null || firstAfter === null) return;
+  // The grid starts at the panel's right edge, and its tiles move right with it.
+  expect(gridAfter.x).toBeGreaterThanOrEqual(panel.x + panel.width - 1);
+  expect(firstAfter.x).toBeGreaterThan(firstBefore.x);
 });
 
 test("outside, Esc and picking a folder put it away; a press inside does not", async () => {
@@ -54,9 +52,8 @@ test("outside, Esc and picking a folder put it away; a press inside does not", a
   await app.press("id:folder-toggle-90");
   expect(app.shows("id:folder-panel")).toBe(true);
 
-  // The backdrop is the rest of the grid: a press there puts it away.
-  expect(app.shows("id:folder-backdrop")).toBe(true);
-  await app.press("id:folder-backdrop");
+  // The toolbar button puts it away too.
+  await app.press("id:folder-toggle");
   await app.waitUntil(() => !app.shows("id:folder-panel"), { timeout: 10_000 });
 
   // The keyboard opens it too (f), and Esc is what closes it.

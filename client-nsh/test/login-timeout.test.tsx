@@ -26,14 +26,13 @@ test("a NAS that never answers ends the login with an error and a retry", async 
   // The wait ends in an error the user can read, not in "登录中…" for ever.
   await app.waitFor("id:login-error", { timeout: 20_000 });
   expect(app.texts().join(" ")).toContain("没有响应");
-  expect(app.shows("id:login-retry")).toBe(true);
   expect(app.enabled("id:password-submit")).toBe(true);
   expect(app.texts()).not.toContain("登录中…");
   expect(logins(app).length).toBe(1);
 
-  // The NAS answers again: the retry sends the login a second time and signs in.
+  // The NAS answers again: the same 登录 button sends the login a second time and signs in.
   control.loginDelayMs = 0;
-  await app.press("id:login-retry");
+  await app.press("id:password-submit");
   await app.waitFor("id:tile", { timeout: 20_000 });
   expect(logins(app).length).toBe(2);
 });

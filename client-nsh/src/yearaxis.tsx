@@ -171,16 +171,9 @@ export function YearAxis(props: {
                 activeStyle={pressLook()}
                 focusVisibleStyle={focusLook()}
               >
-                {/* A year with a sliver of the bar has no room for its number: two labels
-                    stacked on top of each other say less than one. The year in view keeps it. */}
-                <If when={current || (span.end - span.start) * barHeight() >= 10}>
-                  <Text
-                    class={current ? "text-foreground" : "text-muted-foreground"}
-                    style={type("muted", current ? { fontWeight: 600 } : undefined)}
-                  >
-                    {span.year}
-                  </Text>
-                </If>
+                {/* The year is named in the header and the path; the rail itself stays
+                    an unlabelled scale, so no stray year floats in the gutter. */}
+                <View style={{ flex: 1 }} />
               </View>
             );
           })}

@@ -162,7 +162,7 @@ test("a month with no photos is the nearest month, with no message", async () =>
   expect(app.count("id:month-choice-0")).toBe(1);
   expect(app.count("id:month-choice-1")).toBe(0);
   expect(app.texts()).toContain("2025 年 1 月");
-  expect(app.texts().some((text) => text.includes("下方"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("张"))).toBe(true);
   saysNothingIsMissing(app);
   await app.keyboard.press("escape");
 

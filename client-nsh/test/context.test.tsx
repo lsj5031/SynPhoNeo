@@ -90,6 +90,8 @@ test("a chosen camera shows at once; the count catches up behind it", async () =
 
   const app = await open("../FixtureFacets.tsx", { network: slow, ...VIEWPORT });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
+  // The toolbar's tools wait until the load settles.
+  await app.waitUntil(() => app.enabled("id:filter-open"), { timeout: 15_000 });
 
   await openFilter(app, "camera");
   await app.waitFor("id:camera-option-180", { timeout: 10_000 });

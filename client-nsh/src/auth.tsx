@@ -91,6 +91,37 @@ function CheckBox(props: { on: boolean }) {
   );
 }
 
+/** One plain line and one action: the safe upgrade first, the plaintext yes once a login asks for it. */
+function PlaintextNotice(props: {
+  testID: string;
+  upgradeTestID: string;
+  continueTestID: string;
+  confirm: boolean;
+  onUpgrade: () => void;
+  onContinue: () => void;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 }}
+    >
+      <Text testID={`${props.testID}-text`} class="text-muted-foreground" style={type("body", { flex: 1 })}>
+        {PLAINTEXT_WARNING}
+      </Text>
+      <If when={props.confirm}>
+        <Button testID={props.continueTestID} size="sm" variant="outline" onPress={props.onContinue}>
+          仍用明文
+        </Button>
+      </If>
+      <If when={!props.confirm}>
+        <Button testID={props.upgradeTestID} size="sm" variant="outline" onPress={props.onUpgrade}>
+          改用 https://
+        </Button>
+      </If>
+    </View>
+  );
+}
+
 export function AuthGate(props: {
   config: NasConfig;
   store?: SessionStore;
@@ -677,8 +708,6 @@ export function AuthGate(props: {
           phase.set("otp");
         } else if (error.code === 400) {
           errorText.set(error.message);
-          password = "";
-          passwordDraft.set("");
           phase.set("password");
         } else {
           errorText.set(error.message);
@@ -840,13 +869,6 @@ export function AuthGate(props: {
     void signIn();
   }
 
-  /** The inline notice's retry: the same password again, or the form again. */
-  function retryLogin() {
-    if (busy) return;
-    if (password !== "") void signIn();
-    else void submitLogin();
-  }
-
   /** A row of the login list: both fields from the pair, the list closes. */
   function chooseAccount(entry: RecentAccount) {
     urlDraft.set(entry.url);
@@ -1006,11 +1028,13 @@ export function AuthGate(props: {
           </If>
 
           <View style={{ width: 380, gap: 6 }}>
+            <If when={phase() === "password"}>
             <Text class="text-muted-foreground" style={type("body")}>
               NAS 地址
             </Text>
             <Input
               testID="login-url"
+              invalid={errorOn() === "address" && errorText() !== ""}
               value={urlDraft()}
               placeholder="192.168.1.10:5000"
               onChange={(event) => urlDraft.set(event.value)}
@@ -1038,28 +1062,14 @@ export function AuthGate(props: {
                 nothing is sent until this host is confirmed once, and the safe answer —
                 the same machine over https — is the one that comes first. */}
             <If when={plaintextAsk()}>
-              <View
+              <PlaintextNotice
                 testID="plaintext-warning"
-                class="bg-card border border-border"
-                style={{ borderRadius: shape.control, padding: 10, gap: 8 }}
-              >
-                <Text testID="plaintext-warning-text" class="text-destructive" style={type("body")}>
-                  {PLAINTEXT_WARNING}
-                </Text>
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Button testID="plaintext-upgrade" size="sm" onPress={upgradeToSecure}>
-                    改用 https://
-                  </Button>
-                  <Button
-                    testID="plaintext-continue"
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => void approvePlaintext()}
-                  >
-                    仍然用明文发送密码
-                  </Button>
-                </View>
-              </View>
+                upgradeTestID="plaintext-upgrade"
+                continueTestID="plaintext-continue"
+                confirm={errorOn() === "address" && errorText().includes("先确认明文发送")}
+                onUpgrade={upgradeToSecure}
+                onContinue={() => void approvePlaintext()}
+              />
             </If>
 
             <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
@@ -1132,6 +1142,7 @@ export function AuthGate(props: {
               </View>
             </If>
 
+            </If>
             <If when={phase() === "password"}>
               <Text class="text-muted-foreground" style={type("body", { marginTop: 4 })}>
                 DSM 密码
@@ -1140,7 +1151,9 @@ export function AuthGate(props: {
                 testID="password-input"
                 masked
                 autoFocus
+                invalid={errorOn() === "password" && errorText() !== ""}
                 value={passwordDraft()}
+                placeholder="密码"
                 submitBehavior="submit"
                 onChange={(event) => passwordDraft.set(event.value)}
                 onSubmit={() => void submitLogin()}
@@ -1148,22 +1161,18 @@ export function AuthGate(props: {
               />
 
               <If when={errorOn() === "password" && errorText() !== ""}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Text testID="login-error" class="text-destructive" style={type("body", { flex: 1 })}>
-                    {errorText()}
-                  </Text>
-                  <Button testID="login-retry" size="sm" variant="secondary" busy={signingIn()} onPress={retryLogin}>
-                    重试
-                  </Button>
-                </View>
+                <Text testID="login-error" class="text-destructive" style={type("body")}>
+                  {errorText()}
+                </Text>
               </If>
 
               <Button
                 testID="password-submit"
                 size="lg"
-                variant={plaintextAsk() ? "secondary" : "default"}
+                disabled={passwordDraft() === ""}
                 busy={signingIn()}
                 onPress={() => void submitLogin()}
+                style={{ width: "100%" }}
               >
                 {signingIn() ? "登录中…" : "登录"}
               </Button>
@@ -1179,32 +1188,40 @@ export function AuthGate(props: {
             </If>
 
             <If when={phase() === "otp"}>
+              <View
+                testID="otp-summary"
+                class="bg-muted"
+                style={{ borderRadius: shape.control, paddingHorizontal: 10, paddingVertical: 7, marginTop: 4 }}
+              >
+                <Text class="text-muted-foreground" style={type("body", { numberOfLines: 1, textOverflow: "ellipsis" })}>
+                  {`${addressLabel(connectionOf(shownUrl()).url)} · ${accountDraft().trim()}`}
+                </Text>
+              </View>
               <Text testID="login-otp-hint" class="text-muted-foreground" style={type("body", { marginTop: 4 })}>
                 输入认证器里的 6 位验证码
               </Text>
               <Input
                 testID="otp-input"
                 autoFocus
+                invalid={errorOn() === "password" && errorText() !== ""}
                 value={codeDraft()}
                 placeholder="123456"
                 submitBehavior="submit"
                 onChange={(event) => codeDraft.set(event.value)}
                 onSubmit={() => void signIn()}
-                style={{ width: 180, fontFamily: FONT_SANS, fontSize: 13 }}
+                style={{ width: "100%", fontFamily: FONT_SANS, fontSize: 13 }}
               />
               <If when={errorOn() === "password" && errorText() !== ""}>
                 <Text testID="login-error" class="text-destructive" style={type("body")}>
                   {errorText()}
                 </Text>
               </If>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Button testID="otp-submit" size="lg" busy={signingIn()} onPress={() => void signIn()}>
-                  {signingIn() ? "验证中…" : "验证"}
-                </Button>
-                <Button testID="otp-back" variant="secondary" onPress={resetLogin}>
-                  切换账户
-                </Button>
-              </View>
+              <Button testID="otp-submit" size="lg" busy={signingIn()} onPress={() => void signIn()} style={{ width: "100%" }}>
+                {signingIn() ? "验证中…" : "验证"}
+              </Button>
+              <Button testID="otp-back" variant="secondary" onPress={resetLogin} style={{ width: "100%" }}>
+                切换账户
+              </Button>
             </If>
           </View>
         </View>
@@ -1234,6 +1251,7 @@ export function AuthGate(props: {
             </Text>
             <Input
               testID="switch-url"
+              invalid={errorOn() === "address" && errorText() !== ""}
               value={urlDraft()}
               placeholder="192.168.1.10:5000"
               onChange={(event) => urlDraft.set(event.value)}
@@ -1250,33 +1268,22 @@ export function AuthGate(props: {
                 port in use, and the plaintext yes. */}
             <If when={!plaintextAsk()}>
               <Text testID="switch-scheme" class="text-muted-foreground" style={type("muted")}>
-                {connectionText()}
+                {addressLabel(connectionOf(shownUrl()).url)}
+              </Text>
+              <Text testID="switch-security" class="text-muted-foreground" style={type("muted")}>
+                {connectionOf(shownUrl()).plaintext ? "明文连接，密码不加密" : "加密连接"}
               </Text>
             </If>
 
             <If when={plaintextAsk()}>
-              <View
+              <PlaintextNotice
                 testID="switch-plaintext-warning"
-                class="bg-card border border-border"
-                style={{ borderRadius: shape.control, padding: 10, gap: 8 }}
-              >
-                <Text class="text-destructive" style={type("body")}>
-                  {PLAINTEXT_WARNING}
-                </Text>
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Button testID="switch-plaintext-upgrade" size="sm" onPress={upgradeToSecure}>
-                    改用 https://
-                  </Button>
-                  <Button
-                    testID="switch-plaintext-continue"
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => void approvePlaintext()}
-                  >
-                    仍然用明文发送密码
-                  </Button>
-                </View>
-              </View>
+                upgradeTestID="switch-plaintext-upgrade"
+                continueTestID="switch-plaintext-continue"
+                confirm={errorOn() === "address" && errorText().includes("先确认明文发送")}
+                onUpgrade={upgradeToSecure}
+                onContinue={() => void approvePlaintext()}
+              />
             </If>
 
             <Text class="text-muted-foreground" style={type("body")}>
@@ -1284,6 +1291,7 @@ export function AuthGate(props: {
             </Text>
             <Input
               testID="switch-account-input"
+              invalid={errorOn() === "address" && errorText() !== ""}
               value={accountDraft()}
               placeholder="账号"
               onChange={(event) => accountDraft.set(event.value)}
@@ -1297,6 +1305,7 @@ export function AuthGate(props: {
               testID="password-input"
               masked
               autoFocus
+              invalid={errorOn() === "password" && errorText() !== ""}
               value={passwordDraft()}
               placeholder="密码"
               submitBehavior="submit"
@@ -1304,13 +1313,13 @@ export function AuthGate(props: {
               onSubmit={() => void submitSwitch()}
               style={{ fontFamily: FONT_SANS, fontSize: 13 }}
             />
+            <If when={errorOn() === "password" && errorText() !== ""}>
+              <Text testID="switch-error" class="text-destructive" style={type("body")}>
+                {errorText()}
+              </Text>
+            </If>
           </View>
 
-          <If when={errorOn() === "password" && errorText() !== ""}>
-            <Text testID="switch-error" class="text-destructive" style={type("body", { width: 380 })}>
-              {errorText()}
-            </Text>
-          </If>
           <If when={errorOn() === "config" && errorText() !== ""}>
             <Text testID="switch-error" class="text-destructive" style={type("body", { width: 380 })}>
               {errorText()}
@@ -1320,7 +1329,6 @@ export function AuthGate(props: {
           <Button
             testID="switch-submit"
             size="lg"
-            variant={plaintextAsk() ? "secondary" : "default"}
             busy={switching()}
             style={{ width: 380 }}
             onPress={() => void submitSwitch()}
@@ -1346,11 +1354,11 @@ export function AuthGate(props: {
           </If>
           {/* 退出登录 keeps the password (log in once); deleting it is the second
               action, and it takes a second press in this same place. */}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, width: 380 }}>
+          <View style={{ width: 380, gap: 6 }}>
             <Text
               testID="forget-note"
               class="text-muted-foreground"
-              style={type("muted", { flex: 1 })}
+              style={type("muted")}
             >
               {forgotten() !== ""
                 ? forgotten()
@@ -1364,6 +1372,7 @@ export function AuthGate(props: {
                 size="sm"
                 variant="secondary"
                 selected={forgetArmed()}
+                style={{ alignSelf: "flex-start" }}
                 onPress={() => void forgetStoredPassword()}
               >
                 {forgetArmed() ? "再按一次" : "忘记密码"}
@@ -1404,36 +1413,10 @@ export function AuthGate(props: {
             thumbs={thumbs()}
             months={months}
             facets={facets}
+            reloginFailed={reloginFailed}
+            reloginText={reloginText}
+            onRelogin={() => void switchAccount("会话已过期，请重新输入密码", { keepsView: true })}
           />
-          {/* A session that could not be renewed: a bar, not a page. The grid and its
-              cached thumbnails stay browsable; the button opens the prefilled form. */}
-          <If when={reloginFailed()}>
-            <View
-              testID="relogin-banner"
-              class="bg-card border-t border-border"
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                bottom: 0,
-                paddingHorizontal: 16,
-                paddingVertical: 12,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 12,
-              }}
-            >
-              <Text testID="relogin-reason" class="text-foreground" style={type("body", { flex: 1 })}>
-                {reloginText()}
-              </Text>
-              <Button
-                testID="relogin-open"
-                onPress={() => void switchAccount("会话已过期，请重新输入密码", { keepsView: true })}
-              >
-                重新登录
-              </Button>
-            </View>
-          </If>
         </View>
       </If>
       {/* The form screens need the host too, so 撤销 outlives the switch; it is the

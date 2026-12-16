@@ -33,7 +33,7 @@ test("the grid paints while the NAS is still working out the months", async () =
   expect(app.shows("id:sticky-month")).toBe(true);
 
   // Once the months land, the whole axis is there: the provisional view is gone.
-  await app.waitUntil(() => app.texts().includes("2017"), { timeout: 10_000 });
+  await app.waitUntil(() => app.shows("id:axis-2017"), { timeout: 10_000 });
   expect(app.count("id:tile")).toBeGreaterThan(10);
 });
 

@@ -19,13 +19,15 @@ export interface AppInputProps extends InputProps {
   plain?: boolean;
   /** Draw the frame and edge but not the inner focus ring (an outer ring is shown). */
   noRing?: boolean;
+  /** The field that failed validation: its edge carries the danger tint. */
+  invalid?: boolean;
 }
 
 const NO_OUTLINE: ViewStyle = { outlineStyle: "none", outlineWidth: 0, outlineOffset: 0 };
 
 export function Input(props: AppInputProps): JSX.Element {
   const focused = signal(false);
-  const [, rest] = split(props, ["plain", "noRing", "style", "onFocus", "onBlur"]);
+  const [, rest] = split(props, ["plain", "noRing", "invalid", "style", "onFocus", "onBlur"]);
   const look = () =>
     props.plain === true
       ? {
@@ -39,7 +41,7 @@ export function Input(props: AppInputProps): JSX.Element {
           paddingHorizontal: 8,
           borderRadius: shape.control,
           borderWidth: 1,
-          borderColor: focused() ? colors.ring : colors.edge,
+          borderColor: props.invalid === true ? colors.destructive : focused() ? colors.ring : colors.edge,
           backgroundColor: colors.card,
           color: colors.foreground,
           placeholderColor: colors.mutedForeground,

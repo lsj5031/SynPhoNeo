@@ -6,6 +6,7 @@ import { effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { colors, shape } from "@/lib/ui/theme";
+import { IconButton, X } from "./icons";
 import { floatingShadow } from "./feedback";
 import { Pressable } from "./pressable";
 import { type } from "./typography";
@@ -92,16 +93,14 @@ export function ShortcutsHelp(props: { onClose: () => void }) {
       <View
         testID="help-sheet"
         class="bg-background border border-border"
-        style={{ width: 620, maxHeight: "82%", borderRadius: shape.container, padding: 18, gap: 10, overflow: "hidden", ...floatingShadow() }}
+        style={{ width: 620, maxHeight: "82%", borderRadius: shape.modal, padding: 20, gap: 12, overflow: "hidden", ...floatingShadow() }}
       >
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Text class="text-foreground" style={type("title")}>
             快捷键
           </Text>
           <View style={{ flex: 1 }} />
-          <Button testID="help-close" size="sm" variant="secondary" onPress={props.onClose}>
-            关闭
-          </Button>
+          <IconButton testID="help-close" label="关闭" icon={X} tone="muted" onPress={props.onClose} />
         </View>
         <View style={{ gap: 6 }}>
           {SHORTCUTS.map((shortcut) => (
@@ -197,19 +196,25 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
       <View
         testID="command-palette"
         class="bg-background border border-border"
-        style={{ width: 560, marginTop: 90, borderRadius: shape.container, padding: 10, gap: 8, ...floatingShadow() }}
+        style={{ width: 560, marginTop: 90, borderRadius: shape.modal, padding: 10, gap: 8, ...floatingShadow() }}
       >
         <Input
           testID="command-input"
           value={query()}
-          placeholder="输入命令，或月份如 2026-11"
+          placeholder="搜索命令或月份"
           onChange={(event) => query.set(event.value)}
-          style={{ width: "100%", fontFamily: "sans-serif", fontSize: 13 }}
+          plain
+          style={{ width: "100%", height: 32, paddingHorizontal: 8, borderRadius: shape.control, backgroundColor: colors.muted, fontFamily: "sans-serif", fontSize: 13 }}
         />
         {matches().length === 0 ? (
-          <Text testID="command-empty" class="text-muted-foreground" style={type("body", { padding: 8 })}>
-            没有匹配的命令
-          </Text>
+          <View testID="command-empty" style={{ padding: 8, gap: 4 }}>
+            <Text class="text-muted-foreground" style={type("body")}>
+              没有匹配的命令
+            </Text>
+            <Text class="text-muted-foreground" style={type("muted")}>
+              试试输入月份如 2026-11，或「刷新」「设置」。
+            </Text>
+          </View>
         ) : (
           <View style={{ position: "relative" }}>
           <Scroll style={{ height: listHeight() }} onScroll={(event) => scrollTop.set(event.offset.y)}>
@@ -271,6 +276,17 @@ export function CommandPalette(props: { commands: readonly Command[]; onClose: (
           ) : undefined}
           </View>
         )}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 6 }}>
+          <Text class="text-muted-foreground" style={type("muted")}>
+            ↑↓ 选择
+          </Text>
+          <Text class="text-muted-foreground" style={type("muted")}>
+            Enter 执行
+          </Text>
+          <Text class="text-muted-foreground" style={type("muted")}>
+            Esc 关闭
+          </Text>
+        </View>
       </View>
     </View>
   );

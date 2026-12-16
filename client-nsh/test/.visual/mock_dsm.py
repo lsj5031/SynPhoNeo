@@ -303,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Held until well after the flow takes its picture: the window is torn
                 # down with the request still on the wire, so the loading state stays put.
                 time.sleep(20)
-            path = os.path.join(THUMBS, f"t{unit % 8}.jpg")
+            path = os.path.join(THUMBS, f"t{unit % 60}.jpg")
             try:
                 with open(path, "rb") as fh:
                     self.send_bytes(fh.read(), "image/jpeg")

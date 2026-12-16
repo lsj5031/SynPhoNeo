@@ -74,7 +74,7 @@ test("the offline line is one centred line under the bar at 960", async () => {
   await app.waitFor("id:tile-image", { timeout: 30_000 });
 
   failing = true;
-  await app.scroll("id:photo-grid", 3000);
+  await app.scroll("id:photo-grid", 6000);
   await app.waitFor("id:offline-banner", { timeout: 15_000 });
 
   const banner = app.layout("id:offline-banner");

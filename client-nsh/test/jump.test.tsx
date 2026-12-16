@@ -46,7 +46,7 @@ test("the list is the months the text names, or the nearest one with photos", ()
   // A bare 3 is the nearest March, with how far above it is and how many it holds.
   const march = monthChoices("3", SECTIONS, "2025-2");
   expect(march.rows.map((row) => row.label)).toEqual(["2024 年 3 月"]);
-  expect(march.rows[0]?.detail).toBe("40 张 · 下方 11 个月");
+  expect(march.rows[0]?.detail).toBe("40 张");
 
   // A year is its own months, nearest first.
   const year = monthChoices("2024", SECTIONS, "2025-2");
@@ -61,8 +61,8 @@ test("the list is the months the text names, or the nearest one with photos", ()
   const far = monthChoices("2099-13", SECTIONS, "2025-2");
   expect(far.rows.map((row) => row.label)).toEqual(["2025 年 2 月"]);
 
-  // The same month on screen is "就是这里", and text that is no month is no guess.
-  expect(monthChoices("2025-2", SECTIONS, "2025-2").rows[0]?.detail).toBe("30 张 · 就是这里");
+  // A month that exists names itself first with its plain count; no month is no guess.
+  expect(monthChoices("2025-2", SECTIONS, "2025-2").rows[0]?.detail).toBe("30 张");
   expect(monthChoices("十一月", SECTIONS, "2025-2").rows).toEqual([]);
 });
 

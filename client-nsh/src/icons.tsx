@@ -63,6 +63,13 @@ export const HelpIcon: IconNode = [
   ["path", { d: "M12 17h.01" }],
 ];
 
+/** A warning mark: the offline and expired-session bars. */
+export const AlertIcon: IconNode = [
+  ["path", { d: "M12 3 2.5 20h19z" }],
+  ["path", { d: "M12 9v5" }],
+  ["path", { d: "M12 17h.01" }],
+];
+
 /** An i in a circle: the photo's information, shown on request. */
 export const InfoIcon: IconNode = [
   ["circle", { cx: "12", cy: "12", r: "9" }],
