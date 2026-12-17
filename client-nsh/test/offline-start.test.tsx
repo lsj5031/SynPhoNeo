@@ -4,6 +4,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
+import { waitCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 1600, height: 1000 };
 
@@ -38,7 +39,7 @@ function tileLabels(node: unknown, out: string[] = []): string[] {
 
 test("a cold start with no NAS opens the cached library, thumbs, months and offline strip", async () => {
   const control = { offline: true };
-  const app = await open("../FixtureOfflinePlain.tsx", {
+  const app = await open("../FixtureOfflinePlain.tsx", { clock: {},
     network: offlineRoutes(control),
     ...VIEWPORT,
   });
@@ -74,12 +75,12 @@ test("a cold start with no NAS opens the cached library, thumbs, months and offl
   await app.press("id:reconnect");
   await app.waitUntil(() => !app.shows("id:offline-banner"), { timeout: 20_000 });
   await app.waitUntil(() => app.texts().includes("已载入"), { timeout: 20_000 });
-  expect(app.texts()).toContain("120 / 240 张");
+  await waitCount(app, 240);
   expect(app.texts()).not.toContain("缓存");
 });
 
 test("a saved filter, large density and scroll come back from the cache", async () => {
-  const app = await open("../FixtureOffline.tsx", {
+  const app = await open("../FixtureOffline.tsx", { clock: {},
     network: offlineRoutes(),
     ...VIEWPORT,
   });
@@ -103,7 +104,7 @@ test("a saved filter, large density and scroll come back from the cache", async 
 });
 
 test("only months.json on disk still gives the cached month bar and placeholders", async () => {
-  const app = await open("../FixtureOfflineMonths.tsx", {
+  const app = await open("../FixtureOfflineMonths.tsx", { clock: {},
     network: offlineRoutes(),
     ...VIEWPORT,
   });
@@ -119,7 +120,7 @@ test("only months.json on disk still gives the cached month bar and placeholders
 });
 
 test("an empty cache says plainly that nothing is offline, with a way to reconnect", async () => {
-  const app = await open("../FixtureOfflineEmpty.tsx", {
+  const app = await open("../FixtureOfflineEmpty.tsx", { clock: {},
     network: offlineRoutes(),
     ...VIEWPORT,
   });
@@ -135,7 +136,7 @@ test("an empty cache says plainly that nothing is offline, with a way to reconne
 
 test("a scheduled offline save does not crash after the session ends and re-login opens", async () => {
   const control = { offline: true, expired: false };
-  const app = await open("../FixtureOfflinePlain.tsx", {
+  const app = await open("../FixtureOfflinePlain.tsx", { clock: {},
     network: offlineRoutes(control),
     ...VIEWPORT,
   });
@@ -153,13 +154,13 @@ test("a scheduled offline save does not crash after the session ends and re-logi
   await app.waitFor("id:relogin-banner", { timeout: 20_000 });
   await app.press("id:relogin-open");
   await app.waitFor("id:switch-url", { timeout: 15_000 });
-  await app.wait(800);
+  await app.clock!.runFor(800);
   expect(app.shows("id:switch-url")).toBe(true);
   expect(app.texts()).toContain("重新登录");
 });
 
 test("a swept session still asks for the password, even with caches on disk", async () => {
-  const app = await open("../FixtureOfflinePlain.tsx", {
+  const app = await open("../FixtureOfflinePlain.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", expire: true }),
     ...VIEWPORT,
   });

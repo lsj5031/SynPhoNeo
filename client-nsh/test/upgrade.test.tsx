@@ -8,7 +8,7 @@ import { expect, open, test } from "nsh/test";
 const VIEWPORT = { width: 1280, height: 860 };
 
 test("a config in the old data folder is read after the app id changed", async () => {
-  const app = await open("../FixtureUpgrade.tsx", VIEWPORT);
+  const app = await open("../FixtureUpgrade.tsx", { ...VIEWPORT, clock: {} });
 
   await app.waitFor("id:login-url", { timeout: 20_000 });
   // The login page names what the old folder held, so the new data directory has it.

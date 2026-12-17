@@ -543,6 +543,22 @@ P3 只修便宜的，保留项在下面说明。
 - `nsh-devtools lint`（离线 fixture `FixtureOfflinePlain.tsx`，1280×860 与 960×640，浅色）：每个尺寸 2 errors / 4 warnings / 1 info，合计 4 errors / 8 warnings / 2 info。错误都是共享主题 `faint` token 对比度（浅色 background 2.52:1、card 2.72:1）；警告为 `success` 4.05:1、`warning` 3.93:1、深色 `faint` 3.49:1 / 3.16:1；info 为 `sibling-overlap`（离线文本与滚动视图）。本轮把 `InlineError` 底色从红色浅染改为 `colors.card`（白底 + 红下边框），消除了新离线条带 4.1:1 的对比度警告；`faint`/`success`/`warning` 属主题级改动，留待后续。
 - `scripts/visual.sh` 支持 76 的两阶段窗口与 `mock_dsm.py` 的 `offline-start` / `filter-fail` 场景。
 
+## 第十轮：测试去时钟与主题对比度（2026-12-17）
+
+本轮两件事：CI 测试去掉墙钟等待与瞬时计数断言（不提高任何超时），共享主题 token 对比度达到 WCAG AA。
+
+| 项 | 改之前 | 处理 | 验证 |
+| --- | --- | --- | --- |
+| CI 测试抖动 | 测试用真实时间等待，断言第二页到达前的瞬时计数（`120 / 240 张` 随后变 `240 / 240 张`）；路由函数用真实 `setTimeout` 延迟（`login-form` 慢登录 20 s 超时）；`app.wait(ms)` 与 `Date.now()` 请求顺序断言 | 全部 52 个 `test/*.test.tsx` 的 `open()` 加 `clock: {}`（手动时钟）；`test/fixtures/dsm.ts` 的登录延迟、`test/fixtures/network.ts` 的时间线/缩略图延迟、`context`/`jump-race`/`paging`/`albums`/`album-months` 的慢路由全部改成响应 `delay`（跟随手动时钟）；`app.wait(ms)` 改成条件等待或 `app.clock.runFor(ms)`；计数断言改用 `test/fixtures/counts.ts` 的 `waitCount`/`expectCount`（等已载入数达到目标）；`thumbs-queue.test.ts`/`thumbcache.test.tsx` 用微任务 flush 替代 `setTimeout`；`goAlbums` 重试循环改成条件等待；`context` 慢计数、`jump-race`、`login-form` 忙碌态、`firstpaint` 年轴展开、`paging` 预览页数、`thumbs` 快滚都改成确定性等待/假时钟 | 完整 `nsh test .` 268/268，约 26 s（原约 105 s）；连续 10 次全绿；测试代码里无 `app.wait(`、`setTimeout`、`Date.now()` 断言（仅 fixture 里缓存时间戳用 `Date.now()`） |
+| 共享主题对比度 | 浅色 `faint` 2.52:1（background）/ 2.72:1（card）；浅色 `success` 4.05:1、`warning` 3.93:1；深色 `faint` 3.49:1 / 3.16:1 | 只改 `client-nsh/theme.json`：浅色 `faint` 0.69542→0.54（4.69:1 / 5.06:1）、`success` 0.56078→0.52（4.78:1 / 5.15:1）、`warning` 0.5909→0.54（4.85:1 / 5.23:1）；深色 `faint` 0.54061→0.65（5.44:1 / 4.93:1）。保持原色相/彩度与层级（浅色 `faint` 仍比 `muted-foreground` 浅，深色仍比 `muted-foreground` 暗） | `nsh-devtools lint FixtureOfflinePlain.tsx` 1280×860 与 960×640 浅色：0 errors / 0 warnings / 1 info；`App.tsx` 启动屏：0 errors / 0 contrast warnings（余 1 条 `type-scale` 17pt 警告） |
+| 离线条 `sibling-overlap` info | lint 报离线条文本与 `view:206` 重叠 192×19 pt | 核对为误报：`view:206` 是滚动内容里被视口裁掉的首个月份头（`clipped=true`，滚动位置跳过首月头），离线条背景为不透明 `colors.card`，文本不压在它上面；不改布局 | lint 仍保留 1 条 info，已在此注明 |
+
+### 测试与截图 harness
+
+- 改动文件：52 个 `test/*.test.tsx`（统一 `clock: {}` 与条件等待）、`test/fixtures/dsm.ts`、`test/fixtures/network.ts`、`test/fixtures/nav.ts`、新 `test/fixtures/counts.ts`、`test/thumbcache.test.tsx`、`test/thumbs-queue.test.ts`、`client-nsh/theme.json`。
+- `firstpaint` 现在在滚动后 `hover` 网格展开年轴（手动时钟下拖动结束指针不在网格上，年轴按设计折叠）；`jump-race` 等首月条出现后再输入跳转月份（后续页仍延迟 3 s）；`login-form` 等表单保存后进入忙碌态；`paging` 预览允许每个可解析草稿最多 3 页（共最多 9 页，仍远小于从 0 走到目标月的 ~84 页）；`thumbs` 快滚用例的缩略图延迟改为 20 s（长于整个 6000 pt 拖动），计数阈值按确定值调整（174 < 200）。
+- 截图：主题 token 改动会改变 `faint`/`success`/`warning` 文本颜色（含输入框占位符与重新登录条边框），待真实 NAS 验证码重拍整套截图。
+
 ## 仍需真人/特殊环境的格子（manual，9 个状态）
 
 - 启动「读取配置 / 连接 NAS…」与首启「保存中」：启动/保存瞬间（<1 秒），窗口接上

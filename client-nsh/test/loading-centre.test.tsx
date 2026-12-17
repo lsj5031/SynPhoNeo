@@ -4,7 +4,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("a loading line is centred in the pane it lays over", async () => {
-  const app = await open("../FixtureLoading.tsx", { width: 1200, height: 800 });
+  const app = await open("../FixtureLoading.tsx", { clock: {}, width: 1200, height: 800 });
   await app.waitFor("id:pane-loading", { timeout: 10_000 });
 
   const pane = app.layout("id:pane");

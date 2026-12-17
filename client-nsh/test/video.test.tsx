@@ -6,6 +6,7 @@ import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes } from "./fixtures/dsm";
 import { openFilter } from "./fixtures/nav";
+import { waitCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 2200, height: 1300 };
 const PASSWORD = "fixture-password";
@@ -15,7 +16,7 @@ async function signIn(
   buckets = compact.months,
   total: number = compact.total,
 ) {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets, total, ...options }),
     ...VIEWPORT,
   });
@@ -48,7 +49,7 @@ function tileLabels(app: { accessibility: (selector?: string | null) => unknown 
 test("the real library's 63 videos are videos, its 20,004 photos are photos", async () => {
   // The whole library: 20,067 items, of which 63 are videos (probed numbers).
   const app = await signIn({ videos: 63 }, undefined, 20_067);
-  await app.waitUntil(() => app.texts().some((text) => text.includes("20,067 张")), { timeout: 30_000 });
+  await waitCount(app, 20_067);
 
   await openFilter(app, "type");
   await app.waitFor("id:type-option-1", { timeout: 10_000 });
@@ -69,7 +70,7 @@ test("the real library's 63 videos are videos, its 20,004 photos are photos", as
   await openFilter(app, "type");
   await app.waitFor("id:type-option-0", { timeout: 10_000 });
   await app.press("id:type-option-0");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("120 / 20,004 张")), { timeout: 30_000 });
+  await waitCount(app, 20_004);
   expect(app.count("id:tile-duration")).toBe(0);
   expect(bodies(app, "list_with_filter").at(-1)?.get("item_type")).toBe("[0]");
 });
@@ -77,7 +78,7 @@ test("the real library's 63 videos are videos, its 20,004 photos are photos", as
 test("a video tile carries its length, a photo tile none", async () => {
   // 240 items, a video every 12th: 20 videos of 10 s each.
   const app = await signIn();
-  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 20_000 });
+  await waitCount(app, 240);
 
   await openFilter(app, "type");
   await app.waitFor("id:type-option-1", { timeout: 10_000 });
@@ -94,7 +95,7 @@ test("a video tile carries its length, a photo tile none", async () => {
   await openFilter(app, "type");
   await app.waitFor("id:type-option-0", { timeout: 10_000 });
   await app.press("id:type-option-0");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("120 / 220 张")), { timeout: 20_000 });
+  await waitCount(app, 220);
   expect(app.count("id:tile")).toBeGreaterThan(5);
   expect(app.count("id:tile-duration")).toBe(0);
 });

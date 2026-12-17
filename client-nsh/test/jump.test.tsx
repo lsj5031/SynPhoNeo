@@ -10,7 +10,7 @@ import { monthChoices, parseMonthText } from "../src/jump";
 const VIEWPORT = { width: 1280, height: 860 };
 
 async function facetsApp() {
-  const app = await open("../FixtureFacets.tsx", {
+  const app = await open("../FixtureFacets.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
     // The axis opens on hover: a desktop host is what has a pointer.

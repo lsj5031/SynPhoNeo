@@ -19,7 +19,7 @@ function twoHosts() {
 }
 
 test("the second saved account signs in to its own NAS, and heads the list afterwards", async () => {
-  const app = await open("../FixtureLogin.tsx", { network: twoHosts(), ...VIEWPORT });
+  const app = await open("../FixtureLogin.tsx", { clock: {}, network: twoHosts(), ...VIEWPORT });
 
   await app.waitFor("id:login-url", { timeout: 20_000 });
   // The form starts on the last pair used.

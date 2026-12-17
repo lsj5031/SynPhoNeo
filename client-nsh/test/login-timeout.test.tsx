@@ -14,7 +14,7 @@ test("a NAS that never answers ends the login with an error and a retry", async 
   // The stub holds the login answer past the fixture's deadline, the way a NAS
   // that stopped answering does.
   const control = { expire: false, loginDelayMs: 5_000 };
-  const app = await open("../FixtureTimeout.tsx", {
+  const app = await open("../FixtureTimeout.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", control }),
     ...VIEWPORT,
   });

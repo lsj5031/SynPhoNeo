@@ -102,11 +102,11 @@ async function openAlbum(app: App): Promise<void> {
   await app.press("id:album-77");
   await app.waitFor("id:album-photos", { timeout: 10_000 });
   await app.waitUntil(() => app.count("id:tile") > 0, { timeout: 10_000 });
-  await app.wait(300);
+  await app.clock!.runFor(300);
 }
 
 test("every month boundary draws its own header", async () => {
-  const app = await open("../FixtureCache.tsx", { network: routes(), width: 1280, height: 860 });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: routes(), width: 1280, height: 860 });
   await openAlbum(app);
 
   // Three months, three headers, each naming its own month — not one pinned name.
@@ -143,7 +143,7 @@ function monthUnderBar(app: App): string {
 }
 
 test("the pinned bar names the month under it", async () => {
-  const app = await open("../FixtureCache.tsx", { network: routes(), width: 1280, height: 860 });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: routes(), width: 1280, height: 860 });
   await openAlbum(app);
 
   // At the top the bar names the first month, and its own header is behind the bar.
@@ -155,7 +155,7 @@ test("the pinned bar names the month under it", async () => {
   for (let step = 0; step < 8; step += 1) {
     if (step > 0) {
       await app.scroll("id:album-photos", 500);
-      await app.wait(250);
+      await app.clock!.runFor(250);
     }
     const named = barMonth(app);
     expect(named).toBe(monthUnderBar(app));

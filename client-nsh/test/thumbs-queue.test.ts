@@ -75,8 +75,10 @@ function service(load: (photo: PhotoItem, size: ThumbSize, signal?: AbortSignal)
   return new ThumbService({ cache, load, limit });
 }
 
-/** A turn of the event loop: the cache lookup before a load is a promise too. */
-const tick = () => new Promise((done) => setTimeout(done, 20));
+/** Lets the pending promise chain settle: no timer, no wall clock. */
+async function tick(): Promise<void> {
+  for (let round = 0; round < 20; round++) await Promise.resolve();
+}
 
 test("the screen takes its slots back from a prefetch", async () => {
   const { load, started } = held();

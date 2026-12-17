@@ -9,11 +9,12 @@ import { expect, open, test, type App } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { ALBUMS, dsmRoutes } from "./fixtures/dsm";
 import { goAlbums, goTimeline, openFilter, openPath, pressWhenSettled, viewerSpoken } from "./fixtures/nav";
+import { waitCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 1600, height: 1000 };
 
 async function signIn() {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
   });
@@ -201,7 +202,7 @@ test("the item before the place goes up a level", async () => {
 
   // From the top of the folder tree, one more step is the whole library.
   await app.press("id:path-up");
-  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 15_000 });
+  await waitCount(app, 240);
   expect(app.texts()).toContain("全部照片");
 });
 
@@ -299,7 +300,7 @@ test("a month header sets the date range, and its × lets it go", async () => {
 
   // The × on the path is the way back to the whole library.
   await app.press("id:path-date-clear");
-  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 15_000 });
+  await waitCount(app, 240);
   expect(app.shows("id:path-date-clear")).toBe(false);
   // And the date lives in the path, not in the filter row.
   expect(app.shows("id:date-from")).toBe(false);

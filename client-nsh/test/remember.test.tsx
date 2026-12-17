@@ -23,7 +23,7 @@ function savedView(app: { texts: () => string[] }): Record<string, unknown> | nu
 }
 
 test("a restart comes back to the same filter, density and photo", async () => {
-  const app = await open("../FixtureRemember.tsx", {
+  const app = await open("../FixtureRemember.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -47,7 +47,7 @@ test("a restart comes back to the same filter, density and photo", async () => {
 });
 
 test("a photo that is gone lands on that month's first one", async () => {
-  const app = await open("../FixtureRememberStale.tsx", {
+  const app = await open("../FixtureRememberStale.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -63,7 +63,7 @@ test("a photo that is gone lands on that month's first one", async () => {
 });
 
 test("scrolling writes the new top photo to the view file", async () => {
-  const app = await open("../FixtureRemember.tsx", {
+  const app = await open("../FixtureRemember.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });

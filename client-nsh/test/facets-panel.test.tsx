@@ -5,6 +5,7 @@ import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
 import { openFilter } from "./fixtures/nav";
+import { waitCount } from "./fixtures/counts";
 
 test("a saved snapshot fills the panel when the NAS's own counts fail", async () => {
   const routes = dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total });
@@ -15,7 +16,7 @@ test("a saved snapshot fills the panel when the NAS's own counts fail", async ()
       (request.body ?? "").includes("count_with_filter") ? { status: 500, body: "no counts" } : entry(request),
   };
 
-  const app = await open("../FixtureFacets.tsx", { network, width: 1600, height: 1000 });
+  const app = await open("../FixtureFacets.tsx", { clock: {}, network, width: 1600, height: 1000 });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 30_000 });
 
   await openFilter(app, "camera");
@@ -35,7 +36,7 @@ test("a saved snapshot fills the panel when the NAS's own counts fail", async ()
 });
 
 test("the search box and the order live in the panel, and the chosen one stays pinned", async () => {
-  const app = await open("../FixtureFacets.tsx", {
+  const app = await open("../FixtureFacets.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     width: 1600,
     height: 1000,
@@ -55,7 +56,7 @@ test("the search box and the order live in the panel, and the chosen one stays p
   await app.waitFor("id:facet-picked", { timeout: 10_000 });
   expect(app.shows("id:camera-option-180")).toBe(true);
   await app.press("id:chip-camera");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("120 / 240 张")), { timeout: 15_000 });
+  await waitCount(app, 240);
 
   // The search box narrows the list: only the X-T5 matches, the others go.
   await openFilter(app, "camera");

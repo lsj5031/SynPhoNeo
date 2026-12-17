@@ -27,7 +27,7 @@ function tileLabels(node: unknown, out: string[] = []): string[] {
 }
 
 test("小 / 中 / 大 change the tile size and keep the top photo", async () => {
-  const app = await open("../FixtureRemember.tsx", {
+  const app = await open("../FixtureRemember.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });

@@ -16,7 +16,7 @@ function thumblessRoutes() {
 }
 
 async function signIn() {
-  const app = await open("../FixtureCache.tsx", { network: thumblessRoutes(), ...VIEWPORT });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: thumblessRoutes(), ...VIEWPORT });
   await app.waitUntil(() => app.count("id:tile") > 0, { timeout: 30_000 });
   return app;
 }

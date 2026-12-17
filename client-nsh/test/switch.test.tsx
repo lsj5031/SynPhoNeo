@@ -26,7 +26,7 @@ async function openSwitchForm(app: Awaited<ReturnType<typeof open>>) {
 }
 
 test("切换账号 sits on the main screen and opens the form with the old values filled in", async () => {
-  const app = await open("../FixtureSwitch.tsx", { network: network(), ...VIEWPORT });
+  const app = await open("../FixtureSwitch.tsx", { clock: {}, network: network(), ...VIEWPORT });
   await app.waitFor("id:tile", { timeout: 20_000 });
 
   // Reachable without a menu, and named what it does.
@@ -49,7 +49,7 @@ test("切换账号 sits on the main screen and opens the form with the old value
 });
 
 test("another account logs in, the grid reloads and the months are written for it", async () => {
-  const app = await open("../FixtureSwitch.tsx", { network: network(), ...VIEWPORT });
+  const app = await open("../FixtureSwitch.tsx", { clock: {}, network: network(), ...VIEWPORT });
   await app.waitFor("id:tile", { timeout: 20_000 });
   await app.waitFor(`text:months:${FIRST}:24`, { timeout: 20_000 });
   await app.waitUntil(() => app.texts().includes("cleared:0"));
@@ -76,7 +76,7 @@ test("another account logs in, the grid reloads and the months are written for i
 });
 
 test("switching back to the first account works and does not report an error", async () => {
-  const app = await open("../FixtureSwitch.tsx", { network: network(), ...VIEWPORT });
+  const app = await open("../FixtureSwitch.tsx", { clock: {}, network: network(), ...VIEWPORT });
   await app.waitFor("id:tile", { timeout: 20_000 });
 
   await openSwitchForm(app);
@@ -101,7 +101,7 @@ test("switching back to the first account works and does not report an error", a
 });
 
 test("an expired session lands on the switch form, not on the error page", async () => {
-  const app = await open("../FixtureSwitch.tsx", {
+  const app = await open("../FixtureSwitch.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", expire: true }),
     ...VIEWPORT,
   });

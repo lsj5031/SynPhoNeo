@@ -15,8 +15,9 @@ function monthLabels(app: { texts: () => string[] }) {
 test("the grid paints while the NAS is still working out the months", async () => {
   // The months take 3 s; the photos themselves come straight away.
   const network = instrument(dsmRoutes({ auth: "no-otp" }), { timelineMs: 3000 });
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: network.routes,
+    platform: "windows",
     ...VIEWPORT,
   });
 
@@ -28,11 +29,13 @@ test("the grid paints while the NAS is still working out the months", async () =
 
   // And it moves: the grid scrolls and keeps its tiles while the months are pending.
   await app.scroll("id:photo-grid", 400);
-  await app.wait(200);
+  await app.clock!.runFor(200);
   expect(app.count("id:tile")).toBeGreaterThan(10);
   expect(app.shows("id:sticky-month")).toBe(true);
 
   // Once the months land, the whole axis is there: the provisional view is gone.
+  // The axis opens while the pointer is over the grid (or the grid is moving).
+  await app.hover("id:photo-grid");
   await app.waitUntil(() => app.shows("id:axis-2017"), { timeout: 10_000 });
   expect(app.count("id:tile")).toBeGreaterThan(10);
 });
@@ -48,7 +51,7 @@ test("a slow first row does not block the rest of the window", async () => {
       return unit >= 900000 && unit <= 900007 ? 700 : 5;
     },
   });
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: network.routes,
     ...VIEWPORT,
   });

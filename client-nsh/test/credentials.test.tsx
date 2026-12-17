@@ -8,7 +8,7 @@ const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
 
 test("a login keeps the password in the store under a hashed key, and no file holds it", async () => {
-  const app = await open("../FixtureVault.tsx", {
+  const app = await open("../FixtureVault.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -39,7 +39,7 @@ test("a login keeps the password in the store under a hashed key, and no file ho
 });
 
 test("turning 「记住这台 NAS 的密码」 off deletes the entry on the next login", async () => {
-  const app = await open("../FixtureVault.tsx", {
+  const app = await open("../FixtureVault.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -66,7 +66,7 @@ test("turning 「记住这台 NAS 的密码」 off deletes the entry on the next
 });
 
 test("a machine without a keychain says why, and the login still works", async () => {
-  const app = await open("../FixtureVaultDown.tsx", {
+  const app = await open("../FixtureVaultDown.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });

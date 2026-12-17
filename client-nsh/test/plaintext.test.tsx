@@ -12,7 +12,7 @@ function logins(app: Awaited<ReturnType<typeof open>>) {
 }
 
 test("an http:// login waits for a yes, then goes and keeps that host", async () => {
-  const app = await open("../FixturePlaintext.tsx", {
+  const app = await open("../FixturePlaintext.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });

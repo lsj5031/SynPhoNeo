@@ -52,7 +52,7 @@ function albumRoutes(reversed: boolean) {
 
 /** `FixtureCache` starts signed in, with the thumbnail cache in front of the grid. */
 async function signIn(network: ReturnType<typeof albumRoutes>) {
-  const app = await open("../FixtureCache.tsx", { network, width: 1600, height: 1000 });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network, width: 1600, height: 1000 });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 30_000 });
   return app;
 }

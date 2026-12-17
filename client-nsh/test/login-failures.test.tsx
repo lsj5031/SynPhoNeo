@@ -28,7 +28,7 @@ async function submit(app: Awaited<ReturnType<typeof open>>) {
 }
 
 test("a host with nothing behind it says so under the address, and the form stays usable", async () => {
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: failing("connect refused (os error 10061)"),
     ...VIEWPORT,
   });
@@ -50,7 +50,7 @@ test("a host with nothing behind it says so under the address, and the form stay
 
 test("a certificate the system does not trust says why, and offers no way past it", async () => {
   // An https address, answered the way the transport refuses an untrusted certificate.
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: {
       ...dsmRoutes({ auth: "no-otp" }),
       ["POST https://127.0.0.1:5099/webapi/entry.cgi*"]: () => ({
@@ -88,7 +88,7 @@ test("a certificate the system does not trust says why, and offers no way past i
 });
 
 test("a port answered by something else says it is not DSM", async () => {
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: {
       ...dsmRoutes({ auth: "no-otp" }),
       [ENDPOINT]: () => ({ headers: { "content-type": "text/html" }, body: "<html>router</html>" }),
@@ -102,7 +102,7 @@ test("a port answered by something else says it is not DSM", async () => {
 });
 
 test("an IP blocked by DSM says that, not that the password is wrong", async () => {
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: dsmRoutes({ auth: "ip-blocked" }),
     ...VIEWPORT,
   });

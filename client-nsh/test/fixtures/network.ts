@@ -20,10 +20,6 @@ export interface NetworkOptions {
   thumbMs?: number | ((url: string) => number);
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export function instrument(
   routes: Record<string, StubResponse | Handler>,
   options: NetworkOptions = {},
@@ -42,8 +38,8 @@ export function instrument(
         const response = await value(request);
         const isTimeline = (request.body ?? "").includes("SYNO.Foto.Browse.Timeline");
         const delay = isTimeline ? (options.timelineMs ?? 0) : 0;
-        if (delay > 0) await sleep(delay);
-        return response;
+        // A delayed response follows the test's clock: no wall-clock wait.
+        return delay > 0 ? { ...response, delay } : response;
       }
 
       // Measured from the request going out to its body being in hand: the slot
@@ -54,8 +50,7 @@ export function instrument(
       try {
         const response = await value(request);
         const delay = typeof options.thumbMs === "function" ? options.thumbMs(request.url) : (options.thumbMs ?? 0);
-        if (delay > 0) await sleep(delay);
-        return response;
+        return delay > 0 ? { ...response, delay } : response;
       } finally {
         stats.inflight -= 1;
       }

@@ -11,7 +11,7 @@ function logins(app: Awaited<ReturnType<typeof open>>) {
 }
 
 test("the login page shows the address, the account and the password, and lists the remembered pairs", async () => {
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -49,11 +49,10 @@ test("the login page shows the address, the account and the password, and lists 
 });
 
 test("a slow login says it is working, is disabled, and is sent once", async () => {
-  // Long enough that `press` returns while the sign-in is still in flight (it waits
-  // for the app to be quiet, and a short delay finishes inside the press itself).
-  // Long enough that a slow runner has still not answered when `press` runs.
-  const control = { expire: false, loginDelayMs: 20_000 };
-  const app = await open("../FixtureApp.tsx", {
+  // The delay follows the test's clock: the sign-in is still in flight when `press`
+  // returns, and the clock moves it on only when the test asks.
+  const control = { expire: false, loginDelayMs: 5_000 };
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", control }),
     ...VIEWPORT,
   });
@@ -62,8 +61,8 @@ test("a slow login says it is working, is disabled, and is sent once", async () 
   await app.type("id:password-input", PASSWORD);
 
   const pressing = app.press("id:password-submit");
-  await app.wait(150);
-  expect(app.enabled("id:password-submit")).toBe(false);
+  // The form saves the pair, then starts the sign-in: wait for the busy state.
+  await app.waitUntil(() => !app.enabled("id:password-submit"), { timeout: 5_000 });
   expect(app.texts()).toContain("登录中…");
 
   await pressing;
@@ -73,7 +72,7 @@ test("a slow login says it is working, is disabled, and is sent once", async () 
 }, 120_000);
 
 test("an address typed in full signs in, and the pair is kept for the next start", async () => {
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -106,7 +105,7 @@ test("an address typed in full signs in, and the pair is kept for the next start
 });
 
 test("a host typed on its own is https with no orphan label, and a plaintext port shows the warning", async () => {
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -132,7 +131,7 @@ test("a host typed on its own is https with no orphan label, and a plaintext por
 });
 
 test("Enter in the password field signs in, with no press on the button", async () => {
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -147,7 +146,7 @@ test("Enter in the password field signs in, with no press on the button", async 
 });
 
 test("the saved accounts come back whole with motion off, and Esc puts them away", async () => {
-  const app = await open("../FixtureLogin.tsx", {
+  const app = await open("../FixtureLogin.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     reducedMotion: true,
     ...VIEWPORT,
@@ -167,7 +166,7 @@ test("the saved accounts come back whole with motion off, and Esc puts them away
 });
 
 test("a press deepens the button without moving it", async () => {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", control: { expire: false, loginDelayMs: 2_500 } }),
     ...VIEWPORT,
   });

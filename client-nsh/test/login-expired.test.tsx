@@ -55,7 +55,7 @@ function oneAlbum(control: Control) {
 
 test("a session that ends in an album says so, and the re-login returns to that place", async () => {
   const control: Control = { expire: false };
-  const app = await open("../FixtureReloginView.tsx", { network: oneAlbum(control), ...VIEWPORT });
+  const app = await open("../FixtureReloginView.tsx", { clock: {}, network: oneAlbum(control), ...VIEWPORT });
 
   // The remembered view opens that album, scrolled where it was left: the first
   // photo sits above the top of the grid.

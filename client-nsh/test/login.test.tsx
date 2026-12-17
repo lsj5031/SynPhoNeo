@@ -3,12 +3,13 @@
 // ever typed into once (the placeholder is then hidden by the value).
 import { expect, open, test } from "nsh/test";
 import { dsmRoutes, loginRequests, OTP_CODE, WRONG_OTP_CODE } from "./fixtures/dsm";
+import { expectCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
 
 async function openLogin(scenario: Parameters<typeof dsmRoutes>[0] = {}) {
-  return await open("../FixtureApp.tsx", { network: dsmRoutes(scenario), ...VIEWPORT });
+  return await open("../FixtureApp.tsx", { clock: {}, network: dsmRoutes(scenario), ...VIEWPORT });
 }
 
 async function submitPassword(app: Awaited<ReturnType<typeof openLogin>>) {
@@ -28,7 +29,7 @@ test("password, then the code from the NAS's 403, then the grid", async () => {
   await app.press("id:otp-submit");
 
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
-  expect(app.texts()).toContain("120 / 20,000 张");
+  expectCount(app, 20_000);
 
   // The login carried the recipe's parameters, in the gateway's order.
   const login = loginRequests(app.requests())[0];

@@ -7,7 +7,7 @@ const VIEWPORT = { width: 2200, height: 1300 };
 const PASSWORD = "fixture-password";
 
 async function signIn() {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
   });

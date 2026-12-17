@@ -2,17 +2,18 @@
 // and a 119 asks for the password instead of re-logging in silently.
 import { expect, open, test } from "nsh/test";
 import { dsmRoutes, loginRequests } from "./fixtures/dsm";
+import { expectCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 1280, height: 860 };
 
 test("a saved session opens the grid without asking for a password", async () => {
-  const app = await open("../FixtureResume.tsx", {
+  const app = await open("../FixtureResume.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
 
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
-  expect(app.texts()).toContain("120 / 20,000 张");
+  expectCount(app, 20_000);
   // No password prompt, and no login request: the sid came from the store.
   expect(app.count("id:password-input")).toBe(0);
   expect(loginRequests(app.requests()).length).toBe(0);
@@ -23,7 +24,7 @@ test("a saved session opens the grid without asking for a password", async () =>
 });
 
 test("119 sends the user back to the password step and does not re-login by itself", async () => {
-  const app = await open("../FixtureResume.tsx", {
+  const app = await open("../FixtureResume.tsx", { clock: {},
     network: dsmRoutes({ expire: true }),
     ...VIEWPORT,
   });

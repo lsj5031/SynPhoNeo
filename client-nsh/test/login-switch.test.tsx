@@ -7,7 +7,7 @@ const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
 
 test("switching from the code step returns to the account screen, and a fresh login still succeeds", async () => {
-  const app = await open("../FixtureApp.tsx", { network: dsmRoutes({ auth: "otp" }), ...VIEWPORT });
+  const app = await open("../FixtureApp.tsx", { clock: {}, network: dsmRoutes({ auth: "otp" }), ...VIEWPORT });
 
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);

@@ -10,11 +10,12 @@ import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
 import { openFilter, pressWhenSettled } from "./fixtures/nav";
+import { expectCount, waitCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 1600, height: 1000 };
 
 async function signIn(network: ReturnType<typeof dsmRoutes>) {
-  const app = await open("../FixtureApp.tsx", { network, ...VIEWPORT });
+  const app = await open("../FixtureApp.tsx", { clock: {}, network, ...VIEWPORT });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", "fixture-password");
   await app.press("id:password-submit");
@@ -60,7 +61,7 @@ test("two chips in a row: the last one wins", async () => {
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 20_000 });
   await app.press("id:chip-camera");
 
-  await app.waitUntil(() => app.texts().includes("120 / 240 张"), { timeout: 20_000 });
+  await waitCount(app, 240);
   expect(app.shows("id:chip-camera")).toBe(false);
   expect(app.shows("id:chip-date")).toBe(false);
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
@@ -90,7 +91,7 @@ test("a request that fails says why, keeps the filter, and can be retried", asyn
   // The previous filter and its grid are back, with the old count.
   expect(app.shows("id:chip-camera")).toBe(false);
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
-  expect(app.texts()).toContain("120 / 240 张");
+  expectCount(app, 240);
   expect(app.texts()).toContain("已载入");
 
   // 重试 applies the intended query once the NAS answers.

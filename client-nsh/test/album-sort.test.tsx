@@ -108,8 +108,7 @@ async function shownName(app: App): Promise<string> {
   });
   const text = viewerSpoken(app);
   await app.keyboard.press("escape");
-  await app.waitUntil(() => !app.shows("id:tile >> nth=0") || true, { timeout: 3000 });
-  await app.wait(300);
+  await app.waitUntil(() => !app.shows("id:viewer-label"), { timeout: 10_000 });
   const found = NAMES.find((name) => text.includes(name));
   return found ?? "";
 }
@@ -120,7 +119,7 @@ async function openAlbum(app: App): Promise<void> {
   await app.press("id:album-77");
   await app.waitFor("id:album-photos", { timeout: 10_000 });
   await app.waitUntil(() => app.count("id:tile") > 0, { timeout: 10_000 });
-  await app.wait(300);
+  await app.clock!.runFor(300);
 }
 
 async function pick(app: App, option: string): Promise<void> {
@@ -129,12 +128,11 @@ async function pick(app: App, option: string): Promise<void> {
   await app.press("id:more-sort");
   await app.waitFor("id:sort-menu", { timeout: 5000 });
   await app.press(`id:sort-option-${option}`);
-  await app.waitUntil(() => !app.shows("id:sort-menu"), { timeout: 5000 });
-  await app.wait(500);
+  await app.waitUntil(() => !app.shows("id:sort-menu") && app.count("id:tile") > 0, { timeout: 10_000 });
 }
 
 test("a file-name order drops the months, the axis and the month jump", async () => {
-  const app = await open("../FixtureCache.tsx", { network: routes(), width: 1280, height: 860 });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: routes(), width: 1280, height: 860 });
   await openAlbum(app);
 
   // The album opens newest first, with the month bar and the axis a date order has.
@@ -161,7 +159,7 @@ test("a file-name order drops the months, the axis and the month jump", async ()
 
 test("a restart keeps each view's order, and the album it was left in", async () => {
   // The view on disk: album 77 was left open, in file-name order, the library in date order.
-  const app = await open("../FixtureAlbumSort.tsx", { network: routes(), width: 1280, height: 860 });
+  const app = await open("../FixtureAlbumSort.tsx", { clock: {}, network: routes(), width: 1280, height: 860 });
 
   // The album itself comes back open, the way it was left: flat, A first, no month
   // or year claimed — not the chooser, and not a different order.
@@ -184,7 +182,7 @@ test("a restart keeps each view's order, and the album it was left in", async ()
 });
 
 test("an album's order is its own, and the library keeps another", async () => {
-  const app = await open("../FixtureCache.tsx", { network: routes(), width: 1280, height: 860 });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: routes(), width: 1280, height: 860 });
   await openAlbum(app);
   await pick(app, "filename-desc");
   expect(await shownName(app)).toBe("IMG_F.JPG");

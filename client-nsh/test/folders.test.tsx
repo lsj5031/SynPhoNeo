@@ -10,7 +10,7 @@ const VIEWPORT = { width: 2200, height: 1300 };
 const PASSWORD = "fixture-password";
 
 async function signIn(options: Parameters<typeof dsmRoutes>[0] = {}) {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total, ...options }),
     ...VIEWPORT,
     // The axis opens on hover: a desktop host is what has a pointer.
@@ -157,7 +157,7 @@ test("a folder list that fails says why, and the library still works", async () 
 });
 
 test("a restart comes back to the same folder, and remembers a new one", async () => {
-  const app = await open("../FixtureFolderView.tsx", {
+  const app = await open("../FixtureFolderView.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
   });

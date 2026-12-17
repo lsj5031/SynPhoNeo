@@ -583,6 +583,18 @@ sticky 月份头随滚动换名、跳到第二页的月份、轴的年份随页�
 
 **怎么验**：`test/offline-start.test.tsx`（冷启动缓存库、保存的筛选/密度/滚动、仅 months.json 占位、空缓存提示、会话过期仍重登、会话结束后排定的离线保存不崩溃）、`test/failure-retry.test.tsx`（搜索/排序/文件夹/相册失败保留与重试成功）、`test/reconnect.test.tsx`（相机面板、文件夹树、相册列表、打开相册随重连恢复）、`test/timeline.test.tsx`（有照片首屏当前位置存在当前年线）；`test/filter-click.test.tsx` 保持旧网格与重试成功。截图 `76-offline-start`、`77-filter-fail`（宽/窄）。
 
+### 9.10 测试去时钟与主题对比度（2026-12-17 第十轮）
+
+**现状（改之前）**：CI 在 facets/filter/video/login-form/albums 上多次超时或断言失败；原因是测试用真实时间等待并断言瞬时计数（第二页到达后 `120 / 240 张` 变 `240 / 240 张`）、路由函数用真实 `setTimeout` 拖慢响应、`app.wait(ms)` 与 `Date.now()` 比较请求顺序。共享主题里浅色 `faint` 只有 2.52:1（background）/2.72:1（card），浅色 `success` 4.05:1、`warning` 3.93:1，深色 `faint` 3.49:1/3.16:1。
+
+**改成**：
+
+- **手动时钟**：所有 `test/*.test.tsx` 的 `open()` 传入 `clock: {}`；测试只通过 `app.clock.runFor(ms)`、`waitFor`/`waitUntil` 推进假时间。fixture 里的慢响应（登录、时间线、缩略图、相册页、跳转页）改成 stub 响应的 `delay` 字段（跟随手动时钟），不再用路由函数里的 `setTimeout`；`thumbs-queue.test.ts` 与 `thumbcache.test.tsx` 用微任务 flush 等异步链。
+- **条件等待与计数助手**：`test/fixtures/counts.ts` 提供 `countOf`/`waitCount`/`expectCount`，等「已载入数」达到目标再断言，不再匹配瞬时的 `120 / N 张`。`goAlbums`、`login-form` 忙碌态、`jump-race` 首屏、`firstpaint` 年轴、`context` 慢计数、`paging` 占位均改为条件等待；不提高任何超时。
+- **主题 token**：`theme.json` 浅色 `faint` → `oklch(0.54 0.00939 264.505)`，`success` → `oklch(0.52 0.1232 159.355)`，`warning` → `oklch(0.54 0.13245 65.117)`；深色 `faint` → `oklch(0.65 0.01194 261.771)`。全部 ≥4.5:1，色相/彩度与层级不变。
+
+**怎么验**：`nsh test .` 268/268（约 26 s），连续 10 次全绿；`nsh-devtools lint` 离线 fixture 0 errors / 0 warnings（余 1 条 `sibling-overlap` info，为滚动裁掉的首月头被按包围盒误判为离线条子节点，非真实重叠）。截图套件待真实 NAS 验证码重拍。
+
 ## 没做到的，以及为什么
 
 1. **相册内的照片网格**：上一轮的「DSM 不给」判断是错的（参数拼写问题），已在 2026-12-08 补上：

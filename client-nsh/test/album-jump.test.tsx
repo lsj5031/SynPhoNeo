@@ -96,13 +96,13 @@ function routes() {
 
 async function openAlbum(): Promise<App> {
   // The axis opens on hover: a desktop host is what has a pointer.
-  const app = await open("../FixtureCache.tsx", { network: routes(), width: 1280, height: 860, platform: "windows" });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: routes(), width: 1280, height: 860, platform: "windows" });
   await goAlbums(app);
   await app.waitFor(`id:album-${ALBUM.id}`, { timeout: 20_000 });
   await app.press(`id:album-${ALBUM.id}`);
   await app.waitFor("id:album-photos", { timeout: 20_000 });
   await app.waitUntil(() => app.count("id:tile") > 0, { timeout: 20_000 });
-  await app.wait(300);
+  await app.clock!.runFor(300);
   return app;
 }
 
@@ -229,7 +229,7 @@ test("a jump lands the month's header under the bar, up and down the album", asy
   expect(app.accessibility("id:album-axis-2023")?.selected).toBe(true);
 
   await app.scroll("id:album-photos", 4000);
-  await app.wait(200);
+  await app.clock!.runFor(200);
   const grid = app.layout("id:album-photos");
   const last = app.layout("label:M11_01.JPG");
   expect(last).not.toBe(null);

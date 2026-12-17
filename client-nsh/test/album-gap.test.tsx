@@ -114,13 +114,13 @@ function routes() {
 
 async function openAlbum(items = ITEMS, album = ALBUM): Promise<App> {
   // The axis opens on hover: a desktop host is what has a pointer.
-  const app = await open("../FixtureCache.tsx", { network: routesFor(items, album), width: 1280, height: 860, platform: "windows" });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: routesFor(items, album), width: 1280, height: 860, platform: "windows" });
   await goAlbums(app);
   await app.waitFor(`id:album-${album.id}`, { timeout: 20_000 });
   await app.press(`id:album-${album.id}`);
   await app.waitFor("id:album-photos", { timeout: 20_000 });
   await app.waitUntil(() => app.count("id:tile") > 0, { timeout: 20_000 });
-  await app.wait(300);
+  await app.clock!.runFor(300);
   return app;
 }
 

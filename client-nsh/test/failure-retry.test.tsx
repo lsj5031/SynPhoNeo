@@ -4,6 +4,7 @@ import { expect, open, test, type App, type StubResponse } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
 import { goAlbums, openFilter, pressWhenSettled } from "./fixtures/nav";
+import { expectCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 1600, height: 1000 };
 const PASSWORD = "fixture-password";
@@ -26,7 +27,7 @@ function signedInRoutes(handler: (body: string, request: Request) => StubRespons
 }
 
 async function signIn(network: Network): Promise<App> {
-  const app = await open("../FixtureApp.tsx", { network, ...VIEWPORT });
+  const app = await open("../FixtureApp.tsx", { clock: {}, network, ...VIEWPORT });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);
   await app.press("id:password-submit");
@@ -53,7 +54,7 @@ test("a failed search keeps the old grid and typed word, and 重试 searches", a
   expect(app.shows("id:retry")).toBe(true);
   // Not a blank grid: the previous rows, count and filter are still here.
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
-  expect(app.texts()).toContain("120 / 240 张");
+  expectCount(app, 240);
   expect(app.value("id:keyword-input")).toBe("IMG_00001");
   expect(app.shows("id:empty-hint")).toBe(false);
 
@@ -91,14 +92,14 @@ test("a failed sort restores the date grid and month bar, and 重试 applies the
   // The old date order stays: its month bar, count and first tile are back.
   expect(app.shows("id:sticky-month")).toBe(true);
   expect(app.accessibility("id:sticky-month")?.name).toBe("2024 年 6 月");
-  expect(app.texts()).toContain("120 / 240 张");
+  expectCount(app, 240);
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
 
   failing = false;
   await app.press("id:retry");
   await app.waitUntil(() => !app.shows("id:offline-banner"), { timeout: 20_000 });
   await app.waitUntil(() => !app.shows("id:sticky-month"), { timeout: 20_000 });
-  expect(app.texts()).toContain("120 / 240 张");
+  expectCount(app, 240);
 });
 
 test("a failed folder switch keeps the timeline, and 重试 opens the folder", async () => {
@@ -121,7 +122,7 @@ test("a failed folder switch keeps the timeline, and 重试 opens the folder", a
   expect(app.shows("id:retry")).toBe(true);
   // Still on the timeline with its grid and count, not a blank folder.
   expect(app.shows("label:IMG_00001.jpg")).toBe(true);
-  expect(app.texts()).toContain("120 / 240 张");
+  expectCount(app, 240);
   expect(app.texts().some((text) => text.includes("家庭照片"))).toBe(false);
 
   failing = false;

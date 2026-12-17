@@ -7,7 +7,7 @@ import { dsmRoutes } from "./fixtures/dsm";
 const VIEWPORT = { width: 1280, height: 860 };
 
 test("退出 clears the session, returns to the login and asks for nothing more", async () => {
-  const app = await open("../FixtureLogout.tsx", {
+  const app = await open("../FixtureLogout.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", requireSid: true }),
     ...VIEWPORT,
   });
@@ -18,14 +18,17 @@ test("退出 clears the session, returns to the login and asks for nothing more"
   // The filter panels' counts are prefetched with the first page (one request each,
   // ~300 ms apart on the stub). Let them land first: "nothing after 退出" is about the
   // app's own doing, not about a count that was already in flight when the button went.
-  await app.wait(1_200);
+  await app.clock!.runFor(1_200);
 
   await app.press("id:switch-account");
   await app.waitFor("id:password-input", { timeout: 20_000 });
 
   // Signing out is undoable for five seconds (rule 6), so the NAS is told when that
   // window closes rather than the instant the form appears (undo.test.tsx cancels it).
-  await app.wait(5_600);
+  await app.waitUntil(
+    () => app.requests().some((request) => (request.body ?? "").includes("SYNO.API.Auth") && (request.body ?? "").includes("method=logout")),
+    { timeout: 10_000 },
+  );
 
   // The NAS was told, and the file the app resumes from is gone (did included).
   const requests = app.requests();

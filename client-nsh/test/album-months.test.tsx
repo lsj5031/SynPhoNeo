@@ -90,7 +90,7 @@ function albumRoutes() {
 /** `FixtureCache` starts signed in, with the thumbnail cache in front of the grid. */
 async function openAlbum() {
   // The axis opens on hover: a desktop host is what has a pointer.
-  const app = await open("../FixtureCache.tsx", { network: albumRoutes(), width: 1400, height: 900, platform: "windows" });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: albumRoutes(), width: 1400, height: 900, platform: "windows" });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 30_000 });
   await goAlbums(app);
   await app.waitFor(`id:album-${ALBUM.id}`, { timeout: 10_000 });
@@ -112,7 +112,7 @@ async function scrollAlbumUntil(app: App, done: () => boolean, steps = 20) {
     } catch {
       // The grid is at its end. A page landing there makes it longer, so give the
       // next pass a moment instead of stopping at the old end.
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await app.clock!.runFor(60);
     }
   }
 }

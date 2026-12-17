@@ -22,7 +22,7 @@ function firstTile(app: { accessibility: (selector: string) => unknown }): strin
 }
 
 test("a version 2 view file comes back to the albums, ordered by name", async () => {
-  const app = await open("../FixtureRememberSort.tsx", {
+  const app = await open("../FixtureRememberSort.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -45,7 +45,7 @@ test("a version 2 view file comes back to the albums, ordered by name", async ()
 });
 
 test("a new place starts at the top, and the filter comes along", async () => {
-  const app = await open("../FixtureFacets.tsx", {
+  const app = await open("../FixtureFacets.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
   });
@@ -58,7 +58,7 @@ test("a new place starts at the top, and the filter comes along", async () => {
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 15_000 });
 
   await app.scroll("id:photo-grid", 900);
-  await app.wait(400);
+  await app.waitUntil(() => firstTile(app) !== "IMG_00001.jpg", { timeout: 10_000 });
   expect(firstTile(app)).not.toBe("IMG_00001.jpg");
 
   await goAlbums(app);
@@ -81,14 +81,15 @@ test("a chosen camera shows at once; the count catches up behind it", async () =
     // The count and the months are the NAS's slow part: hold them back.
     [ENDPOINT]: async (request: { url: string; body?: string | null }) => {
       const body = request.body ?? "";
+      const response = await entry(request);
       if (body.includes("method=count") || body.includes("month_present")) {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
+        return { ...response, delay: 3000 };
       }
-      return entry(request);
+      return response;
     },
   };
 
-  const app = await open("../FixtureFacets.tsx", { network: slow, ...VIEWPORT });
+  const app = await open("../FixtureFacets.tsx", { clock: {}, network: slow, ...VIEWPORT });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
   // The toolbar's tools wait until the load settles.
   await app.waitUntil(() => app.enabled("id:filter-open"), { timeout: 15_000 });
@@ -98,27 +99,18 @@ test("a chosen camera shows at once; the count catches up behind it", async () =
   // Press a button that holds still: one that mounted this frame has no box yet, and
   // a press without a box lands top-left, on the toolbar, not on the option.
   await pressWhenSettled(app, "id:camera-option-180");
-  // Even a press on a settled box can be lost while the panel's layer is being put in
-  // place (seen on this machine at every revision, with or without the border work):
-  // ask a second time rather than fail the behaviour this test is about.
-  const tookCamera = () =>
-    app.waitUntil(() => app.shows("id:chip-camera"), { timeout: 1500 }).then(
-      () => true,
-      () => false,
-    );
-  if (!(await tookCamera())) await pressWhenSettled(app, "id:camera-option-180");
-  expect(await tookCamera()).toBe(true);
+  expect(app.shows("id:chip-camera")).toBe(true);
 
   // Well inside the 3 s the count takes: the chip and the title are already the
   // camera's, because the action landed here first and asked later.
-  await app.waitUntil(() => app.texts().some((text) => text.includes("Canon EOS R6")), { timeout: 2500 });
+  expect(app.texts().some((text) => text.includes("Canon EOS R6"))).toBe(true);
 
   // Then the number arrives and agrees.
   await app.waitUntil(() => app.texts().some((text) => text.includes("60 / 60 张")), { timeout: 20_000 });
 });
 
 test("an empty search says what was searched and offers the way out", async () => {
-  const app = await open("../FixtureFacets.tsx", {
+  const app = await open("../FixtureFacets.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
   });

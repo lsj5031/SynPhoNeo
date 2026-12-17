@@ -70,7 +70,7 @@ function manyAlbums(count: number) {
 }
 
 async function grid() {
-  const app = await open("../FixtureApp.tsx", { network: dsmRoutes({ auth: "no-otp" }), ...VIEWPORT });
+  const app = await open("../FixtureApp.tsx", { clock: {}, network: dsmRoutes({ auth: "no-otp" }), ...VIEWPORT });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);
   await app.press("id:password-submit");
@@ -108,7 +108,7 @@ test("the lightbox goes back into its tile, and the grid is still there under it
 });
 
 test("coming back from an album finds the list where it was left", async () => {
-  const app = await open("../FixtureCache.tsx", { network: manyAlbums(20), ...VIEWPORT });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: manyAlbums(20), ...VIEWPORT });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
   await goAlbums(app);
   await app.waitFor("id:album-grid", { timeout: 10_000 });

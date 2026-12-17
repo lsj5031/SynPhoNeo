@@ -474,16 +474,10 @@ export function dsmRoutes(options: StubOptions = {}) {
     return built;
   }
 
-  return {
-    [ENDPOINT]: async (request: StubRequest) => {
-      const params = body()(request);
-      const api = params.get("api");
-      const method = params.get("method");
-
-      if (api === "SYNO.API.Auth" && method !== "logout" && (options.control?.loginDelayMs ?? 0) > 0) {
-        // A slow NAS: the form stays on screen, so a test can see it is busy.
-        await new Promise((resolve) => setTimeout(resolve, options.control?.loginDelayMs));
-      }
+  const handle = async (request: StubRequest) => {
+    const params = body()(request);
+    const api = params.get("api");
+    const method = params.get("method");
 
       if (api === "SYNO.API.Auth") {
         // Signing out: the NAS drops the sid and says so.
@@ -732,6 +726,18 @@ export function dsmRoutes(options: StubOptions = {}) {
       }
 
       return { body: auth403 };
+  };
+
+  return {
+    [ENDPOINT]: async (request: StubRequest) => {
+      const response = await handle(request);
+      const params = body()(request);
+      const delay = options.control?.loginDelayMs ?? 0;
+      if (delay > 0 && params.get("api") === "SYNO.API.Auth" && params.get("method") !== "logout") {
+        // A slow NAS: the response comes when the test's clock passes the delay.
+        return { ...response, delay };
+      }
+      return response;
     },
 
     // A thumbnail request answers base64 JPEG bytes (see test/fixtures/jpeg.ts).

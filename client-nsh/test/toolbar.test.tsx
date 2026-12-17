@@ -6,7 +6,7 @@ import { dsmRoutes } from "./fixtures/dsm";
 import { goAlbums } from "./fixtures/nav";
 
 async function openAlbumAt(width: number, height: number): Promise<App> {
-  const app = await open("../FixtureCache.tsx", { network: dsmRoutes(), width, height });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: dsmRoutes(), width, height });
   // The window's own size wins over the open option; make the viewport the width under test.
   await app.setViewport(width, height);
   await goAlbums(app);
@@ -106,10 +106,10 @@ test("at the minimum width every control is still reachable and inside the row",
 });
 
 test("at the minimum width the library toolbar fits its search and its primary actions", async () => {
-  const app = await open("../FixtureCache.tsx", { network: dsmRoutes(), width: 960, height: 640 });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network: dsmRoutes(), width: 960, height: 640 });
   await app.setViewport(960, 640);
   await app.waitFor("id:main-toolbar", { timeout: 20_000 });
-  await app.wait(500);
+  await app.clock!.runFor(500);
   const box = await bar(app);
 
   for (const id of ["path-current", "search-open", "filter-open", "month-jump", "toolbar-more"]) {

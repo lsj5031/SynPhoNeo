@@ -8,7 +8,7 @@ import { openFilter } from "./fixtures/nav";
 const VIEWPORT = { width: 1280, height: 860 };
 
 test("清空筛选 says what it did and 撤销 brings the camera back", async () => {
-  const app = await open("../FixtureFacets.tsx", {
+  const app = await open("../FixtureFacets.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
   });
@@ -32,7 +32,7 @@ test("清空筛选 says what it did and 撤销 brings the camera back", async ()
 });
 
 test("切换账号 goes straight to the sign-in form, with no undo toast over it", async () => {
-  const app = await open("../FixtureFacets.tsx", {
+  const app = await open("../FixtureFacets.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
     ...VIEWPORT,
   });

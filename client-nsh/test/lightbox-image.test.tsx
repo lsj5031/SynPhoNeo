@@ -18,7 +18,7 @@ function xlUnits(app: { requests: () => { url: string }[] }): number[] {
 }
 
 async function openFirstPhoto() {
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -79,7 +79,7 @@ test("when the big thumbnail will not come, the grid's tile stands in", async ()
       request.url.includes("size=xl") ? { status: 404, body: "no xl" } : thumbs(request),
   };
 
-  const app = await open("../FixtureCache.tsx", { network, ...VIEWPORT });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network, ...VIEWPORT });
   await app.waitFor("label:IMG_00001.jpg", { timeout: 30_000 });
   await app.press("label:IMG_00001.jpg");
 

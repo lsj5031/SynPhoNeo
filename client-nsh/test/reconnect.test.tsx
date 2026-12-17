@@ -44,7 +44,7 @@ function controlled() {
 }
 
 async function signIn(network: Network): Promise<App> {
-  const app = await open("../FixtureApp.tsx", { network, ...VIEWPORT });
+  const app = await open("../FixtureApp.tsx", { clock: {}, network, ...VIEWPORT });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", PASSWORD);
   await app.press("id:password-submit");

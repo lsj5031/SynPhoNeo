@@ -7,7 +7,7 @@ const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
 
 async function openPhoto() {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });

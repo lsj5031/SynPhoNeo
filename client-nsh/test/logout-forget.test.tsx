@@ -8,7 +8,7 @@ const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
 
 test("signing out keeps the password, and 忘记密码 takes a second press to delete it", async () => {
-  const app = await open("../FixtureVault.tsx", {
+  const app = await open("../FixtureVault.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -24,14 +24,14 @@ test("signing out keeps the password, and 忘记密码 takes a second press to d
 
   // Signed out, and the password is still there — which the line under the form says.
   expect(app.texts().some((text) => text.includes("密码还在系统密钥库"))).toBe(true);
-  await app.wait(400);
+  await app.clock!.runFor(400);
   expect(app.texts()).toContain("store:yes");
 
   // The first press only says what the second one does; nothing is deleted.
   await app.press("id:forget-password");
   await app.waitUntil(() => app.texts().some((text) => text.includes("再按一次，密码就从系统密钥库删掉")));
   expect(app.texts()).toContain("再按一次");
-  await app.wait(400);
+  await app.clock!.runFor(400);
   expect(app.texts()).toContain("store:yes");
 
   // The second press deletes it, and the form says what the next start will ask.

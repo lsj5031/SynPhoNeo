@@ -99,8 +99,8 @@ function routes(hold: (albumId: number, offset: number) => number) {
           const offset = Number(params.get("offset") ?? 0);
           const limit = Number(params.get("limit") ?? 120);
           const wait = hold(albumId, offset);
-          if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-          return { body: { success: true, data: { list: rows.slice(offset, offset + limit) } } };
+          const response = { body: { success: true, data: { list: rows.slice(offset, offset + limit) } } };
+          return wait > 0 ? { ...response, delay: wait } : response;
         }
       }
       return handler(request);
@@ -134,7 +134,7 @@ async function openAlbum(app: App, id: number): Promise<void> {
 
 test("a jump waits for the page on the wire, then lands on the month it named", async () => {
   // The album's first page is held for three seconds: the jump meets it mid-flight.
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: routes((albumId) => (albumId === A.id ? 3000 : 0)),
     width: 1400,
     height: 900,
@@ -143,9 +143,11 @@ test("a jump waits for the page on the wire, then lands on the month it named", 
   await app.waitFor(`id:album-${A.id}`, { timeout: 20_000 });
   await app.press(`id:album-${A.id}`);
   await app.waitUntil(() => app.texts().some((text) => text.includes(`相册 › ${A.name}`)), { timeout: 10_000 });
+  // The first page lands; the later pages are still held for three seconds each.
+  await app.waitUntil(() => barMonth(app) === "2025 年 2 月", { timeout: 10_000 });
 
-  // Its first page is still on the wire: the box offers the month asked for, with how
-  // far away it is, and says the count comes with the read.
+  // The box offers the month asked for, with how far away it is, and says the count
+  // comes with the read.
   await app.type("id:month-jump", "2024-03");
   await app.waitUntil(() => app.texts().includes("2024 年 3 月"), { timeout: 5000 });
   expect(app.texts().some((text) => text.startsWith("读取相册后显示张数"))).toBe(true);
@@ -168,7 +170,7 @@ test("a jump waits for the page on the wire, then lands on the month it named", 
 test("a jump is dropped when another album opens under it, and the box tells the truth", async () => {
   // Every page of the first album is slow, so its jump is still reading when the
   // other album opens.
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: routes((albumId, offset) => (albumId === A.id && offset > 0 ? 1200 : 0)),
     width: 1400,
     height: 900,
@@ -189,7 +191,7 @@ test("a jump is dropped when another album opens under it, and the box tells the
 
   // Long after the pages it waited for arrive, this album is still where it opened:
   // not scrolled to the month the other jump asked for, with no word about landing.
-  await app.wait(3500);
+  await app.clock!.runFor(3500);
   expect(barMonth(app)).toBe("2022 年 5 月");
   expect(app.value("id:month-jump")).toBe("2022-05");
   expect(app.texts().some((text) => text.startsWith("已跳到"))).toBe(false);

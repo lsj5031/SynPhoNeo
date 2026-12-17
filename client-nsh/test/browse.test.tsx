@@ -3,12 +3,13 @@
 import { expect, open, test } from "nsh/test";
 import { dsmRoutes, listOffsets } from "./fixtures/dsm";
 import { viewerSpoken } from "./fixtures/nav";
+import { expectCount, waitCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
 
 test("first page of 120, then the viewer's arrows and Escape", async () => {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -18,7 +19,7 @@ test("first page of 120, then the viewer's arrows and Escape", async () => {
   await app.press("id:password-submit");
 
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
-  expect(app.texts()).toContain("120 / 20,000 张");
+  expectCount(app, 20_000);
   expect(listOffsets(app.requests())).toEqual([0]);
 
   // The list request carries the parameters the Web version sends.
@@ -41,11 +42,11 @@ test("first page of 120, then the viewer's arrows and Escape", async () => {
 
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.texts().some((text) => text.includes("Esc 退出")));
-  expect(app.texts()).toContain("120 / 20,000 张");
+  expectCount(app, 20_000);
 });
 
 test("scrolling to the end of the page asks for the next one", async () => {
-  const app = await open("../FixtureSmall.tsx", {
+  const app = await open("../FixtureSmall.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -55,14 +56,12 @@ test("scrolling to the end of the page asks for the next one", async () => {
   await app.press("id:password-submit");
 
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
-  expect(app.texts()).toContain("60 / 20,000 张");
+  expectCount(app, 20_000, 60);
   expect(listOffsets(app.requests())).toEqual([0]);
 
   await app.scroll("id:photo-grid", 1200);
 
   await app.waitUntil(() => listOffsets(app.requests()).includes(60), { timeout: 10_000 });
-  await app.waitUntil(() => app.texts().some((text) => text.includes("120 / 20,000 张")), {
-    timeout: 10_000,
-  });
+  await waitCount(app, 20_000, 120);
   expect(listOffsets(app.requests())).toEqual([0, 60]);
 });

@@ -13,7 +13,7 @@ import { goAlbums, goTimeline, viewerSpoken } from "./fixtures/nav";
 async function signIn(
   options: StubOptions = { auth: "no-otp", buckets: compact.months, total: compact.total },
 ) {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes(options),
     width: 1600,
     height: 1000,
@@ -94,10 +94,11 @@ function slowAlbum(ms: number) {
     [ENDPOINT]: async (request: { url: string; body?: string | null }) => {
       const params = new URLSearchParams(request.body ?? "");
       const album = params.get("album_id") ?? "";
+      const response = await handler(request);
       if (params.get("api") === "SYNO.Foto.Browse.Item" && album !== "" && params.get("method") === "list") {
-        await new Promise((done) => setTimeout(done, ms));
+        return { ...response, delay: ms };
       }
-      return handler(request);
+      return response;
     },
   };
 }
@@ -107,7 +108,7 @@ function slowAlbum(ms: number) {
 // page is being read until then. Recorded, the arrival used to start at 141 ms and its
 // content at 235 ms, and `progress` went backwards in between.
 test("an album's grid is placed with its photos, not before them", async () => {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: slowAlbum(400),
     width: 1600,
     height: 1000,
@@ -287,7 +288,7 @@ test("an album whose list is not readable says so plainly and shows no stale cou
       return handler(request);
     },
   };
-  const app = await open("../FixtureApp.tsx", { network, width: 1600, height: 1000 });
+  const app = await open("../FixtureApp.tsx", { clock: {}, network, width: 1600, height: 1000 });
   await app.waitFor("id:password-input", { timeout: 20_000 });
   await app.type("id:password-input", "fixture-password");
   await app.press("id:password-submit");

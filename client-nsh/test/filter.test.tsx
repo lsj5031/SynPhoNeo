@@ -5,6 +5,7 @@ import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes, paramOf } from "./fixtures/dsm";
 import { openFilter } from "./fixtures/nav";
+import { waitCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 2600, height: 1400 };
 const PASSWORD = "fixture-password";
@@ -36,7 +37,7 @@ function monthLabels(app: { texts: () => string[] }) {
 
 /** The compact fixture by default; `real` opens the captured 20,067 distribution. */
 async function signIn(real = false) {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: real
       ? dsmRoutes({ auth: "no-otp", total: 20067 })
       : dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total }),
@@ -190,7 +191,7 @@ test("a keyword says it is searching, then shows the hits (and no year axis)", a
 
 test("the real 20,067 distribution filters to 2023-04 and back", async () => {
   const app = await signIn(true);
-  await app.waitUntil(() => app.texts().includes("120 / 20,067 张"), { timeout: 10_000 });
+  await waitCount(app, 20_067);
 
   // 2023-04 holds 322 photos in the captured distribution: jump to it, then take
   // its month header as the range.
@@ -207,6 +208,6 @@ test("the real 20,067 distribution filters to 2023-04 and back", async () => {
   expect(app.count("id:axis-2024")).toBe(0);
 
   await app.press("id:path-date-clear");
-  await app.waitUntil(() => app.texts().includes("120 / 20,067 张"), { timeout: 10_000 });
+  await waitCount(app, 20_067);
   expect(monthLabels(app)).toEqual(["2026 年 8 月"]);
 });

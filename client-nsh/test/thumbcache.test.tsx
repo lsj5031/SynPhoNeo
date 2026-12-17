@@ -7,6 +7,11 @@ import type { PhotoItem } from "../src/synology";
 import { fakeJpeg } from "./fixtures/jpeg";
 import { memoryCacheDisk } from "./fixtures/memory-cache-disk";
 
+/** Lets the service's promise chain settle: no timer, no wall clock. */
+async function flush(): Promise<void> {
+  for (let round = 0; round < 200; round++) await Promise.resolve();
+}
+
 function item(index: number, cacheKey = `unit_${index}_1700000000`): PhotoItem {
   return {
     id: 800_000 + index,
@@ -68,7 +73,7 @@ test("a truncated file is dropped, not served, and the app refetches it", async 
     },
   });
   service.want([item(2)], "m");
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await flush();
   expect(loads).toBe(1);
   expect(service.url(item(2), "m")).not.toBe("");
   expect(disk.files.get(entryName(key))?.byteLength).toBe(good.byteLength);
@@ -120,7 +125,6 @@ test("several tiles asking for one photo make one request", async () => {
     cache,
     load: async () => {
       loads += 1;
-      await new Promise((resolve) => setTimeout(resolve, 40));
       return fakeJpeg(900_005);
     },
   });
@@ -128,7 +132,7 @@ test("several tiles asking for one photo make one request", async () => {
   service.want([item(5)], "m");
   service.want([item(5)], "m");
   service.want([item(5)], "m");
-  await new Promise((resolve) => setTimeout(resolve, 120));
+  await flush();
 
   expect(loads).toBe(1);
   expect(service.url(item(5), "m")).not.toBe("");
@@ -163,7 +167,7 @@ test("a clear can be taken back: the cache steps aside and comes home", async ()
     },
   });
   service.want([item(7)], "m");
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  await flush();
   expect(service.url(item(7), "m")).not.toBe("");
   const loadsBefore = loads;
 
@@ -213,7 +217,6 @@ test("a scroll drops what it went past from the queue", async () => {
     cache,
     load: async (photo) => {
       asked.push(photo.unitId);
-      await new Promise((resolve) => setTimeout(resolve, 30));
       return fakeJpeg(photo.unitId);
     },
   });
@@ -225,7 +228,7 @@ test("a scroll drops what it went past from the queue", async () => {
     1,
   );
   service.retain([item(159)], "m");
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await flush();
 
   // Only what stayed in the window was fetched: the rest never left the queue.
   expect(asked.length).toBeLessThanOrEqual(9);

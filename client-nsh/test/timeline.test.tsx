@@ -3,6 +3,7 @@
 import { expect, open, test } from "nsh/test";
 import compact from "./fixtures/timeline-buckets-compact.json";
 import { dsmRoutes } from "./fixtures/dsm";
+import { expectCount } from "./fixtures/counts";
 
 const VIEWPORT = { width: 2600, height: 1400 };
 const PASSWORD = "fixture-password";
@@ -17,7 +18,7 @@ function barMonth(app: { accessibility: (selector: string) => { name: string } |
 }
 
 async function signIn(buckets?: readonly { year: number; month: number; count: number }[], total?: number) {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: buckets ?? compact.months, total: total ?? compact.total }),
     ...VIEWPORT,
     // The axis opens on hover: a desktop host is what has a pointer.
@@ -89,7 +90,7 @@ test("the current-year mark is visible at the initial position with photos", asy
 });
 
 test("an empty library shows no empty year rail", async () => {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", buckets: [], total: 0 }),
     ...VIEWPORT,
     platform: "windows",
@@ -137,7 +138,7 @@ test("dragging the axis to 2023 lands on 2023's first photo", async () => {
 });
 
 test("the real 20,067 list reaches its end and comes back without a hole", async () => {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", total: 20067 }),
     ...VIEWPORT,
     platform: "windows",
@@ -178,7 +179,7 @@ test("the real 20,067 list reaches its end and comes back without a hole", async
 test("the real 20,067 distribution builds and opens on its newest month", async () => {
   // No buckets given: dsmRoutes answers with test/fixtures/timeline-buckets.json,
   // the distribution captured from the real NAS.
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", total: 20067 }),
     ...VIEWPORT,
     platform: "windows",
@@ -188,7 +189,7 @@ test("the real 20,067 distribution builds and opens on its newest month", async 
   await app.press("id:password-submit");
 
   await app.waitFor("label:IMG_00001.jpg", { timeout: 20_000 });
-  expect(app.texts()).toContain("120 / 20,067 张");
+  expectCount(app, 20_067);
   expect(barMonth(app)).toBe("2026 年 8 月");
   // The newest month's own header is under the bar: one name, drawn twice on purpose.
   expect(monthLabels(app)).toEqual(["2026 年 8 月", "2026 年 8 月"]);

@@ -12,7 +12,7 @@ function logins(app: Awaited<ReturnType<typeof open>>) {
 }
 
 test("a stored password signs in by itself: no field, no prompt, the library opens", async () => {
-  const app = await open("../FixtureStoredLogin.tsx", {
+  const app = await open("../FixtureStoredLogin.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -28,7 +28,7 @@ test("a stored password signs in by itself: no field, no prompt, the library ope
 });
 
 test("a stored password that no longer works comes back with the reason and a usable form", async () => {
-  const app = await open("../FixtureStoredLogin.tsx", {
+  const app = await open("../FixtureStoredLogin.tsx", { clock: {},
     // The NAS accepts `fixture-password`; the store kept another one.
     network: dsmRoutes({ auth: "no-otp", acceptPassword: PASSWORD }),
     ...VIEWPORT,

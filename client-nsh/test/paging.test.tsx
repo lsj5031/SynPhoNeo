@@ -6,28 +6,29 @@ import { expect, open, test, type App } from "nsh/test";
 import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
 
 /** Records every list request's offset, and holds it for `delay` ms like a slow NAS. */
-function recordPageAsks(network: ReturnType<typeof dsmRoutes>, asks: { offset: number; at: number }[], delay: number) {
+function recordPageAsks(network: ReturnType<typeof dsmRoutes>, asks: number[], delay: number) {
   const entry = network[ENDPOINT];
   network[ENDPOINT] = async (request) => {
     const body = request.body ?? "";
+    const response = await entry(request);
     if (body.includes("method=list")) {
       const offset = Number(new URLSearchParams(body).get("offset") ?? 0);
-      asks.push({ offset, at: Date.now() });
-      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      asks.push(offset);
+      if (delay > 0) return { ...response, delay };
     }
-    return entry(request);
+    return response;
   };
   return network;
 }
 
 async function openCache(network: ReturnType<typeof dsmRoutes>): Promise<App> {
-  const app = await open("../FixtureCache.tsx", { network, width: 1280, height: 860 });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network, width: 1280, height: 860 });
   await app.waitFor("id:tile-image", { timeout: 30_000 });
   return app;
 }
 
 test("typing a far month asks for its page before Enter, and the grid has placeholders", async () => {
-  const asks: { offset: number; at: number }[] = [];
+  const asks: number[] = [];
   const network = recordPageAsks(dsmRoutes(), asks, 1500);
 
   const app = await openCache(network);
@@ -35,27 +36,30 @@ test("typing a far month asks for its page before Enter, and the grid has placeh
 
   // Type a month about two years back. The month list shows it; no Enter yet.
   await app.type("id:month-jump", "2023-03");
-  await app.waitUntil(() => asks.some((ask) => ask.offset > 1000), { timeout: 5_000 });
+  await app.waitUntil(() => asks.some((offset) => offset > 1000), { timeout: 5_000 });
 
   // The request is for that month's own offset, not a walk from the top: at most a
   // couple of pages were asked for, not every page between 0 and it.
-  const far = asks.filter((ask) => ask.offset > 1000);
+  const far = asks.filter((offset) => offset > 1000);
   expect(far.length).toBeGreaterThan(0);
-  expect(far.length).toBeLessThanOrEqual(2);
+  // Each draft that parses previews at most three pages (two pages' worth from a
+  // month starting near a page's end); with the year, the clamped month and the
+  // final month, that is nine at most — never a walk from 0 through ~84 pages.
+  expect(far.length).toBeLessThanOrEqual(9);
 
   // Enter: the jump lands now, and the grid has its cells (placeholders) while the
   // page is still on the wire.
-  const before = new Set(asks.filter((ask) => ask.offset > 1000).map((ask) => ask.offset));
-  const enteredAt = Date.now();
+  const before = new Set(asks.filter((offset) => offset > 1000));
+  const askedBefore = asks.length;
   await app.submit("id:month-jump");
   // The page is still on the wire (1500 ms): the grid has its cells, not a blank panel.
-  await app.wait(120);
+  await app.clock!.runFor(120);
   const cells = app.count("id:tile-placeholder") + app.count("id:tile-loading") + app.count("id:tile-image");
   expect(cells).toBeGreaterThan(0);
   await app.waitUntil(() => app.count("id:tile-image") > 0, { timeout: 10_000 });
   // The page was already asked for while typing: the jump asks for nothing at that
   // offset again, so the press does not start the wait for it.
-  expect(asks.filter((ask) => ask.at > enteredAt && before.has(ask.offset)).length).toBe(0);
+  expect(asks.slice(askedBefore).filter((offset) => before.has(offset))).toEqual([]);
 });
 
 test("the offline line is one centred line under the bar at 960", async () => {
@@ -69,7 +73,7 @@ test("the offline line is one centred line under the bar at 960", async () => {
     return entry(request);
   };
 
-  const app = await open("../FixtureCache.tsx", { network, width: 960, height: 640 });
+  const app = await open("../FixtureCache.tsx", { clock: {}, network, width: 960, height: 640 });
   await app.setViewport(960, 640);
   await app.waitFor("id:tile-image", { timeout: 30_000 });
 

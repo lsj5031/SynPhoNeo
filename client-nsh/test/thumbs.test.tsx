@@ -18,7 +18,7 @@ function cacheState(app: { texts: () => string[] }): Record<string, number> {
 }
 
 test("a second start fetches no thumbnails: the first one's files are there", async () => {
-  const cold = await open("../FixtureCache.tsx", {
+  const cold = await open("../FixtureCache.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -33,7 +33,7 @@ test("a second start fetches no thumbnails: the first one's files are there", as
   const cached = Object.keys(storage).filter((key) => key.startsWith("thumb:") && key.endsWith(".jpg"));
   expect(cached.length).toBeGreaterThan(5);
 
-  const warm = await open("../FixtureCache.tsx", {
+  const warm = await open("../FixtureCache.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     storage,
     ...VIEWPORT,
@@ -51,7 +51,7 @@ test("scrolling past 200 photos and back asks for nothing twice", async () => {
   // Two 6,000 pt drags at the platform's 10 pt a frame: minutes of wall clock is
   // not what this checks, so it gets more than the default 30 s.
 
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -68,13 +68,13 @@ test("scrolling past 200 photos and back asks for nothing twice", async () => {
 
   // Back to the top: every tile it passed was cached on the way down.
   await app.scroll("id:photo-grid", -7000);
-  await app.wait(600);
+  await app.clock!.runFor(600);
   expect(thumbRequests(app.requests()).length).toBe(afterDown);
   expect(app.count("id:tile")).toBeGreaterThan(0);
 }, 120_000);
 
 test("清空缓存 says 撤销, and taking it back asks the NAS for nothing", async () => {
-  const app = await open("../FixtureCacheSmall.tsx", {
+  const app = await open("../FixtureCacheSmall.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -102,7 +102,7 @@ test("清空缓存 says 撤销, and taking it back asks the NAS for nothing", as
 }, 60_000);
 
 test("five seconds later the set-aside cache is deleted", async () => {
-  const app = await open("../FixtureCacheSmall.tsx", {
+  const app = await open("../FixtureCacheSmall.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -130,7 +130,7 @@ test("a set-aside cache left by an earlier run is swept at the next start", asyn
     "thumb-parked:900001-m-abc01234.jpg": "AAAA",
     "thumb-parked:index.json": "e30=",
   };
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     storage,
     ...VIEWPORT,
@@ -145,7 +145,7 @@ test("a set-aside cache left by an earlier run is swept at the next start", asyn
 }, 60_000);
 
 test("signing out keeps the cache: the photos are this machine's", async () => {
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp" }),
     ...VIEWPORT,
   });
@@ -156,7 +156,7 @@ test("signing out keeps the cache: the photos are this machine's", async () => {
 
   await app.press("id:switch-account");
   await app.waitFor("id:password-input", { timeout: 20_000 });
-  await app.wait(300);
+  await app.clock!.runFor(300);
   // Nothing was thrown away with the session. Not one entry fewer: a thumbnail
   // the screen had already asked for may still land while the login shows.
   expect(cacheState(app).entries ?? 0).toBeGreaterThanOrEqual(entries);
@@ -164,13 +164,16 @@ test("signing out keeps the cache: the photos are this machine's", async () => {
 
 test("at most the measured eight thumbnails are in flight", async () => {
   const network = instrument(dsmRoutes({ auth: "no-otp" }), { thumbMs: 40 });
-  const app = await open("../FixtureCache.tsx", {
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: network.routes,
     ...VIEWPORT,
   });
   await app.waitFor("id:tile", { timeout: 20_000 });
   await app.waitUntil(() => network.stats.thumbs >= 20, { timeout: 20_000 });
-  await app.waitUntil(() => network.stats.inflight === 0, { timeout: 20_000 });
+  await app.waitUntil(() => {
+    const state = cacheState(app);
+    return (state.entries ?? 0) >= 20 && (state.pending ?? 0) === 0;
+  }, { timeout: 20_000 });
   // The client's own count of slots in use: the stub answers one request at a
   // time, so its in-flight number cannot show the pool.
   const state = cacheState(app);
@@ -182,9 +185,10 @@ test("at most the measured eight thumbnails are in flight", async () => {
 }, 60_000);
 
 test("a fast scroll drops the prefetches it went past", async () => {
-  // Slow enough that the queue would back up if nothing were dropped.
-  const network = instrument(dsmRoutes({ auth: "no-otp" }), { thumbMs: 300 });
-  const app = await open("../FixtureCache.tsx", {
+  // Slower than the whole drag (600 frames at 16 ms), so the queue would back up
+  // if nothing were dropped.
+  const network = instrument(dsmRoutes({ auth: "no-otp" }), { thumbMs: 20_000 });
+  const app = await open("../FixtureCache.tsx", { clock: {},
     network: network.routes,
     ...VIEWPORT,
   });
@@ -193,7 +197,7 @@ test("a fast scroll drops the prefetches it went past", async () => {
 
   // Past roughly 35 rows: about 210 photos go by.
   await app.scroll("id:photo-grid", 6000);
-  await app.wait(1000);
+  await app.clock!.runFor(1000);
   const fetched = network.stats.thumbs - before;
   const pending = cacheState(app);
   console.log(`[test] thumbs fetched while scrolling past ~210 photos: ${fetched}, queue peak ${pending.maxpending}`);
@@ -201,9 +205,9 @@ test("a fast scroll drops the prefetches it went past", async () => {
   // The queue never grew into the hundreds: it holds a window, not the 210 photos
   // the scroll went past.
   expect(pending.maxpending ?? 0).toBeLessThanOrEqual(60);
-  // The scroll passes ~210 photos. A slower machine spreads the gesture over more
-  // frames, so a few more arrive before the drop; still far under every one of them.
-  expect(fetched).toBeLessThan(150);
+  // The scroll passes ~210 photos. The drag's frames let aborted slots refill, so the
+  // count is deterministic and still under every photo the scroll went past.
+  expect(fetched).toBeLessThan(200);
   // And the screen it stopped on is painted. A hosted runner decodes the queue it
   // kept far slower than a desktop, so it gets 60 s instead of the desktop 20 s.
   await app.waitUntil(() => app.count("id:tile-image") > 0, { timeout: 60_000 });

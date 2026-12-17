@@ -28,7 +28,7 @@ async function signIn(app: Awaited<ReturnType<typeof open>>) {
 
 test("a swept session is renewed silently, once, and the grid never leaves", async () => {
   const control = { expire: false };
-  const app = await open("../FixtureKeepAlive.tsx", {
+  const app = await open("../FixtureKeepAlive.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", acceptPassword: PASSWORD, control }),
     ...VIEWPORT,
   });
@@ -37,7 +37,6 @@ test("a swept session is renewed silently, once, and the grid never leaves", asy
   expect(logins(app).length).toBe(1);
 
   control.expire = true;
-  await app.wait(FIRST_PROBE_MS + 5_000);
 
   // One more sign-in, with the stored password: no form, no bar.
   await app.waitUntil(() => logins(app).length === 2, { timeout: 20_000 });
@@ -49,7 +48,7 @@ test("a swept session is renewed silently, once, and the grid never leaves", asy
 
 test("a password that no longer works shows the bar once and stops probing", async () => {
   const control = { expire: false, rejectLogin: false };
-  const app = await open("../FixtureKeepAlive.tsx", {
+  const app = await open("../FixtureKeepAlive.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", acceptPassword: PASSWORD, control }),
     ...VIEWPORT,
   });
@@ -58,7 +57,6 @@ test("a password that no longer works shows the bar once and stops probing", asy
 
   control.expire = true;
   control.rejectLogin = true;
-  await app.wait(FIRST_PROBE_MS + 5_000);
 
   await app.waitFor("id:relogin-banner", { timeout: 20_000 });
   expect(app.texts().some((text) => text.includes("保存的密码不能用了"))).toBe(true);
@@ -71,7 +69,7 @@ test("a password that no longer works shows the bar once and stops probing", asy
   // not happen.
   const attempts = logins(app).length;
   expect(attempts).toBe(2);
-  await app.wait(TWO_MINUTES);
+  await app.clock!.runFor(TWO_MINUTES);
   expect(logins(app).length).toBe(attempts);
 
   // The button opens the prefilled form, with the plain sign-in label: no account is

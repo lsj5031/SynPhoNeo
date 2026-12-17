@@ -7,7 +7,7 @@ const VIEWPORT = { width: 1280, height: 860 };
 const PASSWORD = "fixture-password";
 
 async function openDetails(options: Parameters<typeof dsmRoutes>[0]) {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: dsmRoutes({ auth: "no-otp", ...options }),
     ...VIEWPORT,
   });
@@ -22,7 +22,7 @@ async function openDetails(options: Parameters<typeof dsmRoutes>[0]) {
 }
 
 async function openDetailsAt(network: Parameters<typeof dsmRoutes>[0] | Record<string, unknown>, viewport = VIEWPORT) {
-  const app = await open("../FixtureApp.tsx", {
+  const app = await open("../FixtureApp.tsx", { clock: {},
     network: network as ReturnType<typeof dsmRoutes>,
     ...viewport,
   });
@@ -81,7 +81,7 @@ test("in the narrow window the details line keeps the full size before the zoom 
 
   // The line is as wide as its own text: the same width it gets with room to spare.
   await app.setViewport(VIEWPORT.width, VIEWPORT.height);
-  await app.wait(300);
+  await app.clock!.runFor(300);
   const wide = app.layout("id:exif-line");
   expect(wide).not.toBeNull();
   expect(narrow!.width).toBeGreaterThanOrEqual(wide!.width - 1);
