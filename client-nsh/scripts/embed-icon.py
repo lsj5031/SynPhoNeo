@@ -2,7 +2,7 @@
 
 `nsh package --icon` takes one PNG and embeds a single resample of it, so the taskbar and
 the small views get whatever Windows makes of that one image. This replaces the exe's icon
-group with the sizes rendered here from `icon.svg` — the 16, 32 and 48 the shell picks, the
+group with the sizes rendered here from `icon.svg` — the 16, 24, 32 and 48 the shell picks, the
 64 the window's own icon is, and the 128 and 256 for large views — so every place the app
 shows an icon shows the drawing rather than a resample of it.
 
@@ -22,7 +22,7 @@ RT_GROUP_ICON = 14
 MAKEINTRESOURCE = ctypes.c_void_p
 
 # What the shell asks for: the small and large list views, the window, and the big views.
-SIZES = [16, 32, 48, 64, 128, 256]
+SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)

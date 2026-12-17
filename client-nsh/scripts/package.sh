@@ -81,6 +81,9 @@ case "$os" in
     rm -f dist/*.iss dist/*-setup.exe
     py scripts/embed-manifest.py dist/SynPhoNeo/SynPhoNeo.exe
     py scripts/embed-icon.py dist/SynPhoNeo/SynPhoNeo.exe
+    # The runtime's own copy of the icon (`nsh/icon.ico`): the same multi-size .ico
+    # `make-icon.py` builds from icon.svg, then the zip is rebuilt from the patched files.
+    cp icon.ico dist/SynPhoNeo/nsh/icon.ico
     py scripts/zip-dist.py dist/SynPhoNeo dist/SynPhoNeo.zip
     package=dist/SynPhoNeo/SynPhoNeo.exe
     ;;

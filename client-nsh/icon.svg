@@ -1,17 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0.25" y2="1">
-    <stop offset="0" stop-color="#14505F"/><stop offset="1" stop-color="#0C3742"/></linearGradient></defs>
-  <rect width="512" height="512" fill="url(#g)"/>
-  <rect x="56" y="156" width="400" height="200" rx="20" fill="#EAF6F7"/>
-  <g fill="#0C3742">
-    <rect x="80" y="172" width="26" height="16" rx="5"/><rect x="146" y="172" width="26" height="16" rx="5"/>
-    <rect x="212" y="172" width="26" height="16" rx="5"/><rect x="278" y="172" width="26" height="16" rx="5"/>
-    <rect x="344" y="172" width="26" height="16" rx="5"/><rect x="410" y="172" width="26" height="16" rx="5"/>
-    <rect x="80" y="324" width="26" height="16" rx="5"/><rect x="146" y="324" width="26" height="16" rx="5"/>
-    <rect x="212" y="324" width="26" height="16" rx="5"/><rect x="278" y="324" width="26" height="16" rx="5"/>
-    <rect x="344" y="324" width="26" height="16" rx="5"/><rect x="410" y="324" width="26" height="16" rx="5"/>
-    <rect x="84" y="206" width="92" height="100" rx="8"/>
-    <rect x="212" y="206" width="92" height="100" rx="8"/>
-    <rect x="340" y="206" width="92" height="100" rx="8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="SynPhoNeo">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#12576A"/>
+      <stop offset="1" stop-color="#072B35"/>
+    </linearGradient>
+    <linearGradient id="sunrise" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD27A"/>
+      <stop offset="1" stop-color="#FF7D52"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9BF0DF"/>
+      <stop offset="1" stop-color="#2FA6A6"/>
+    </linearGradient>
+    <clipPath id="window">
+      <rect x="292" y="282" width="440" height="460" rx="28"/>
+    </clipPath>
+  </defs>
+  <rect id="tile" width="1024" height="1024" rx="228" fill="url(#tile)"/>
+  <rect id="frame" x="252" y="196" width="520" height="632" rx="72" fill="#F5F0E4"/>
+  <g id="perforations" fill="#0B3A46">
+    <rect x="292" y="222" width="44" height="30" rx="10"/>
+    <rect x="374" y="222" width="44" height="30" rx="10"/>
+    <rect x="456" y="222" width="44" height="30" rx="10"/>
+    <rect x="538" y="222" width="44" height="30" rx="10"/>
+    <rect x="620" y="222" width="44" height="30" rx="10"/>
+    <rect x="702" y="222" width="44" height="30" rx="10"/>
+    <rect x="292" y="772" width="44" height="30" rx="10"/>
+    <rect x="374" y="772" width="44" height="30" rx="10"/>
+    <rect x="456" y="772" width="44" height="30" rx="10"/>
+    <rect x="538" y="772" width="44" height="30" rx="10"/>
+    <rect x="620" y="772" width="44" height="30" rx="10"/>
+    <rect x="702" y="772" width="44" height="30" rx="10"/>
+  </g>
+  <g id="scene" clip-path="url(#window)">
+    <rect x="292" y="282" width="440" height="460" fill="#0E4654"/>
+    <circle cx="512" cy="560" r="150" fill="url(#sunrise)"/>
+    <path d="M292 742 C 380 640 470 690 540 650 C 620 604 700 660 732 742 Z" fill="#072B35"/>
+    <path d="M292 742 C 360 690 420 706 492 716 C 580 728 660 690 732 742 Z" fill="url(#mint)"/>
   </g>
 </svg>

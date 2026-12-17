@@ -4,7 +4,7 @@ import { Application, Window } from "nsh/desktop";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AuthGate } from "./src/auth";
+import { AuthGate, BrandLockup } from "./src/auth";
 import {
   ConfigMissingError,
   DATA_DIR,
@@ -115,6 +115,7 @@ function App() {
           needs. The password comes after this, in the login the app always had. */}
       <If when={status() === "setup"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 }}>
+          <BrandLockup testID="setup-brand" height={36} />
           <Text class="text-foreground" style={type("title")}>
             填一下 NAS 的地址
           </Text>

@@ -233,22 +233,25 @@ cp nas.config.example.json nas.config.json
 
 ## 图标、字体与界面图标
 
-**应用图标**是一卷横向 35mm 胶片：`client-nsh/icon.svg` 是源文件（512 视框，底色 `#14505F` →
-`#0C3742` 的线性渐变，`#EAF6F7` 圆角片基，上下各六个齿孔、中间三个片窗，片窗与齿孔全是 `#0C3742`）。
-`scripts/make-icon.py` 读这份 SVG 的矩形、圆角与渐变逐条填出来，不另画一份：8 倍超采样后按面积平均
-缩小，所以 16 像素上片基不糊也不发灰。它写出 `icons/icon-{1024…16}.png`、`icon.png`（1024，
-`nsh package --icon` 用的那份）和 `icon.ico`（16/32/48 是 DIB 条目，256 是 PNG 条目）。
+**应用图标**是 Horizon 标志：`client-nsh/icon.svg` 是源文件（1024 视框，深青圆角磁贴 `#12576A` →
+`#072B35`，奶白 `#F5F0E4` 35 mm 胶片框带上下各六个齿孔，片窗里是 `#FFD27A` → `#FF7D52` 的日出、
+深青远山和 `#9BF0DF` → `#2FA6A6` 的薄荷近山；磁贴外是透明的）。品牌全套（标志、横排/竖排组合、
+浅底/深底字标、单色版、预览图 `preview.png`）在 `client-nsh/assets/brand/`。
+`scripts/make-icon.py` 读这份 SVG 的圆角矩形、圆、路径、渐变与裁剪逐条画出来，不另画一份：
+超采样后按面积平均缩小，所以小尺寸边缘不糊；16 与 24 像素换用三孔的光学小尺寸母版，六孔在
+16 像素上只有 0.7 像素宽，会糊成灰边。它写出 `icons/icon-{1024,512,256,128,64,48,32,24,16}.png`、
+`icon.png`（1024，`nsh package --icon` 用的那份）和 `icon.ico`（16/24/32/48/64/128 是 DIB 条目，
+256 是 PNG 条目）。
 
-四处都是同一套：`nsh.json` 的 `"icon": "icon.png"` 管 `nsh run`；`nsh package --icon icon.png`
-管 exe。`nsh package` 只会把那张 PNG 缩成一张嵌进去，所以打包后 `scripts/embed-icon.py` 用
-`BeginUpdateResource` 把 exe 的图标组改写成 `icon.svg` 直接渲染的 16/32/48/64/128/256，
-`scripts/zip-dist.py` 再把 zip 重打一遍（`scripts/package.sh` 的 Windows 分支里依次做）。
+各处都是同一套：`nsh.json` 的 `"icon": "icon.png"` 管 `nsh run`；`nsh package --icon icon.png`
+管 exe；登录、首次设置与切换账号页的页头用 `assets/brand/lockup-horizontal*.svg`（深色方案换奶白字标）。
+`nsh package` 只会把那张 PNG 缩成一张嵌进去，所以打包后 `scripts/embed-icon.py` 用
+`BeginUpdateResource` 把 exe 的图标组改写成 `icon.svg` 直接渲染的 16/24/32/48/64/128/256，
+`scripts/package.sh` 把同一份 `icon.ico` 放进 `dist/SynPhoNeo/nsh/icon.ico`，`scripts/zip-dist.py`
+再把 zip 重打一遍（`scripts/package.sh` 的 Windows 分支里依次做）。
 
-校验（逐像素）：`ExtractAssociatedIcon(SynPhoNeo.exe)` 取出的 32×32 与 `icons/icon-32.png`
-**0 像素不同**；打包应用窗口的 `GCLP_HICON` 64×64 与 `icons/icon-64.png` 也 **0 像素不同**。
-`nsh run` 那个窗口的图标是开发宿主自己把 `icon.png` 缩出来的（宿主进程的类图标），与
-`icons/icon-64.png` 差 599/4096 像素、最大 41，全在齿孔和片基的 1px 边上：片窗内部 0 像素差 >8，
-三个片窗中心完全相同（`#0C3742`）。
+品牌字标是一份轮廓路径（Inter SemiBold，−2% 字距，OFL 1.1，许可全文见
+`client-nsh/assets/brand/INTER-OFL.txt`），不从系统字体现排。
 
 **字体**按平台显式给：`src/typography.ts` 里一套 `"Segoe UI", "Microsoft YaHei", "PingFang SC",
 sans-serif`，数字/等宽是 `Consolas, ui-monospace, "Microsoft YaHei", monospace`。NSH 的 `fontFamily`

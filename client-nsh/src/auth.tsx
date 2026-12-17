@@ -2,10 +2,12 @@
 // session and device token kept in the store so a restart does not ask again. The heartbeat is
 // the one addition — the gateway has none — and it only observes DSM's idle sweep.
 
-import { effect, keymap, signal, Text, View, type ViewRef } from "nsh";
+import { effect, Image, keymap, signal, Text, View, type ViewRef } from "nsh";
 import { Tooltip } from "nsh/base";
+import lockupDark from "../assets/brand/lockup-horizontal-dark.svg";
+import lockupLight from "../assets/brand/lockup-horizontal.svg";
 import { Input } from "@/components/ui/input";
-import { colors, shape } from "@/lib/ui/theme";
+import { colors, isDark, shape } from "@/lib/ui/theme";
 import { Button } from "@/components/ui/button";
 import type { NasConfig } from "./config";
 import { Library } from "./library";
@@ -59,6 +61,25 @@ import {
 import { systemVault, type PasswordVault, type VaultState } from "./vault";
 
 type Phase = "checking" | "password" | "otp" | "ready" | "error" | "switch";
+
+/** The horizontal lockup's aspect ratio (the mark and the outlined wordmark). */
+const LOCKUP_RATIO = 1371.87890625 / 256;
+
+/**
+ * The SynPhoNeo lockup above the sign-in, setup and switch forms: the cream wordmark
+ * on a dark scheme, the deep-teal one on a light scheme.
+ */
+export function BrandLockup(props: { testID?: string; height?: number }) {
+  const height = props.height ?? 40;
+  const width = Math.round(height * LOCKUP_RATIO * 100) / 100;
+  return (
+    <Image
+      testID={props.testID}
+      src={isDark() ? lockupDark : lockupLight}
+      style={{ width, height }}
+    />
+  );
+}
 
 /** `http://nas.local:5000` → `nas.local:5000`: how the account list names a NAS. */
 function hostOf(url: string): string {
@@ -1044,9 +1065,7 @@ export function AuthGate(props: {
 
       <If when={phase() === "password" || phase() === "otp"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 10 }}>
-          <Text class="text-foreground" style={type("title")}>
-            SynPhoNeo
-          </Text>
+          <BrandLockup testID="login-brand" />
 
           <If when={notice() !== ""}>
             <Text testID="login-notice" class="text-muted-foreground" style={type("body")}>
@@ -1245,6 +1264,7 @@ export function AuthGate(props: {
           the grid is up, and from an expired session. */}
       <If when={phase() === "switch"}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 10 }}>
+          <BrandLockup testID="switch-brand" height={32} />
           <Text class="text-foreground" style={type("title")}>
             {reLogin() ? "重新登录" : "切换账号"}
           </Text>
