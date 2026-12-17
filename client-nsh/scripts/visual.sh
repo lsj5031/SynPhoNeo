@@ -50,7 +50,7 @@ FLOWS=(
   63-albums-error 64-album-empty 65-album-error 66-album-passphrase
   67-album-passphrase-wrong 68-facets-error 69-facets-more
   70-albums-loading 71-album-loading 72-lightbox-loading 73-lightbox-error
-  75-toast-cache 76-offline-start 77-filter-fail
+  75-toast-cache 76-offline-start 77-filter-fail 78-dark-timeline
 )
 if [ $# -gt 0 ]; then FLOWS=("$@"); fi
 
@@ -152,7 +152,7 @@ mock_scenario() {
     71-album-loading) echo album-slow ;;
     72-lightbox-loading) echo image-slow ;;
     73-lightbox-error) echo image-fail ;;
-    75-toast-cache) echo normal ;;
+    75-toast-cache|78-dark-timeline) echo normal ;;
     76-offline-start) echo offline-start ;;
     77-filter-fail) echo filter-fail ;;
     *) return 1 ;;
@@ -161,7 +161,7 @@ mock_scenario() {
 
 is_mock_flow() {
   case "$1" in
-    22-filter-tags|41-*|42-*|47-*|48-*|49-*|50-*|51-*|52-*|53-*|54-*|55-*|56-*|57-*|58-*|59-*|60-*|61-*|62-*|63-*|64-*|65-*|66-*|67-*|68-*|69-*|70-*|71-*|72-*|73-*|75-*|76-*|77-*) return 0 ;;
+    22-filter-tags|41-*|42-*|47-*|48-*|49-*|50-*|51-*|52-*|53-*|54-*|55-*|56-*|57-*|58-*|59-*|60-*|61-*|62-*|63-*|64-*|65-*|66-*|67-*|68-*|69-*|70-*|71-*|72-*|73-*|75-*|76-*|77-*|78-*) return 0 ;;
   esac
   return 1
 }

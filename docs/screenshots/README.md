@@ -149,6 +149,7 @@ state. The network side is a fixture; the window, the UI and the flows are real.
 | `75-toast-cache` | cache-clear toast with 撤销 (fixture) |
 | `76-offline-start` | cold start offline from disk cache: thumbnails, month bar, cached count, offline strip with 重连 / 切换账号 (fixture, two-phase) |
 | `77-filter-fail` | a failed camera filter keeps the previous grid and shows 重试 (fixture) |
+| `78-dark-timeline` | the timeline in the dark appearance, following the system colour scheme (fixture) |
 
 ## Regenerate them
 
