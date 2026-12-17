@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SynPhoNeo — a fast native desktop viewer for Synology Photos</title>
-  <meta name="description" content="Browse your Synology Photos library from the desktop with a native NSH client. Fast, read-only, and private to your own network.">
+  <meta name="description" content="A fast desktop window for your Synology Photos library, built because the official web page feels slow. Thumbnails stay on your PC, big timelines scroll smoothly, and your photos never leave your network.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#12576A" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#072B35" media="(prefers-color-scheme: dark)">
@@ -24,6 +24,7 @@
         </picture>
       </a>
       <nav aria-label="Main">
+        <a href="#speed">Speed</a>
         <a href="#features">Features</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#run">How to run</a>
@@ -40,8 +41,8 @@
           <picture class="hero-lockup">
             <img src="assets/brand/lockup-horizontal-dark.svg" alt="SynPhoNeo" width="343" height="64">
           </picture>
-          <h1>Browse your Synology Photos library from the desktop with a native NSH client.</h1>
-          <p class="lede">A fast, read-only window onto the photos on your NAS. Thumbnails stay on your PC, the app opens where you left off, and your photos never leave your own network.</p>
+          <h1>Browse your Synology Photos library in a fast desktop window.</h1>
+          <p class="lede">Built because the official Synology Photos web page feels slow in a browser. A native, read-only window onto the photos on your NAS: thumbnails stay on your PC, the app opens where you left off, and your photos never leave your own network.</p>
           <div class="actions">
             <a class="btn btn-primary" href="https://github.com/lsj5031/SynPhoNeo/releases/latest/download/SynPhoNeo-windows.zip">
               Download for Windows <span class="btn-meta">portable zip</span>
@@ -53,6 +54,46 @@
         <figure class="hero-shot">
           <img src="assets/screenshots/library-grid.webp" width="1800" height="1209" alt="SynPhoNeo timeline: one month of photos in a grid, with the toolbar above and the year rail on the right." fetchpriority="high">
         </figure>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="speed">
+      <div class="wrap">
+        <h2>Built for speed</h2>
+        <p class="section-intro">SynPhoNeo was built for one reason: the official Synology Photos web page feels slow to use. It is a desktop window, not a browser tab, so it draws the grid itself, builds only the rows near the screen, and keeps thumbnails on your PC.</p>
+        <div class="perf-grid">
+          <article class="perf-item">
+            <p class="perf-value">0.7 s</p>
+            <h3>First screen of photos</h3>
+            <p>120 photos on screen with 20,067 in the library, thumbnail cache empty. The grid draws from the first page without waiting for the whole library count.</p>
+          </article>
+          <article class="perf-item">
+            <p class="perf-value">0.22 s</p>
+            <h3>Month list ready on start</h3>
+            <p>With the month cache on disk, measured from app start. The app checks the NAS for new photos in the background while you browse.</p>
+          </article>
+          <article class="perf-item">
+            <p class="perf-value">0</p>
+            <h3>Thumbnail requests on a second start</h3>
+            <p>Thumbnails stay on your PC, up to 2 GB by default. The first start made 42 requests (2.0 MB).</p>
+          </article>
+          <article class="perf-item">
+            <p class="perf-value">0.6 s</p>
+            <h3>Jump to a month two years back</h3>
+            <p>87,733 photos, packaged app. A nearby month took 0.8 s: the NAS reads the page you jump to, not every page before it.</p>
+          </article>
+          <article class="perf-item">
+            <p class="perf-value">82–181 ms</p>
+            <h3>A full-size photo in the lightbox</h3>
+            <p>0.1–0.6 MB per photo. The grid thumbnail shows at once, the large image swaps in, and the next and previous photos are fetched ahead of time.</p>
+          </article>
+          <article class="perf-item">
+            <p class="perf-value">1.5 ms</p>
+            <h3>Draw a new screen while scrolling</h3>
+            <p>Median for a 20,067-photo timeline; worst 7.6 ms in 120 samples, under the 16 ms of a 60 fps frame. Only the rows near the screen are built.</p>
+          </article>
+        </div>
+        <p class="perf-note"><strong>How these were measured:</strong> on the test PC (Windows, same LAN as the NAS, December 2026), as single recordings rather than a stress test. A busy NAS or a cold disk is slower: the first start with no month cache took 1.5–4.7 s, and one run on a cold NAS took 3.8 s to the first photo. The official Synology Photos web page was not timed under the same conditions, so no side-by-side number is claimed.</p>
       </div>
     </section>
 
@@ -80,7 +121,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
             </span>
             <h3>Native desktop app</h3>
-            <p>A real Win32 window with Direct2D drawing, not a browser tab or an Electron shell. Photos are drawn as you reach them, so a library of tens of thousands of photos does not stall the window.</p>
+            <p>A real native window, not a browser tab or an Electron shell. Only the rows near the screen are built, so a library of tens of thousands of photos scrolls like a small one.</p>
           </article>
           <article class="card">
             <span class="icon" aria-hidden="true">

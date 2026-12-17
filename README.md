@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A fast desktop app for the photos on your Synology NAS.
+A fast desktop app for the photos on your Synology NAS, built because the official Synology Photos web page feels slow to use.
 
 ![A 19-second tour: a scroll, the year rail, a month jump, the lightbox, a folder
 search](docs/demo/synphoneo-demo.webp)
@@ -21,12 +21,13 @@ turns. The [MP4](docs/demo/synphoneo-album.mp4) is 2560 × 1520.
 
 ## Why use it instead of the DSM web page
 
-The Synology Photos page in a browser is made for every device, so it asks the NAS for
+SynPhoNeo was built for one reason: the official Synology Photos web page feels slow in
+everyday use. It runs in a browser tab made for every device, so it asks the NAS for
 things a desktop window does not need, and it keeps only a little of what it gets.
 
 SynPhoNeo is a native desktop window that reads the same library:
 
-- **The whole library scrolls.** Photos are drawn as you reach them, so a library of
+- **The whole library scrolls.** Only the rows near the screen are built, so a library of
   tens of thousands of photos does not stall the window.
 - **Thumbnails stay on your PC.** The first pass asks the NAS; after that, scrolling
   back through the same photos is instant, even with no NAS traffic at all.
@@ -40,6 +41,53 @@ SynPhoNeo is a native desktop window that reads the same library:
 - **Read-only, for real.** Nothing in the library is ever renamed, moved or deleted.
 
 Your photos never leave your own network. The app talks to your NAS and to nothing else.
+
+## Speed you can feel
+
+SynPhoNeo exists because the official Synology Photos web page feels slow in a browser.
+It is a desktop window, not a browser tab, so it draws the grid itself and does only the
+work the screen needs.
+
+- **The library opens before the count finishes.** The first 120 photos are drawn as soon
+  as they arrive. On a later start, the month list comes from a small cache on disk
+  (about 12 KB for 20,067 photos) while the app checks the NAS for new photos in the
+  background.
+- **A big timeline scrolls like a small one.** The app builds only the rows near the
+  screen: the visible rows plus three above and below. Fast scrolling drops requests for
+  photos that have left the screen.
+- **Thumbnails come back from your PC.** The app keeps them on disk (2 GB by default,
+  adjustable in `nas.config.json`). A second start sends no thumbnail requests at all.
+- **A photo opens without a black frame.** The lightbox shows the grid thumbnail at once
+  and swaps in the large image when it arrives. The next and previous photos are fetched
+  ahead of time, and a photo you already viewed opens from the cache.
+- **A jump does not read the pages before it.** Type a month with `M`; the app requests
+  that page while you type. A jump two years back costs about the same as a nearby
+  month.
+- **The mouse wheel moves a visible amount.** One notch moves a third of the window, or
+  one full row, at any display scaling.
+
+### Real measurements
+
+These numbers were recorded on the test PC (Windows, same LAN as the NAS, December
+2026). They are single recordings, not a stress test. A busy NAS or a cold disk is
+slower.
+
+| What | Result | Conditions |
+|---|---|---|
+| First screen of 120 photos | **0.7 s** | 20,067 photos, thumbnail cache empty, NAS metadata warm |
+| Month list ready after start | **0.22 s** | 20,067 photos, month cache on disk, measured from app start |
+| First start with no month cache | 1.5–4.7 s | 20,067 photos; the NAS count and month list are the wait |
+| Second start thumbnails | **0 requests** | first start: 42 requests, 2.0 MB |
+| Jump to a month two years back | **0.6 s** | 87,733 photos, packaged app; a nearby month took 0.8 s |
+| Large photo in the lightbox | 82–181 ms, 0.1–0.6 MB | 20,067 photos, 1080–3840 px sources; cached photos open at once |
+| Scrolling a 20,067-photo timeline | 1.5 ms median, 7.6 ms worst | time to draw a new screen, 120 samples, test library on the same PC with no network delay; none over 16 ms (one frame at 60 fps) |
+
+Two limits to know. When the NAS itself has not been asked for a while, its first count
+can take several seconds: in one recording, the first photo took 3.8 s. The 0.22 s
+start figure is measured from app start (about 0.2 s of it restores the session), not
+from double-click. And the official Synology Photos web page was **not** timed under
+the same conditions, so no side-by-side speed number is claimed here. Detailed
+logs are in [`client-nsh/docs/perf.md`](client-nsh/docs/perf.md).
 
 ## What you need
 
