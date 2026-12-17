@@ -61,6 +61,8 @@ at the two-step verification page, so the next real session needs the OTP by han
 
 The full set was shot again after the eighth-round review (2026-12): all 73 flows passed across batches (01–06, 13–21, 23–30, 32–39, 31-switch-account last among real-library flows, then 07–12, 22, 41–46, 47–65, 66–75; `22-filter-tags` passed on a solo retake). All 146 files were rewritten with unique SHA-256 hashes; 106 differ from the set above and 40 stayed byte-identical where the changed controls do not appear.
 
+The full set was shot again after the tenth-round theme change (2026-12): all 75 flows passed in one batch run (1387 s), all 150 files were rewritten with unique SHA-256 hashes; 24 differ from the set above (`11-login-error`, `16-search`, `17-search-empty`, `21-filter-active`, `23-folder-tree`, `30-toast-undo`, `47-login-busy`, `50-login-otp`, `53-relogin-banner`, `56-timeline-loading`, `59-folder-error`, `61-folder-loading`, `70-albums-loading`, `72-lightbox-loading` and their narrow views) because the changed `faint`/`success`/`warning` tokens appear there, and 126 stayed byte-identical.
+
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
 Most states are shot on the real library. States that library cannot show (empty

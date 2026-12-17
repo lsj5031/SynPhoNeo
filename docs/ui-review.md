@@ -557,7 +557,7 @@ P3 只修便宜的，保留项在下面说明。
 
 - 改动文件：52 个 `test/*.test.tsx`（统一 `clock: {}` 与条件等待）、`test/fixtures/dsm.ts`、`test/fixtures/network.ts`、`test/fixtures/nav.ts`、新 `test/fixtures/counts.ts`、`test/thumbcache.test.tsx`、`test/thumbs-queue.test.ts`、`client-nsh/theme.json`。
 - `firstpaint` 现在在滚动后 `hover` 网格展开年轴（手动时钟下拖动结束指针不在网格上，年轴按设计折叠）；`jump-race` 等首月条出现后再输入跳转月份（后续页仍延迟 3 s）；`login-form` 等表单保存后进入忙碌态；`paging` 预览允许每个可解析草稿最多 3 页（共最多 9 页，仍远小于从 0 走到目标月的 ~84 页）；`thumbs` 快滚用例的缩略图延迟改为 20 s（长于整个 6000 pt 拖动），计数阈值按确定值调整（174 < 200）。
-- 截图：主题 token 改动会改变 `faint`/`success`/`warning` 文本颜色（含输入框占位符与重新登录条边框），待真实 NAS 验证码重拍整套截图。
+- 截图：2026-12-17 重拍整套（`scripts/visual.sh`，真实窗口已恢复已保存会话，无需验证码）：75 个流程全部通过（1387 s），150 张 PNG 全部重写，150 个唯一 SHA-256；其中 24 张与第九轮不同（`11-login-error`、`16-search`、`17-search-empty`、`21-filter-active`、`23-folder-tree`、`30-toast-undo`、`47-login-busy`、`50-login-otp`、`53-relogin-banner`、`56-timeline-loading`、`59-folder-error`、`61-folder-loading`、`70-albums-loading`、`72-lightbox-loading` 及各自窄版），126 张字节相同（不含被改 token 的文字）。
 
 ## 仍需真人/特殊环境的格子（manual，9 个状态）
 

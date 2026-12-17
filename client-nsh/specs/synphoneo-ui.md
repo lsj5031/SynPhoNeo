@@ -593,7 +593,7 @@ sticky 月份头随滚动换名、跳到第二页的月份、轴的年份随页�
 - **条件等待与计数助手**：`test/fixtures/counts.ts` 提供 `countOf`/`waitCount`/`expectCount`，等「已载入数」达到目标再断言，不再匹配瞬时的 `120 / N 张`。`goAlbums`、`login-form` 忙碌态、`jump-race` 首屏、`firstpaint` 年轴、`context` 慢计数、`paging` 占位均改为条件等待；不提高任何超时。
 - **主题 token**：`theme.json` 浅色 `faint` → `oklch(0.54 0.00939 264.505)`，`success` → `oklch(0.52 0.1232 159.355)`，`warning` → `oklch(0.54 0.13245 65.117)`；深色 `faint` → `oklch(0.65 0.01194 261.771)`。全部 ≥4.5:1，色相/彩度与层级不变。
 
-**怎么验**：`nsh test .` 268/268（约 26 s），连续 10 次全绿；`nsh-devtools lint` 离线 fixture 0 errors / 0 warnings（余 1 条 `sibling-overlap` info，为滚动裁掉的首月头被按包围盒误判为离线条子节点，非真实重叠）。截图套件待真实 NAS 验证码重拍。
+**怎么验**：`nsh test .` 268/268（约 26 s），连续 10 次全绿；`nsh-devtools lint` 离线 fixture 0 errors / 0 warnings（余 1 条 `sibling-overlap` info，为滚动裁掉的首月头被按包围盒误判为离线条子节点，非真实重叠）。截图套件已整套重拍：75 个流程通过（1387 s），150 张 PNG 全部重写且 SHA-256 唯一；24 张与第九轮不同（登录错误/忙碌/验证码/重登条、搜索空态、筛选芯片、文件夹树/错误/加载、撤销 toast、时间线/相册/灯箱加载），126 张字节相同。
 
 ## 没做到的，以及为什么
 
