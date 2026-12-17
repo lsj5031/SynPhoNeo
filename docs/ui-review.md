@@ -530,15 +530,17 @@ P3 只修便宜的，保留项在下面说明。
 
 | 项 | 改之前 | 处理 | 验证 |
 | --- | --- | --- | --- |
-| 冷启动离线 | 未过期会话 + 心跳网络失败进全屏 `没能连上 NAS`，磁盘上的缩略图/月条/视图全用不上 | `auth.tsx` 把非会话过期、非账号错误的启动失败转成 `offline`；`library.tsx` 用 `view.json` 恢复筛选/排序/密度/地点/滚动，用 `months.json` 与新的 `offline.json`（`src/offline.ts`，version 1，按地址+账号哈希校验）恢复月条、计数、相册与离线页；缩略图从磁盘缓存画，未缓存的保持占位。顶栏计数写「缓存」，NAS 回答后去掉；离线条带保留「重连」「切换账号」，空缓存写明「离线时没有可显示的照片」；真过期仍要求重新登录 | `test/offline-start.test.tsx`（5 条）、截图 `76` |
+| 冷启动离线 | 未过期会话 + 心跳网络失败进全屏 `没能连上 NAS`，磁盘上的缩略图/月条/视图全用不上 | `auth.tsx` 把非会话过期、非账号错误的启动失败转成 `offline`；`library.tsx` 用 `view.json` 恢复筛选/排序/密度/地点/滚动，用 `months.json` 与新的 `offline.json`（`src/offline.ts`，version 1，按地址+账号哈希校验）恢复月条、计数、相册与离线页；缩略图从磁盘缓存画，未缓存的保持占位。顶栏计数写「缓存」，NAS 回答后去掉；离线条带保留「重连」「切换账号」，空缓存写明「离线时没有可显示的照片」；真过期仍要求重新登录 | `test/offline-start.test.tsx`（6 条）、截图 `76` |
 | 失败清空网格 | 新筛选/搜索/地点/排序请求发出前先清空行与计数，失败只剩空网格 | `reload()`/`restartAlbum()`/`openAlbumAt()`/`refreshOpenAlbum()` 在改变前保存快照；失败恢复旧行、旧筛选/地点/排序/滚动与计数，条带给「重试」；成功重试执行原意图并清掉失败条；相册首开失败沿用原 Notice | `test/failure-retry.test.tsx`（4 条）、`test/filter-click.test.tsx`、截图 `77` |
 | 重连整屏 | `refreshNow()` 只重拉当前时间线 | 相册页重拉相册列表与当前打开相册；文件夹面板走 `refreshTree()`；相机/镜头/类型面板强制重拉 facets 与计数；时间线走 `reload()`；全部成功后清缓存计数并通知外层 | `test/reconnect.test.tsx`（4 条） |
 | 静止时当前年线 | `sticky()` 滚动前为空，年轴只画轨道不画当前年线 | 时间线与相册当前年默认取第一个可见段，滚动的 sticky 优先；空库仍隐藏年轴 | `test/timeline.test.tsx` 新增首屏当前年线断言 |
 
 ### 测试与截图 harness
 
-- `nsh check .` 与完整 `nsh test .` 全绿；新增 `offline-start`、`failure-retry`、`reconnect` 与首屏年线测试。
-- 截图：新增 `76-offline-start`（两阶段：正常 fixture 先写满临时数据目录，再以全连接断开重启；真实冷启动）、`77-filter-fail`（相机筛选请求被断开，旧网格保留 + 重试）；矩阵更新为 84 个状态、168 个大小格、150 已拍、18 manual。全量重拍需真实 NAS 的 OTP 验证码，完成后替换全部截图并核对。
+- `nsh check .` 与完整 `nsh test .` 全绿（268 条）；新增 `offline-start`（6 条）、`failure-retry`（4 条）、`reconnect`（4 条）与首屏年线测试。
+- 全量重拍时截图流程 `54-relogin-form` 发现一个真实崩溃：会话过期隐藏库后，之前排定的离线保存仍触发，`buildOfflineSnapshot()` 在 `client()` 为 null 时读 `baseUrl` 抛错。已加空客户端保护并补回归测试（`offline-start` 第 6 条）。
+- 截图：新增 `76-offline-start`（两阶段：正常 fixture 先写满临时数据目录，再以全连接断开重启；真实冷启动）、`77-filter-fail`（相机筛选请求被断开，旧网格保留 + 重试）；矩阵更新为 84 个状态、168 个大小格、150 已拍、18 manual。全量重拍完成：150 张、150 个唯一 SHA-256；77/77 个流程通过（01–53 一次，修好 54 的崩溃后 54–77 一次）；与第八轮相比 79 张不同（75 张旧图 + 4 张新图），71 张旧图字节相同。
+- `nsh-devtools lint`（离线 fixture `FixtureOfflinePlain.tsx`，1280×860 与 960×640，浅色）：每个尺寸 2 errors / 4 warnings / 1 info，合计 4 errors / 8 warnings / 2 info。错误都是共享主题 `faint` token 对比度（浅色 background 2.52:1、card 2.72:1）；警告为 `success` 4.05:1、`warning` 3.93:1、深色 `faint` 3.49:1 / 3.16:1；info 为 `sibling-overlap`（离线文本与滚动视图）。本轮把 `InlineError` 底色从红色浅染改为 `colors.card`（白底 + 红下边框），消除了新离线条带 4.1:1 的对比度警告；`faint`/`success`/`warning` 属主题级改动，留待后续。
 - `scripts/visual.sh` 支持 76 的两阶段窗口与 `mock_dsm.py` 的 `offline-start` / `filter-fail` 场景。
 
 ## 仍需真人/特殊环境的格子（manual，9 个状态）

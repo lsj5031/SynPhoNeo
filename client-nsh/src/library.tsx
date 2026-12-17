@@ -2183,7 +2183,10 @@ export function Library(props: {
   /** The offline snapshot built from what the screen is showing now. */
   function buildOfflineSnapshot(): OfflineSnapshot | null {
     if (props.offline === undefined) return null;
-    const client = props.client();
+    // A save scheduled before the session ended can land after the library is
+    // already hidden behind the re-login form: there is no client to name then.
+    const client: SynologyPhotos | null = props.client();
+    if (client === null) return null;
     const identity = identityOf(client.baseUrl, client.account);
     const previous = offlineSnapshot !== null && offlineSnapshot.identity === identity ? offlineSnapshot : null;
     let timeline = previous?.timeline;

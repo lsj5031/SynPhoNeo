@@ -581,7 +581,7 @@ sticky 月份头随滚动换名、跳到第二页的月份、轴的年份随页�
 - **重连恢复整屏**：`refreshNow()`（工具栏刷新 / `R` / `重连`）除当前时间线外，也重拉当前可见的相册列表与打开相册、文件夹树（含计数）、相机/镜头/类型面板（强制重新取 facets 与计数），各走原有重试路径；全部成功后去掉缓存标记并恢复在线状态。
 - **当前年线静止可见**：`currentYear` / `albumCurrentYear` 在 `sticky()` 为空时取第一个可见段（首屏即顶部段），滚动时仍跟 sticky；空库无年份跨度时年轴仍隐藏，保留同宽占位。
 
-**怎么验**：`test/offline-start.test.tsx`（冷启动缓存库、保存的筛选/密度/滚动、仅 months.json 占位、空缓存提示、会话过期仍重登）、`test/failure-retry.test.tsx`（搜索/排序/文件夹/相册失败保留与重试成功）、`test/reconnect.test.tsx`（相机面板、文件夹树、相册列表、打开相册随重连恢复）、`test/timeline.test.tsx`（有照片首屏当前位置存在当前年线）；`test/filter-click.test.tsx` 保持旧网格与重试成功。截图 `76-offline-start`、`77-filter-fail`（宽/窄）。
+**怎么验**：`test/offline-start.test.tsx`（冷启动缓存库、保存的筛选/密度/滚动、仅 months.json 占位、空缓存提示、会话过期仍重登、会话结束后排定的离线保存不崩溃）、`test/failure-retry.test.tsx`（搜索/排序/文件夹/相册失败保留与重试成功）、`test/reconnect.test.tsx`（相机面板、文件夹树、相册列表、打开相册随重连恢复）、`test/timeline.test.tsx`（有照片首屏当前位置存在当前年线）；`test/filter-click.test.tsx` 保持旧网格与重试成功。截图 `76-offline-start`、`77-filter-fail`（宽/窄）。
 
 ## 没做到的，以及为什么
 

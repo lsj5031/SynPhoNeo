@@ -7,14 +7,19 @@ import { dsmRoutes, ENDPOINT } from "./fixtures/dsm";
 
 const VIEWPORT = { width: 1600, height: 1000 };
 
-/** The NAS is unreachable (a 503 from a proxy or a down server): every call fails. */
-function offlineRoutes(control: { offline: boolean } = { offline: true }) {
+/** The NAS is unreachable at first, and can later sweep the session with code 119. */
+function offlineRoutes(control: { offline: boolean; expired?: boolean } = { offline: true }) {
   const base = dsmRoutes({ auth: "no-otp", buckets: compact.months, total: compact.total });
   const entry = base[ENDPOINT];
   return {
     ...base,
-    [ENDPOINT]: (request: { url: string; body?: string | null }) =>
-      control.offline ? { error: "network unreachable" } : entry(request),
+    [ENDPOINT]: (request: { url: string; body?: string | null }) => {
+      if (control.offline) return { error: "network unreachable" };
+      if (control.expired === true && (request.body ?? "").includes("SYNO.Foto.")) {
+        return { body: { success: false, error: { code: 119 } } };
+      }
+      return entry(request);
+    },
   };
 }
 
@@ -126,6 +131,31 @@ test("an empty cache says plainly that nothing is offline, with a way to reconne
   expect(app.shows("id:empty-reconnect")).toBe(true);
   expect(app.shows("id:reconnect")).toBe(true);
   expect(app.shows("id:offline-switch")).toBe(true);
+});
+
+test("a scheduled offline save does not crash after the session ends and re-login opens", async () => {
+  const control = { offline: true, expired: false };
+  const app = await open("../FixtureOfflinePlain.tsx", {
+    network: offlineRoutes(control),
+    ...VIEWPORT,
+  });
+  await app.waitFor("id:offline-banner", { timeout: 20_000 });
+  await app.waitFor("id:tile-image", { timeout: 20_000 });
+
+  control.offline = false;
+  await app.press("id:reconnect");
+  await app.waitUntil(() => !app.shows("id:offline-banner"), { timeout: 20_000 });
+  // Changing the view schedules the offline save 350 ms later; the session ends
+  // before that timer fires, so the save runs while the library is hidden.
+  await app.press("id:density-large");
+  control.expired = true;
+  await app.keyboard.press("r");
+  await app.waitFor("id:relogin-banner", { timeout: 20_000 });
+  await app.press("id:relogin-open");
+  await app.waitFor("id:switch-url", { timeout: 15_000 });
+  await app.wait(800);
+  expect(app.shows("id:switch-url")).toBe(true);
+  expect(app.texts()).toContain("重新登录");
 });
 
 test("a swept session still asks for the password, even with caches on disk", async () => {
