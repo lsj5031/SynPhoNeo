@@ -10,7 +10,7 @@ window sizes:
 
 They are taken by the app itself in the native Windows client through
 `client-nsh/scripts/visual.sh`, driving real windows with `nsh test --attach`. The
-inventory of screens × states (82 states = 164 size cells, 146 shot, 18 manual) and the
+inventory of screens × states (84 states = 168 size cells, 150 shot, 18 manual) and the
 review of each picture are in `docs/ui-checklist.md` and `docs/ui-review.md`.
 
 ## Corner scale
@@ -145,6 +145,8 @@ state. The network side is a fixture; the window, the UI and the flows are real.
 | `72-lightbox-loading` | lightbox while the sharp picture loads, quick one shown (fixture) |
 | `73-lightbox-error` | full picture failed, one open-original action (fixture) |
 | `75-toast-cache` | cache-clear toast with 撤销 (fixture) |
+| `76-offline-start` | cold start offline from disk cache: thumbnails, month bar, cached count, offline strip with 重连 / 切换账号 (fixture, two-phase) |
+| `77-filter-fail` | a failed camera filter keeps the previous grid and shows 重试 (fixture) |
 
 ## Regenerate them
 
@@ -166,7 +168,10 @@ or through its saved-account form.
 
 For the fixture states the script starts `test/.visual/mock_dsm.py` on a loopback port
 with the flow's scenario, points that same fresh window at it, and runs the real app's
-flows against it. A flow on its own picks its scenario automatically:
+flows against it. Flow `76-offline-start` runs in two phases on one temporary profile:
+a normal fixture window first writes the view, offline snapshot and thumbnails, then the
+window restarts against the same mock with every connection dropped. A flow on its own
+picks its scenario automatically:
 
 ```sh
 client-nsh/scripts/visual.sh 05-lightbox

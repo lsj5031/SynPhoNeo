@@ -64,6 +64,8 @@ Narrow 是窗口最小大小 960×640 pt（1920×1280 px，工具栏自动切到
 | 时间线 | 筛选后 0 结果空态 | - [x] `screenshots/57-filter-zero.png` | - [x] `screenshots/57-filter-zero-narrow.png` |
 | 时间线 | 空库（一张照片也没有） | - [x] `screenshots/55-library-empty.png` | - [x] `screenshots/55-library-empty-narrow.png` |
 | 时间线 | 离线提示条（离线原因 + 重连） | - [x] `screenshots/58-offline-banner.png` | - [x] `screenshots/58-offline-banner-narrow.png` |
+| 时间线 | 冷启动离线：缓存网格 / 月条 / 标「缓存」的计数 / 重连与切换账号 | - [x] `screenshots/76-offline-start.png` | - [x] `screenshots/76-offline-start-narrow.png` |
+| 时间线 | 筛选失败：保留原网格与原筛选 / 离线条带「重试」 | - [x] `screenshots/77-filter-fail.png` | - [x] `screenshots/77-filter-fail-narrow.png` |
 | 地点列表 | 路径下拉：库 / 相册 / 文件夹 | - [x] `screenshots/15-places.png` | - [x] `screenshots/15-places-narrow.png` |
 | 地点列表 | 条目多时的搜索框 | - [x] `screenshots/37-path-search.png` | - [x] `screenshots/37-path-search-narrow.png` |
 | 筛选 | 筛选入口菜单（相机 / 镜头 / 类型） | - [x] `screenshots/18-filter-menu.png` | - [x] `screenshots/18-filter-menu-narrow.png` |

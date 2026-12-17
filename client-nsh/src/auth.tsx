@@ -37,6 +37,7 @@ import { identityOf, MONTHS_PATH, MonthStore } from "./months";
 import { InlineError, Loading, ToastHost, TOAST_MS } from "./notice";
 import { FACETS_PATH, FacetStore } from "./facets";
 import { RememberStore } from "./remember";
+import { OFFLINE_PATH, OfflineStore } from "./offline";
 import { sharedThumbs, type ThumbService } from "./thumbs";
 import { ThumbCache } from "./thumbcache";
 import {
@@ -166,6 +167,8 @@ export function AuthGate(props: {
   months?: MonthStore;
   /** The camera / lens / type snapshot; the test harness hands in none. */
   facets?: FacetStore;
+  /** The last view's photo pages, read when a live session starts offline. */
+  offline?: OfflineStore;
   /** Where a switched address and account are written; a fixture keeps it in memory. */
   save?: (config: NasConfig) => Promise<void>;
   /** The DSM password store; a fixture supplies an in-memory one. */
@@ -195,10 +198,14 @@ export function AuthGate(props: {
   // Same rule for the months: no data directory (the test runtime), no file.
   const months = props.months ?? (MONTHS_PATH === "" ? undefined : new MonthStore());
   const facets = props.facets ?? (FACETS_PATH === "" ? undefined : new FacetStore());
+  const offline = props.offline ?? (OFFLINE_PATH === "" ? undefined : new OfflineStore());
   const client = signal<SynologyPhotos | null>(null);
   const phase = signal<Phase>("checking");
   const notice = signal("");
   const errorText = signal("");
+  // Why a live session opened the library with no NAS: the strip names it, and 重连
+  // clears it once the NAS answers again. Empty when everything is online.
+  const offlineReason = signal("");
   const passwordDraft = signal("");
   const codeDraft = signal("");
   const epoch = signal(0);
@@ -504,7 +511,9 @@ export function AuthGate(props: {
       // the same one may count again. A re-login keeps both — same account, same view.
       await months?.clear();
       await remember?.clear();
+      await offline?.clear();
     }
+    offlineReason.set("");
     client.set(null);
     password = "";
     passwordDraft.set("");
@@ -669,6 +678,7 @@ export function AuthGate(props: {
       notice.set("");
       forgotten.set("");
       reLogin.set(false);
+      offlineReason.set("");
       // The epoch first: the library mounts on the epoch it belongs to, so it loads
       // once instead of twice (a second start would drop the page on its way).
       epoch.update((n) => n + 1);
@@ -755,6 +765,7 @@ export function AuthGate(props: {
       // after a day away, or on a machine that never had a session, opens the library.
       const quiet = await reloginSilently();
       if (quiet.ok) {
+        offlineReason.set("");
         epoch.update((n) => n + 1);
         phase.set("ready");
         console.log(`[perf] auth ${Date.now() - startedAt}ms (silent)`);
@@ -793,6 +804,7 @@ export function AuthGate(props: {
       await current.heartbeat();
       client.set(current);
       saved = await store.touch(saved);
+      offlineReason.set("");
       // The epoch first: the library mounts on the epoch it belongs to, so it loads
       // once instead of twice (a second start would drop the page on its way).
       epoch.update((n) => n + 1);
@@ -805,6 +817,7 @@ export function AuthGate(props: {
         // The stored password gets one silent try here too: a start that lands on a
         // swept session should not ask for anything.
         if ((await reloginSilently()).ok) {
+          offlineReason.set("");
           epoch.update((n) => n + 1);
           phase.set("ready");
           startHeartbeat();
@@ -813,8 +826,22 @@ export function AuthGate(props: {
         void switchAccount("登录已过期，请重新输入密码", { keepsView: true });
         return;
       }
-      errorText.set(messageOf(error));
-      phase.set("error");
+      if (error instanceof AuthError) {
+        // The stored session was refused as a credential problem: the password is
+        // the thing to ask for, not the offline library.
+        saved = await store.dropSession(saved);
+        void switchAccount("登录已过期，请重新输入密码", { keepsView: true });
+        return;
+      }
+      // A live session and an unreachable NAS: open the library from the caches on
+      // disk instead of a blocking error page. The library's offline strip names the
+      // reason, offers 重连 and 切换账号, and refreshes everything when the NAS answers.
+      offlineReason.set(messageOf(error));
+      client.set(current);
+      epoch.update((n) => n + 1);
+      phase.set("ready");
+      console.log(`[perf] auth ${Date.now() - startedAt}ms (offline)`);
+      startHeartbeat();
     }
   }
 
@@ -1394,6 +1421,9 @@ export function AuthGate(props: {
             thumbs={thumbs()}
             months={months}
             facets={facets}
+            offline={offline}
+            offlineReason={() => offlineReason()}
+            onReconnected={() => offlineReason.set("")}
             reloginFailed={reloginFailed}
             reloginText={reloginText}
             onRelogin={() => void switchAccount("会话已过期，请重新输入密码", { keepsView: true })}

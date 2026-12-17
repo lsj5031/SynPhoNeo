@@ -18,11 +18,13 @@
 # list, or a file the app cannot parse. Nothing is handed to a component, so a
 # picture cannot show a state the app would not reach.
 #
-# The fixture-NAS flows (22 and 47-69) start a local stand-in for DSM
+# The fixture-NAS flows (22 and 47-77) start a local stand-in for DSM
 # (`test/.visual/mock_dsm.py`) on a loopback port and point a fresh window's config
 # at it. The app is still the real app in a real window; the stand-in supplies the
 # states the real library does not have (OTP, a bad password, an empty library, a
-# shared album, a fault on one endpoint, ...).
+# shared album, a fault on one endpoint, ...). Flow 76 is two-phase: a normal window
+# first fills the temporary data directory with view, offline snapshot and
+# thumbnails, then the same directory starts again with every request dropped.
 #
 # A failed flow puts the previous pictures back, so docs/screenshots never holds
 # half a set.
@@ -48,7 +50,7 @@ FLOWS=(
   63-albums-error 64-album-empty 65-album-error 66-album-passphrase
   67-album-passphrase-wrong 68-facets-error 69-facets-more
   70-albums-loading 71-album-loading 72-lightbox-loading 73-lightbox-error
-  75-toast-cache
+  75-toast-cache 76-offline-start 77-filter-fail
 )
 if [ $# -gt 0 ]; then FLOWS=("$@"); fi
 
@@ -151,13 +153,15 @@ mock_scenario() {
     72-lightbox-loading) echo image-slow ;;
     73-lightbox-error) echo image-fail ;;
     75-toast-cache) echo normal ;;
+    76-offline-start) echo offline-start ;;
+    77-filter-fail) echo filter-fail ;;
     *) return 1 ;;
   esac
 }
 
 is_mock_flow() {
   case "$1" in
-    22-filter-tags|41-*|42-*|47-*|48-*|49-*|50-*|51-*|52-*|53-*|54-*|55-*|56-*|57-*|58-*|59-*|60-*|61-*|62-*|63-*|64-*|65-*|66-*|67-*|68-*|69-*|70-*|71-*|72-*|73-*|75-*) return 0 ;;
+    22-filter-tags|41-*|42-*|47-*|48-*|49-*|50-*|51-*|52-*|53-*|54-*|55-*|56-*|57-*|58-*|59-*|60-*|61-*|62-*|63-*|64-*|65-*|66-*|67-*|68-*|69-*|70-*|71-*|72-*|73-*|75-*|76-*|77-*) return 0 ;;
   esac
   return 1
 }
@@ -285,21 +289,24 @@ JSON
 }
 
 # A fresh window pointed at the local fixture NAS; the config names its http
-# origin and has already accepted plaintext for that loopback host.
+# origin and has already accepted plaintext for that loopback host. Pass `keep` as
+# the second argument to start again on the same data directory (flow 76).
 start_mock() {
   stop_library
   stop_login
   stop_mock
-  rm -rf "$FIRST_RUN"
+  if [ "${2:-}" != "keep" ]; then rm -rf "$FIRST_RUN"; fi
   DATA="$FIRST_RUN/appdata/io.github.lsj5031.synphoneo"
   mkdir -p "$DATA" "$FIRST_RUN/local"
-  cat >"$DATA/nas.config.json" <<JSON
+  if [ ! -f "$DATA/nas.config.json" ]; then
+    cat >"$DATA/nas.config.json" <<JSON
 {
   "url": "http://127.0.0.1:$MOCK_PORT",
   "account": "home",
   "plaintextHosts": ["127.0.0.1:$MOCK_PORT"]
 }
 JSON
+  fi
   RUN_APPDATA="$(winpath "$FIRST_RUN/appdata")"
   RUN_LOCALAPPDATA="$(winpath "$FIRST_RUN/local")"
   stash_legacy
@@ -338,6 +345,21 @@ for flow in "${FLOWS[@]}"; do
     start_seeded "$flow"
     APPDATA="$RUN_APPDATA" LOCALAPPDATA="$RUN_LOCALAPPDATA" \
       nsh test "test/.visual/$flow.test.tsx" --attach="$LOGIN_PORT" || ok=0
+    stop_login
+  elif [ "$flow" = "76-offline-start" ]; then
+    # First fill the temporary data directory on the normal fixture NAS, then start
+    # the same profile with every request dropped: a real cold start offline.
+    start_mock normal
+    APPDATA="$RUN_APPDATA" LOCALAPPDATA="$RUN_LOCALAPPDATA" \
+      nsh test "test/.visual/76-offline-start-seed.test.tsx" --attach="$LOGIN_PORT" || ok=0
+    stop_mock
+    stop_login
+    if [ "$ok" = "1" ]; then
+      start_mock offline-start keep
+      APPDATA="$RUN_APPDATA" LOCALAPPDATA="$RUN_LOCALAPPDATA" \
+        nsh test "test/.visual/$flow.test.tsx" --attach="$LOGIN_PORT" || ok=0
+    fi
+    stop_mock
     stop_login
   elif is_mock_flow "$flow"; then
     scenario="$(mock_scenario "$flow")"

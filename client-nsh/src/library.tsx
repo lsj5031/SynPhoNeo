@@ -111,6 +111,7 @@ import {
   type FacetStore,
 } from "./facets";
 import { formatCount, messageOf, startedAt } from "./shared";
+import type { OfflineSnapshot, OfflineStore } from "./offline";
 import { originalUrl, PassphraseError, SessionExpiredError, SynologyError, SynologyPhotos, thumbUrl, albumCoverUrl, type AlbumNode, type PhotoItem, type ThumbSize } from "./synology";
 import { byDate, DEFAULT_SORT, sortLabel, SORT_OPTIONS, type SortKey } from "./sort";
 import type { ThumbService, ThumbState } from "./thumbs";
@@ -315,6 +316,60 @@ function Tile(props: {
 }
 
 /** The timeline and the fullscreen viewer, over an already signed-in client. */
+/** Everything the timeline keeps on screen, captured before a query or place change. */
+interface TimelineSnapshot {
+  filter: PhotoFilter;
+  place: Place;
+  folderPath: string;
+  sort: SortKey;
+  sections: TimelineSection[];
+  rows: TimelineRow[];
+  starts: number[];
+  total: number;
+  pages: Record<number, PhotoItem[]>;
+  loadedQuery: string;
+  loadedSort: SortKey;
+  sticky: string;
+  selected: number;
+  windowStart: number;
+  layoutScroll: number;
+  topPhotoCache: number;
+  scrollY: number;
+  provisionalPainted: boolean;
+  firstLoadPending: boolean;
+  monthsLoaded: boolean;
+  countCached: boolean;
+}
+
+/** What an open album shows, captured before switching or reordering it. */
+interface AlbumSnapshot {
+  place: Place;
+  albumPhotos: PhotoItem[];
+  albumTotal: number;
+  albumSticky: string;
+  albumAxisPreview: string;
+  albumPhotosError: string;
+  albumPassphraseError: string;
+  albumLocked: boolean;
+  albumSorts: Record<string, SortKey>;
+  albumScrollY: number;
+  albumRestoreTo: number;
+}
+
+interface ReloadOptions {
+  place?: Place;
+  folderPath?: string;
+  sort?: SortKey;
+}
+
+interface ReloadAttempt {
+  seq: number;
+  snapshot: TimelineSnapshot;
+  retry: (() => void) | null;
+  pageArrived: boolean;
+  handled: boolean;
+}
+
 export function Library(props: {
   client: () => SynologyPhotos;
   /** Changes when a new session starts, so the timeline loads again. */
@@ -332,6 +387,12 @@ export function Library(props: {
   months?: MonthStore;
   /** The camera / lens / type options and counts the last run wrote. */
   facets?: FacetStore;
+  /** The last view's photo pages, read when a live session starts without the NAS. */
+  offline?: OfflineStore;
+  /** Why a live session opened offline; empty when the NAS was reachable at start. */
+  offlineReason?: () => string;
+  /** Called once a refresh succeeds, so the shell can clear its offline note. */
+  onReconnected?: () => void;
   /** A session that could not be renewed: the toolbar says so and the grid is inactive. */
   reloginFailed?: () => boolean;
   reloginText?: () => string;
@@ -346,6 +407,12 @@ export function Library(props: {
   /** The toolbar's refresh is running: its button says so and takes no second press. */
   const refreshing = signal(false);
   const errorText = signal("");
+  /** The offline strip's action: 重试 a failed query/album action, or 重连 for a plain failure. */
+  const retryable = signal(false);
+  /** True while the counts on screen are the disk cache, not the NAS's fresh answer. */
+  const countCached = signal(false);
+  /** True when the screen opened from disk because the NAS was unreachable at start. */
+  const offlineCacheShown = signal(false);
   const sticky = signal("");
   const axisPreview = signal("");
   const viewer = signal<number | null>(null);
@@ -488,6 +555,7 @@ export function Library(props: {
   let provisionalPainted = false;
   /** The view a restart asked for, applied once its rows exist. */
   let pendingRestore: RememberedView | null = null;
+  // (offlineMode is declared beside the other reload state above.)
   /** Folders whose count is on the wire. */
   const counting = new Set<number>();
   /** Facet options whose count is on the wire. */
@@ -606,7 +674,14 @@ export function Library(props: {
   const toolbarIdle = computed(() => loading() || total() === 0);
   const spans = computed(() => yearSpans(sections(), rows()));
   /** The year the grid is looking at: the one the sticky bar names. */
-  const currentYear = computed(() => sections().find((section) => section.label === sticky())?.year ?? 0);
+  const currentYear = computed(() => {
+    const list = sections();
+    const label = sticky();
+    const named = label === "" ? undefined : list.find((section) => section.label === label);
+    // Before the grid has scrolled there is no sticky label yet: the top section is
+    // what the user is looking at, so its year is the mark at rest.
+    return (named ?? list[0])?.year ?? 0;
+  });
   /**
    * The open album's months. Its photos arrive a page at a time in `takentime desc`
    * order (docs/api-probe.md §14), so a section starts where the month changes and
@@ -638,9 +713,12 @@ export function Library(props: {
   const timelineAxis = computed(() => !keywordMode() && place().kind !== "albums" && byDate(librarySort()));
   const albumAxisShown = computed(() => albumAxis() && albumSpans().length > 0);
   const timelineAxisShown = computed(() => timelineAxis() && spans().length > 0);
-  const albumCurrentYear = computed(
-    () => albumSections().find((section) => section.label === albumSticky())?.year ?? 0,
-  );
+  const albumCurrentYear = computed(() => {
+    const list = albumSections();
+    const label = albumSticky();
+    const named = label === "" ? undefined : list.find((section) => section.label === label);
+    return (named ?? list[0])?.year ?? 0;
+  });
   const contentHeight = computed(() => {
     const all = rows();
     const begins = starts();
@@ -678,7 +756,10 @@ export function Library(props: {
     if (searching()) return "搜索中…";
     // An album says the NAS's own count for it, next to its name in the path. A failed
     // read clears the count instead of showing a stale number beside the error.
-    if (albumView()) return albumPhotosError() === "" ? `${formatCount(albumTotal())} 张` : "";
+    if (albumView()) {
+      if (albumPhotosError() !== "") return "";
+      return `${countCached() ? "缓存 " : ""}${formatCount(albumTotal())} 张`;
+    }
     // A folder (or a filter) with nothing in it is not still loading.
     if (total() === 0) return loading() ? "" : "0 张";
     const loaded = loadedCount();
@@ -686,13 +767,17 @@ export function Library(props: {
     return `${formatCount(loaded)} / ${formatCount(total())} 张`;
   });
   /** The count slot's hover text: an album's count is its own, never "loaded". */
-  const countTitle = computed(() =>
-    albumView()
-      ? albumPhotosError() === ""
-        ? `相册里共 ${formatCount(albumTotal())} 张`
-        : "相册里的照片读不到"
-      : `已载入 ${formatCount(loadedCount())} 张，共 ${formatCount(total())} 张`,
-  );
+  const countTitle = computed(() => {
+    if (albumView()) {
+      if (albumPhotosError() !== "") return "相册里的照片读不到";
+      return countCached()
+        ? `缓存里相册共 ${formatCount(albumTotal())} 张，连上 NAS 后刷新`
+        : `相册里共 ${formatCount(albumTotal())} 张`;
+    }
+    return countCached()
+      ? `缓存里 ${formatCount(loadedCount())} 张，共 ${formatCount(total())} 张；连上 NAS 后刷新`
+      : `已载入 ${formatCount(loadedCount())} 张，共 ${formatCount(total())} 张`;
+  });
 
   /** Where the drawn window starts and how much content is left under it. */
   const windowTop = computed(() => {
@@ -1121,6 +1206,13 @@ export function Library(props: {
   /** The one notice an edge state says (rule 7): what, why, and the next step. */
   const emptyNotice = computed(() => {
     const current = filter();
+    if (errorText() !== "" && total() === 0) {
+      return {
+        title: "离线时没有可显示的照片",
+        detail: "这台电脑上还没有缓存这个视图的照片。连上 NAS 后再试。",
+        tone: "empty" as const,
+      };
+    }
     if (isKeywordMode(current)) {
       return {
         title: `没有找到「${current.keyword.trim()}」`,
@@ -1225,7 +1317,10 @@ export function Library(props: {
   }
 
   /** Loads the pages covering items `from`…`to`, one request in flight per page. */
-  function ensureItems(from: number, to: number) {
+  function ensureItems(from: number, to: number, attempt?: ReloadAttempt) {
+    // Offline from disk: no page requests until 重连 asks the NAS again. The tiles
+    // without cached bytes keep their placeholders.
+    if (offlineMode) return;
     const keyword = keywordMode() ? filter().keyword.trim() : "";
     const first = pageOf(Math.max(0, from));
     const last = pageOf(Math.min(Math.max(0, total() - 1), Math.max(from, to)));
@@ -1253,6 +1348,11 @@ export function Library(props: {
               ? await props.client().page(offset, pageSize(), queryOf(filter()), librarySort(), controller.signal)
               : await props.client().searchPage(offset, pageSize(), keyword);
           pages.update((current) => ({ ...current, [page]: items }));
+          if (attempt !== undefined && reloadAttempt === attempt && attempt.seq === filterSeq) {
+            attempt.pageArrived = true;
+            reloadAttempt = null;
+            lastGoodTimeline = captureTimeline();
+          }
           perf(`page-done page=${page} offset=${offset} ms=${Date.now() - askedAt} items=${items.length}`);
           if (page === 0) {
             perf(`first-page ${Date.now() - startedAt}ms rows=${items.length} total=${total()}`);
@@ -1262,6 +1362,18 @@ export function Library(props: {
           if (controller.signal.aborted) return;
           if (error instanceof SessionExpiredError) {
             props.onSessionExpired();
+            return;
+          }
+          // The new query's first page failed: put the previous grid back on screen
+          // and leave 重试 to run the intended query again.
+          if (attempt !== undefined && reloadAttempt === attempt && attempt.seq === filterSeq && !attempt.handled) {
+            attempt.handled = true;
+            reloadAttempt = null;
+            restoreTimeline(attempt.snapshot);
+            loading.set(false);
+            searching.set(false);
+            failAction(error, attempt.retry);
+            console.error(`[synphoneo] 加载失败: ${messageOf(error)}`);
             return;
           }
           errorText.set(messageOf(error));
@@ -1948,12 +2060,240 @@ export function Library(props: {
     return { width: item.width, height: item.height };
   });
 
-  /** The toolbar's refresh: one at a time, however fast the button is pressed. */
+  /** Clears the failed action's retry; a new action or a successful load owns the strip. */
+  function clearRetry() {
+    retryAction = null;
+    retryable.set(false);
+  }
+
+  /** One failed action: name the reason and, when it can be run again, offer 重试. */
+  function failAction(error: unknown, retry: (() => void) | null) {
+    errorText.set(messageOf(error));
+    retryAction = retry;
+    retryable.set(retry !== null);
+  }
+
+  /** The offline strip's 重试: run the intended query or album action again. */
+  function retryFailed() {
+    const run = retryAction;
+    if (run === null) return;
+    void run();
+  }
+
+  /** What the timeline shows right now, for putting back after a failed change. */
+  function captureTimeline(): TimelineSnapshot {
+    const snapshot: TimelineSnapshot = {
+      filter: filter(),
+      place: place(),
+      folderPath: folderPath(),
+      sort: librarySort(),
+      sections: sections(),
+      rows: rows(),
+      starts: starts(),
+      total: total(),
+      pages: pages(),
+      loadedQuery,
+      loadedSort,
+      sticky: sticky(),
+      selected: selected(),
+      windowStart: windowStart(),
+      layoutScroll,
+      topPhotoCache,
+      scrollY: scrollY(),
+      provisionalPainted,
+      firstLoadPending,
+      monthsLoaded,
+      countCached: countCached(),
+    };
+    if (snapshot.sections.length > 0 && snapshot.rows.length === 0) {
+      const built = buildRows(snapshot.sections, columns());
+      snapshot.rows = built;
+      snapshot.starts = rowStarts(built, tileSize());
+    }
+    return snapshot;
+  }
+
+  /** Puts the previous results, place, filter and scroll back after a failed change. */
+  function restoreTimeline(snapshot: TimelineSnapshot) {
+    for (const controller of pendingPages.values()) controller.abort();
+    pendingPages.clear();
+    pagesOnWire.set(0);
+    filter.set(snapshot.filter);
+    place.set(snapshot.place);
+    folderPath.set(snapshot.folderPath);
+    librarySort.set(snapshot.sort);
+    loadedQuery = snapshot.loadedQuery;
+    loadedSort = snapshot.loadedSort;
+    monthsLoaded = snapshot.monthsLoaded;
+    provisionalPainted = snapshot.provisionalPainted;
+    firstLoadPending = snapshot.firstLoadPending;
+    pendingAnchor = null;
+    sections.set(snapshot.sections);
+    rows.set(snapshot.rows);
+    starts.set(snapshot.starts);
+    total.set(snapshot.total);
+    pages.set(snapshot.pages);
+    countCached.set(snapshot.countCached);
+    sticky.set(snapshot.sticky);
+    selected.set(snapshot.selected);
+    windowStart.set(snapshot.windowStart);
+    layoutScroll = snapshot.layoutScroll;
+    topPhotoCache = snapshot.topPhotoCache;
+    scrollY.set(snapshot.scrollY);
+    axisPreview.set("");
+    dragSection = undefined;
+    scrollRef?.scrollTo({ y: snapshot.scrollY, animated: false });
+  }
+
+  /** What an open album shows right now, for putting back after a failed change. */
+  function captureAlbum(): AlbumSnapshot {
+    return {
+      place: place(),
+      albumPhotos: albumPhotos(),
+      albumTotal: albumTotal(),
+      albumSticky: albumSticky(),
+      albumAxisPreview: albumAxisPreview(),
+      albumPhotosError: albumPhotosError(),
+      albumPassphraseError: albumPassphraseError(),
+      albumLocked: albumLocked(),
+      albumSorts: albumSorts(),
+      albumScrollY: albumScrollY(),
+      albumRestoreTo: albumRestoreTo(),
+    };
+  }
+
+  /** Puts the previous album grid and order back after a failed switch or sort. */
+  function restoreAlbum(snapshot: AlbumSnapshot) {
+    albumFallback = null;
+    invalidateAlbumPage();
+    place.set(snapshot.place);
+    albumSorts.set(snapshot.albumSorts);
+    albumPhotos.set(snapshot.albumPhotos);
+    albumTotal.set(snapshot.albumTotal);
+    albumSticky.set(snapshot.albumSticky);
+    albumAxisPreview.set(snapshot.albumAxisPreview);
+    albumPhotosError.set(snapshot.albumPhotosError);
+    albumPassphraseError.set(snapshot.albumPassphraseError);
+    albumLocked.set(snapshot.albumLocked);
+    albumScrollY.set(snapshot.albumScrollY);
+    albumRestoreTo.set(0);
+    albumScrollRef?.scrollTo({ y: snapshot.albumScrollY, animated: false });
+  }
+
+  /** The offline snapshot built from what the screen is showing now. */
+  function buildOfflineSnapshot(): OfflineSnapshot | null {
+    if (props.offline === undefined) return null;
+    const client = props.client();
+    const identity = identityOf(client.baseUrl, client.account);
+    const previous = offlineSnapshot !== null && offlineSnapshot.identity === identity ? offlineSnapshot : null;
+    let timeline = previous?.timeline;
+    let albumCache = previous?.albums;
+    const where = place();
+    if (where.kind !== "albums") {
+      const list = sections();
+      if (list.length > 0 && total() > 0 && loadedQuery !== "") {
+        const all = rows();
+        const anchor = all.length === 0 ? { itemIndex: 0 } : itemAtRow(all, list, windowStart());
+        const center = pageOf(anchor.itemIndex);
+        const keep: Record<string, PhotoItem[]> = {};
+        const loaded = pages();
+        // The pages around the place the user left: enough to draw the grid at once.
+        for (let page = Math.max(0, center - 2); page <= center + 3; page++) {
+          const items = loaded[page];
+          if (items !== undefined) keep[String(page)] = items;
+        }
+        if (Object.keys(keep).length > 0) {
+          timeline = {
+            queryKey: loadedQuery,
+            sort: loadedSort,
+            total: total(),
+            sections: list.slice(),
+            pages: keep,
+          };
+        }
+      }
+    } else {
+      const list = albums();
+      if (albumsLoaded() || list.length > 0) {
+        const openId = albumOpen();
+        const open =
+          openId !== null && (albumPhotos().length > 0 || albumTotal() === 0)
+            ? {
+                id: openId,
+                sort: openAlbumSort(),
+                total: albumTotal(),
+                photos: albumPhotos().slice(0, Math.max(pageSize() * 2, 240)),
+              }
+            : previous?.albums?.open;
+        albumCache = { albums: list.slice(), ...(open === undefined ? {} : { open }) };
+      }
+    }
+    if (timeline === undefined && albumCache === undefined) return null;
+    return {
+      version: 1,
+      identity,
+      createdAt: Date.now(),
+      ...(timeline === undefined ? {} : { timeline }),
+      ...(albumCache === undefined ? {} : { albums: albumCache }),
+    };
+  }
+
+  /** Writes the current view for the next cold start; a disk that refuses is silent. */
+  function saveOfflineNow() {
+    if (props.offline === undefined) return;
+    const snapshot = buildOfflineSnapshot();
+    if (snapshot === null) return;
+    offlineSnapshot = snapshot;
+    void props.offline.save(snapshot).catch((error: unknown) => {
+      console.error(`[offline] save failed: ${messageOf(error)}`);
+    });
+  }
+
+  function scheduleOfflineSave() {
+    if (props.offline === undefined) return;
+    if (offlineSaveTimer !== undefined) clearTimeout(offlineSaveTimer);
+    offlineSaveTimer = setTimeout(() => {
+      offlineSaveTimer = undefined;
+      saveOfflineNow();
+    }, 350);
+  }
+
+  /** The toolbar's refresh: one at a time, and it brings every visible panel back. */
   async function refreshNow() {
     if (refreshing()) return;
     refreshing.set(true);
+    clearRetry();
+    offlineMode = false;
+    let ok = true;
     try {
-      await reload(filter());
+      if (place().kind === "albums") {
+        albumsLoaded.set(false);
+        const albumsOk = await loadAlbums();
+        if (!albumsOk) ok = false;
+        if (albumOpen() !== null) {
+          const albumOk = await refreshOpenAlbum();
+          if (!albumOk) ok = false;
+        }
+      } else {
+        const started = filterSeq;
+        await reload(filter(), { sort: librarySort() });
+        if (filterSeq === started + 1 && errorText() !== "") ok = false;
+      }
+      const openPanel = panel();
+      if (openPanel === "folder") {
+        const treeOk = await refreshTree();
+        if (!treeOk) ok = false;
+      } else if (openPanel === "camera" || openPanel === "lens" || openPanel === "type") {
+        const facetOk = await loadFacets(filter().cameraId, true);
+        if (!facetOk) ok = false;
+      }
+      if (ok) {
+        errorText.set("");
+        clearRetry();
+        countCached.set(false);
+        props.onReconnected?.();
+        scheduleSave();
+      }
     } finally {
       refreshing.set(false);
     }
@@ -1963,9 +2303,8 @@ export function Library(props: {
    * The request filter: the place's folder rides along as a parameter, and is never
    * a chip of its own — a folder is somewhere to be, not something to narrow.
    */
-  function queryOf(next: PhotoFilter): PhotoFilter {
-    const current = place();
-    return { ...next, folderId: current.kind === "folder" ? current.id : undefined };
+  function queryOf(next: PhotoFilter, where: Place = place()): PhotoFilter {
+    return { ...next, folderId: where.kind === "folder" ? where.id : undefined };
   }
 
   /** The last scroll offset the grid reported; a resize maps it to the new rows. */
@@ -1992,19 +2331,68 @@ export function Library(props: {
   let filterSeq = 0;
   /** The query `pages` belong to, so coming back to the timeline needs no recount. */
   let loadedQuery = "";
+  /** The sort those rows came from: a new order counts as a new query. */
+  let loadedSort: SortKey = DEFAULT_SORT;
+  /** The last coherent result, used when a failed action follows an unfinished one. */
+  let lastGoodTimeline: TimelineSnapshot | null = null;
+  /** The failed action's way back: 重试 runs it again. */
+  let retryAction: (() => void | Promise<void>) | null = null;
+  /** The last view on disk, read at start and updated as pages arrive. */
+  let offlineSnapshot: OfflineSnapshot | null = null;
+  let offlineSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The initial page request of the current reload, so its failure can restore the old grid. */
+  let reloadAttempt: ReloadAttempt | null = null;
+  /** A failed album change that puts the previous album's content back. */
+  let albumFallback: ((error: unknown) => void) | null = null;
+  /** True while the screen is showing only the disk cache; pages wait for 重连. */
+  let offlineMode = false;
 
   /** The whole list for one filter; a keyword is its own (slow) path. */
-  async function reload(next: PhotoFilter) {
+  async function reload(next: PhotoFilter, options: ReloadOptions = {}) {
+    const before = captureTimeline();
+    const fallback =
+      before.rows.length > 0 || before.total > 0 || before.sections.length > 0
+        ? before
+        : (lastGoodTimeline ?? before);
+    const intendedFilter: PhotoFilter = { ...next };
+    const nextPlace = options.place ?? place();
+    const nextPath =
+      options.folderPath !== undefined
+        ? options.folderPath
+        : nextPlace.kind === "folder"
+          ? nextPlace.path
+          : "";
+    const nextSort = options.sort ?? librarySort();
+    // Name the intended place and order at once (optimistic rule 5); a failure puts
+    // the previous place/order/grid back from the snapshot below.
+    place.set(nextPlace);
+    folderPath.set(nextPath);
+    librarySort.set(nextSort);
     const query = queryOf(next);
     const queryKey = JSON.stringify(query);
     // Compare with the query the rows on screen came from, not with the place after
     // the press: switching to an empty folder used to keep the old grid's rows.
-    const changed = queryKey !== loadedQuery;
+    const changed = queryKey !== loadedQuery || nextSort !== loadedSort;
     // A refresh of the same view keeps the pages on screen until the NAS answers:
     // an offline or expired answer then leaves the loaded grid where it was.
     const refresh = !changed && loadedQuery === queryKey && rows().length > 0;
     const seq = ++filterSeq;
     loadedQuery = queryKey;
+    loadedSort = nextSort;
+    offlineMode = false;
+    clearRetry();
+    const attempt: ReloadAttempt = {
+      seq,
+      snapshot: fallback,
+      retry: refresh
+        ? null
+        : () => {
+            void reload(intendedFilter, { place: nextPlace, folderPath: nextPath, sort: nextSort });
+          },
+      pageArrived: false,
+      handled: false,
+    };
+    reloadAttempt = attempt;
     const beganAt = Date.now();
     loading.set(true);
     errorText.set("");
@@ -2018,6 +2406,7 @@ export function Library(props: {
       rows.set([]);
       starts.set([]);
       total.set(0);
+      countCached.set(false);
       selected.set(-1);
       provisionalPainted = false;
     }
@@ -2025,15 +2414,17 @@ export function Library(props: {
       pages.set({});
       topPhotoCache = 0;
     }
-    sticky.set("");
-    axisPreview.set("");
-    dragSection = undefined;
-    layoutScroll = 0;
-    windowStart.set(0);
-    scrollRef?.scrollTo({ y: 0, animated: false });
+    if (!refresh) {
+      sticky.set("");
+      axisPreview.set("");
+      dragSection = undefined;
+      layoutScroll = 0;
+      windowStart.set(0);
+      scrollRef?.scrollTo({ y: 0, animated: false });
+    }
     if (!refresh && !isKeywordMode(next)) {
       firstLoadPending = true;
-      ensureItems(0, pageSize() - 1);
+      ensureItems(0, pageSize() - 1, attempt);
     }
     try {
       const client = props.client();
@@ -2042,8 +2433,9 @@ export function Library(props: {
         searching.set(true);
         console.log(`[filter] req keyword=${JSON.stringify(next.keyword)}`);
         const count = await client.searchCount(next.keyword);
-        if (seq !== filterSeq) return;
+        if (seq !== filterSeq || attempt.handled) return;
         total.set(count);
+        countCached.set(false);
         if (count === 0) {
           sections.set([]);
           rows.set([]);
@@ -2055,15 +2447,16 @@ export function Library(props: {
           ]);
           sticky.set("搜索结果");
         }
-      } else if (!byDate(librarySort())) {
+      } else if (!byDate(nextSort)) {
         // A file-name order has no months to report and no buckets to ask for: the
         // count stands alone and the grid is one run.
         const count = await client.count(query);
-        if (seq !== filterSeq) return;
+        if (seq !== filterSeq || attempt.handled) return;
         total.set(count);
+        countCached.set(false);
         applyFlat(count);
         firstLoadPending = false;
-        console.log(`[filter] done count=${count} order=${librarySort()} ms=${Date.now() - beganAt}`);
+        console.log(`[filter] done count=${count} order=${nextSort} ms=${Date.now() - beganAt}`);
       } else {
         // The months are what a cold NAS is slow at (7.5 s on 2026-12-08): the first
         // page is already on its way (above), and the grid draws it while this waits.
@@ -2073,6 +2466,7 @@ export function Library(props: {
         // there at once and the NAS is asked only about what may have changed since.
         const plain = !hasConditions(query) && !isKeywordMode(next);
         const cached = plain && !monthsLoaded ? await loadMonths(identity) : null;
+        if (seq !== filterSeq || attempt.handled) return;
         if (plain) monthsLoaded = true;
         if (cached !== null && cached.months.length > 0) {
           total.set(cached.total);
@@ -2081,7 +2475,7 @@ export function Library(props: {
             `[perf] months-cache ${Date.now() - startedAt}ms total=${cached.total} months=${cached.months.length} age=${Math.round((Date.now() - cached.createdAt) / 60000)}m`,
           );
           firstLoadPending = false;
-          void verifyMonths(client, cached, next);
+          void verifyMonths(client, cached, next, seq, attempt);
         } else {
           console.log(`[filter] req count folder=${queryOf(filter()).folderId ?? "-"}`);
           const [count, buckets] = await Promise.all([
@@ -2094,9 +2488,10 @@ export function Library(props: {
               return value;
             }),
           ]);
-          if (seq !== filterSeq) return;
+          if (seq !== filterSeq || attempt.handled) return;
           console.log(`[filter] done count=${count} ms=${Date.now() - beganAt}`);
           total.set(count);
+          countCached.set(false);
           const dated = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
           const unknown = Math.max(0, count - dated);
           console.log(
@@ -2114,12 +2509,13 @@ export function Library(props: {
         // What was painted from the provisional months keeps its photo at the top.
         if (anchor !== null) pendingAnchor = anchor;
       }
+      if (attempt.handled) return;
       if (refresh) {
         firstLoadPending = false;
         pages.set({});
         topPhotoCache = 0;
       }
-      ensureItems(0, pageSize() - 1);
+      ensureItems(0, pageSize() - 1, attempt);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
@@ -2127,16 +2523,26 @@ export function Library(props: {
       }
       // An older request that fails says nothing about the filter on screen now.
       if (seq !== filterSeq) return;
-      errorText.set(messageOf(error));
+      if (attempt.handled) return;
+      attempt.handled = true;
+      reloadAttempt = null;
+      // A failed new query, order or place keeps the previous grid and its counts;
+      // 重试 runs the intended one again. A plain refresh keeps its grid and says 重连.
+      restoreTimeline(attempt.snapshot);
+      failAction(error, attempt.retry);
       console.log(`[filter] fail ${messageOf(error)} ms=${Date.now() - beganAt}`);
       console.error(`[synphoneo] 时间线加载失败: ${messageOf(error)}`);
     } finally {
       if (seq === filterSeq) {
         searching.set(false);
         loading.set(false);
+        if (!attempt.handled) lastGoodTimeline = captureTimeline();
       }
     }
-    if (seq === filterSeq) scheduleSave();
+    if (seq === filterSeq && !attempt.handled) {
+      props.onReconnected?.();
+      scheduleSave();
+    }
   }
 
   /** Typing waits 300 ms, then the search goes out (the input stays responsive). */
@@ -2168,7 +2574,6 @@ export function Library(props: {
 
   function saveViewNow() {
     const store = props.remember;
-    if (store === undefined) return;
     const all = rows();
     // With no rows yet (a filter still on the wire, or one that matched nothing) the
     // anchor is the top — but the filter itself is exactly what must survive a restart,
@@ -2176,40 +2581,45 @@ export function Library(props: {
     const anchor = all.length === 0 ? { year: 0, month: 0, itemIndex: 0 } : itemAtRow(all, sections(), windowStart());
     const where = place();
     const openAlbumId = albumOpen();
-    void store.save({
-      version: 2,
-      view: where.kind === "albums" ? "albums" : "timeline",
-      place: where,
-      facetSort: facetSort(),
-      density: density(),
-      sort: librarySort(),
-      albumSorts: albumSorts(),
-      // Which album's grid was open, and where: a start (or a re-login) comes back
-      // to that album at that place, not to the chooser at the top.
-      ...(where.kind === "albums" && openAlbumId !== null
-        ? { albumId: openAlbumId, albumScroll: albumScrollY() }
-        : {}),
-      filter: {
-        ...filter(),
-        // Kept in the old spelling too, so a file written here still reads in a build
-        // that only knows the folder as a filter.
-        folderId: where.kind === "folder" ? where.id : undefined,
-        folderName: where.kind === "folder" ? where.path : undefined,
-      },
-      year: anchor.year,
-      month: anchor.month,
-      itemIndex: anchor.itemIndex,
-    });
+    if (store !== undefined) {
+      void store.save({
+        version: 2,
+        view: where.kind === "albums" ? "albums" : "timeline",
+        place: where,
+        facetSort: facetSort(),
+        density: density(),
+        sort: librarySort(),
+        albumSorts: albumSorts(),
+        // Which album's grid was open, and where: a start (or a re-login) comes back
+        // to that album at that place, not to the chooser at the top.
+        ...(where.kind === "albums" && openAlbumId !== null
+          ? { albumId: openAlbumId, albumScroll: albumScrollY() }
+          : {}),
+        filter: {
+          ...filter(),
+          // Kept in the old spelling too, so a file written here still reads in a build
+          // that only knows the folder as a filter.
+          folderId: where.kind === "folder" ? where.id : undefined,
+          folderName: where.kind === "folder" ? where.path : undefined,
+        },
+        year: anchor.year,
+        month: anchor.month,
+        itemIndex: anchor.itemIndex,
+      });
+    }
+    // The photo pages follow the saved anchor, for a cold start with no NAS.
+    saveOfflineNow();
   }
 
   /** Writes are batched: a fling is one save, not one per frame. */
   function scheduleSave() {
-    if (props.remember === undefined) return;
+    if (props.remember === undefined && props.offline === undefined) return;
     if (saveTimer !== undefined) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = undefined;
       saveViewNow();
     }, 400);
+    scheduleOfflineSave();
   }
 
   /**
@@ -2221,20 +2631,20 @@ export function Library(props: {
     const album = albumOpen();
     if (place().kind === "albums" && album !== null) {
       if (openAlbumSort() === next) return;
-      albumSorts.update((current) => ({ ...current, [String(album)]: next }));
-      scheduleSave();
-      void restartAlbum();
+      void restartAlbum(next);
       return;
     }
     if (librarySort() === next) return;
-    librarySort.set(next);
-    scheduleSave();
-    void reload(filter());
+    void reload(filter(), { sort: next });
   }
 
-  /** An album whose order changed starts again from its first page. */
-  async function restartAlbum() {
-    if (albumOpen() === null) return;
+  /** An album whose order changed starts again from its first page; failure puts it back. */
+  async function restartAlbum(next: SortKey) {
+    const album = albumOpen();
+    if (album === null) return;
+    const before = captureAlbum();
+    const hadPrevious = before.albumPhotos.length > 0 || before.albumPhotosError === "";
+    albumSorts.update((current) => ({ ...current, [String(album)]: next }));
     albumPhotos.set([]);
     albumPhotosError.set("");
     albumSticky.set("");
@@ -2242,7 +2652,24 @@ export function Library(props: {
     pendingAlbumJump.set(null);
     invalidateAlbumPage();
     albumScrollRef?.scrollTo({ y: 0, animated: false });
-    await loadAlbumPhotos(0);
+    if (hadPrevious) {
+      albumFallback = (error) => {
+        restoreAlbum(before);
+        failAction(error, () => {
+          void restartAlbum(next);
+        });
+      };
+    }
+    const loaded = await loadAlbumPhotos(0);
+    if (albumFallback !== null) {
+      albumFallback = null;
+      scheduleSave();
+    }
+    if (loaded) {
+      // A successful retry answers the failure: the strip goes, nothing is left to retry.
+      errorText.set("");
+      clearRetry();
+    }
   }
 
   /** Density keeps the first visible photo at the top, within a row. */
@@ -2432,13 +2859,14 @@ export function Library(props: {
   }
 
   /** A folder's number: what selecting it would show (`Browse.Item count`). */
-  async function loadTreeCounts(nodes: readonly FolderNode[]) {
+  async function loadTreeCounts(nodes: readonly FolderNode[], force = false): Promise<boolean> {
     const queue = [...nodes];
+    let ok = true;
     const worker = async () => {
       for (;;) {
         const node = queue.shift();
         if (node === undefined) return;
-        if (treeCounts()[node.id] !== undefined || counting.has(node.id)) continue;
+        if ((!force && treeCounts()[node.id] !== undefined) || counting.has(node.id)) continue;
         counting.add(node.id);
         try {
           const count = await props.client().folderCount(node.id);
@@ -2446,8 +2874,10 @@ export function Library(props: {
         } catch (error) {
           if (error instanceof SessionExpiredError) {
             props.onSessionExpired();
+            ok = false;
             return;
           }
+          ok = false;
           treeErrors.update((current) => ({ ...current, [node.id]: messageOf(error) }));
         } finally {
           counting.delete(node.id);
@@ -2456,28 +2886,46 @@ export function Library(props: {
     };
     // Three at a time: a count is cheap on the NAS, but it is still a request.
     await Promise.all([worker(), worker(), worker()]);
+    return ok;
   }
 
-  /** One level of the tree, asked for the first time it is opened. */
-  async function loadTreeLevel(parentId: number) {
-    if (treeChildren()[parentId] !== undefined || treeBusy().includes(parentId)) return;
+  /** One level of the tree, asked for the first time it is opened; force = again on 重连. */
+  async function loadTreeLevel(parentId: number, force = false): Promise<boolean> {
+    if (treeBusy().includes(parentId)) return false;
+    if (!force && treeChildren()[parentId] !== undefined) return true;
     treeBusy.update((list) => [...list, parentId]);
     try {
       const list = sortFolders(await props.client().folders(parentId));
       treeChildren.update((current) => ({ ...current, [parentId]: list }));
-      await loadTreeCounts(list);
+      treeRootError.set("");
+      return await loadTreeCounts(list, force);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
-        return;
+        return false;
       }
       const text = messageOf(error);
       console.error(`[folders] ${parentId}: ${text}`);
       if (parentId === FOLDER_ROOT) treeRootError.set(text);
       else treeErrors.update((current) => ({ ...current, [parentId]: text }));
+      return false;
     } finally {
       treeBusy.update((list) => list.filter((id) => id !== parentId));
     }
+  }
+
+  /** 重连 for the folder panel: reload every level the tree is showing and its counts. */
+  async function refreshTree(): Promise<boolean> {
+    treeRootError.set("");
+    treeErrors.set({});
+    treeSeeded = true;
+    let ok = await loadTreeLevel(FOLDER_ROOT, true);
+    const expanded = [...treeExpanded()];
+    for (const id of expanded) {
+      const levelOk = await loadTreeLevel(id, true);
+      if (!levelOk) ok = false;
+    }
+    return ok && treeRootError() === "" && Object.keys(treeErrors()).length === 0;
   }
 
   /** Opens a node and brings its children in. */
@@ -2527,15 +2975,49 @@ export function Library(props: {
   /** The timeline: the whole library, still narrowed by whatever filter is on. */
   function showTimeline() {
     if (place().kind === "timeline") return;
-    place.set({ kind: "timeline" });
-    folderPath.set("");
-    resetGridScroll();
+    const nextPlace: Place = { kind: "timeline" };
     // The timeline's own pages are still here: no recount of the whole library.
-    if (loadedQuery !== "" && loadedQuery === JSON.stringify(queryOf(filter()))) {
+    if (loadedQuery !== "" && loadedQuery === JSON.stringify(queryOf(filter(), nextPlace))) {
+      place.set(nextPlace);
+      folderPath.set("");
+      resetGridScroll();
       ensureItems(0, pageSize() - 1);
       return;
     }
-    void reload(filter());
+    if (offlineMode) {
+      // Offline: show the cached timeline if it answers this query, else the plain
+      // offline empty state; no request is sent until 重连.
+      const queryKey = JSON.stringify(queryOf(filter(), nextPlace));
+      const snap = offlineSnapshot?.timeline;
+      place.set(nextPlace);
+      folderPath.set("");
+      resetGridScroll();
+      if (snap !== undefined && snap.queryKey === queryKey && snap.sort === librarySort()) {
+        sections.set(snap.sections);
+        sticky.set(snap.sections[0]?.label ?? "");
+        total.set(snap.total);
+        const cachedPages: Record<number, PhotoItem[]> = {};
+        for (const [key, items] of Object.entries(snap.pages)) cachedPages[Number(key)] = items;
+        pages.set(cachedPages);
+        loadedQuery = queryKey;
+        loadedSort = librarySort();
+        countCached.set(snap.total > 0 || snap.sections.length > 0);
+      } else {
+        sections.set([]);
+        rows.set([]);
+        starts.set([]);
+        pages.set({});
+        total.set(0);
+        sticky.set("");
+        loadedQuery = queryKey;
+        loadedSort = librarySort();
+        countCached.set(false);
+      }
+      loading.set(false);
+      firstLoadPending = false;
+      return;
+    }
+    void reload(filter(), { place: nextPlace, folderPath: "" });
   }
 
   /** The 相册 place: the chooser first, its albums on their own grids after. */
@@ -2544,16 +3026,23 @@ export function Library(props: {
     place.set({ kind: "albums" });
     folderPath.set("");
     resetGridScroll();
+    if (offlineMode) {
+      const cached = offlineSnapshot?.albums;
+      if (cached !== undefined) {
+        albums.set(cached.albums);
+        albumsLoaded.set(true);
+        countCached.set(cached.albums.length > 0 || cached.open !== undefined);
+      }
+      return;
+    }
     void loadAlbums();
   }
 
   /** Choosing a folder moves the place; dates, tags, camera and the keyword stay on. */
   function selectFolder(node: FolderNode) {
-    folderPath.set(node.name);
-    place.set({ kind: "folder", id: node.id, path: node.name });
-    resetGridScroll();
+    const nextPlace: Place = { kind: "folder", id: node.id, path: node.name };
     void openTreeFolder(node.id);
-    void reload(filter());
+    void reload(filter(), { place: nextPlace, folderPath: node.name });
     // The tree did its job: it gets out of the way of the photos it just chose.
     panel.set("none");
   }
@@ -2613,13 +3102,20 @@ export function Library(props: {
    * is a month's worth of work instead of the whole library's, and it catches a photo
    * added today and one removed from this month.
    */
-  async function verifyMonths(client: SynologyPhotos, base: MonthStructure, next: PhotoFilter) {
+  async function verifyMonths(
+    client: SynologyPhotos,
+    base: MonthStructure,
+    next: PhotoFilter,
+    seq: number = filterSeq,
+    attempt?: ReloadAttempt,
+  ) {
     const newest = base.months[0];
     if (newest === undefined || newest.firstAt <= 0) return;
     const started = Date.now();
     try {
       const range = { ...next, from: newest.firstAt };
       const [rangeTotal, rangeBuckets] = await Promise.all([client.count(range), client.buckets(range)]);
+      if (seq !== filterSeq || attempt?.handled === true) return;
       const merged = mergeFrom(base, rangeBuckets, rangeTotal, newest.firstAt, Date.now());
       const changed =
         merged.total !== base.total ||
@@ -2632,6 +3128,9 @@ export function Library(props: {
         applySections(merged.months, Math.max(0, merged.total - datedOf(merged)));
       }
       await props.months?.save(merged);
+      // The NAS answered: the count is fresh now, not the disk cache's number.
+      countCached.set(false);
+      scheduleOfflineSave();
       console.log(
         `[perf] months-check ${Date.now() - started}ms total=${merged.total} was=${base.total} months=${merged.months.length} changed=${changed}`,
       );
@@ -2679,6 +3178,26 @@ export function Library(props: {
     firstLoadPending = true;
     monthsLoaded = false;
     provisionalPainted = false;
+    errorText.set("");
+    countCached.set(false);
+    retryable.set(false);
+    retryAction = null;
+    offlineCacheShown.set(false);
+    offlineMode = false;
+    offlineSnapshot = null;
+    if (offlineSaveTimer !== undefined) {
+      clearTimeout(offlineSaveTimer);
+      offlineSaveTimer = undefined;
+    }
+    for (const controller of pendingPages.values()) controller.abort();
+    pendingPages.clear();
+    pagesOnWire.set(0);
+    loadedQuery = "";
+    loadedSort = DEFAULT_SORT;
+    lastGoodTimeline = null;
+    reloadAttempt = null;
+    albumFallback = null;
+    pendingRestore = null;
     treeChildren.set({});
     treeExpanded.set([]);
     emptyFoldersOpen.set(false);
@@ -2748,6 +3267,23 @@ export function Library(props: {
     if (bootedAt === at) return;
     bootedAt = at;
     const remembered = await props.remember?.load();
+    // Read the offline file for this identity before either path: an offline start
+    // paints from it, and an online start keeps it current as pages arrive.
+    if (props.offline !== undefined) {
+      try {
+        offlineSnapshot = await props.offline.load(identityOf(base(), props.client().account));
+      } catch (error) {
+        offlineSnapshot = null;
+        console.error(`[offline] load failed: ${messageOf(error)}`);
+      }
+    } else {
+      offlineSnapshot = null;
+    }
+    if ((props.offlineReason?.() ?? "") !== "") {
+      await bootOffline(remembered);
+      return;
+    }
+    offlineMode = false;
     if (remembered === null || remembered === undefined) {
       await reload(NO_FILTER);
       void loadFacets();
@@ -2793,8 +3329,134 @@ export function Library(props: {
     }
   }
 
+  /**
+   * A start with a live session and no NAS: paint the saved view from the caches on
+   * disk (months.json + offline.json + the thumbnail cache), name the reason in the
+   * offline strip, and wait for 重连. No request is sent while offline; uncached tiles
+   * keep their placeholders.
+   */
+  async function bootOffline(remembered: RememberedView | null | undefined) {
+    const identity = identityOf(base(), props.client().account);
+    const reason = props.offlineReason?.() ?? "";
+    offlineMode = true;
+    offlineCacheShown.set(true);
+    countCached.set(false);
+    clearRetry();
+    errorText.set(reason);
+    const saved: Place =
+      remembered === null || remembered === undefined
+        ? { kind: "timeline" }
+        : remembered.place !== undefined
+          ? remembered.place
+          : remembered.filter.folderId !== undefined
+            ? { kind: "folder", id: remembered.filter.folderId, path: remembered.filter.folderName ?? "" }
+            : remembered.view === "albums"
+              ? { kind: "albums" }
+              : { kind: "timeline" };
+    density.set(remembered?.density ?? "medium");
+    facetSort.set(remembered?.facetSort ?? "count");
+    albumSorts.set(remembered?.albumSorts ?? {});
+    const sort = remembered?.sort ?? DEFAULT_SORT;
+    librarySort.set(sort);
+    const currentFilter = remembered?.filter ?? NO_FILTER;
+    filter.set({ ...currentFilter, folderId: undefined });
+    keywordDraft.set(currentFilter.keyword);
+    const snap = offlineSnapshot?.timeline;
+    if (snap !== undefined) {
+      sections.set(snap.sections);
+      sticky.set(snap.sections[0]?.label ?? "");
+      total.set(snap.total);
+      const cachedPages: Record<number, PhotoItem[]> = {};
+      for (const [key, items] of Object.entries(snap.pages)) cachedPages[Number(key)] = items;
+      pages.set(cachedPages);
+      loadedQuery = snap.queryKey;
+      loadedSort = snap.sort;
+    }
+    const plain = !hasConditions({ ...currentFilter, folderId: undefined }) && !isKeywordMode(currentFilter);
+    const cachedMonths = snap === undefined && plain ? await loadMonths(identity) : null;
+    monthsLoaded = true;
+    let landing: Place = saved.kind === "albums" ? { kind: "albums" } : saved;
+    place.set(landing);
+    folderPath.set(landing.kind === "folder" ? landing.path : "");
+    if (landing.kind === "albums") {
+      const cachedAlbums = offlineSnapshot?.albums;
+      if (cachedAlbums !== undefined) {
+        albums.set(cachedAlbums.albums);
+        albumsLoaded.set(true);
+        const open = cachedAlbums.open;
+        const wantedSort = open === undefined ? DEFAULT_SORT : (albumSorts()[String(open.id)] ?? DEFAULT_SORT);
+        if (open !== undefined && remembered?.albumId === open.id && wantedSort === open.sort) {
+          landing = {
+            kind: "albums",
+            albumId: open.id,
+            name: cachedAlbums.albums.find((album) => album.id === open.id)?.name ?? "",
+          };
+          place.set(landing);
+          albumPhotos.set(open.photos);
+          albumTotal.set(open.total);
+          albumPhotosError.set("");
+          albumSticky.set("");
+          albumAxisPreview.set("");
+          albumRestoreTo.set(remembered?.albumScroll ?? 0);
+        }
+        countCached.set(cachedAlbums.albums.length > 0 || open !== undefined);
+      }
+      loading.set(false);
+      firstLoadPending = false;
+      searching.set(false);
+      pendingRestore = null;
+      void loadFacets();
+      return;
+    }
+    const query = { ...currentFilter, folderId: landing.kind === "folder" ? landing.id : undefined };
+    const queryKey = JSON.stringify(query);
+    const matches = snap !== undefined && snap.queryKey === queryKey && snap.sort === sort;
+    let painted = false;
+    if (matches && snap !== undefined) {
+      total.set(snap.total);
+      sections.set(snap.sections);
+      sticky.set(snap.sections[0]?.label ?? "");
+      const cachedPages: Record<number, PhotoItem[]> = {};
+      for (const [key, items] of Object.entries(snap.pages)) cachedPages[Number(key)] = items;
+      pages.set(cachedPages);
+      loadedQuery = queryKey;
+      loadedSort = sort;
+      countCached.set(snap.total > 0 || snap.sections.length > 0 || Object.keys(snap.pages).length > 0);
+      painted = true;
+    } else if (plain) {
+      const monthsFromDisk = cachedMonths ?? (await loadMonths(identity));
+      if (monthsFromDisk !== null && monthsFromDisk.months.length > 0) {
+        total.set(monthsFromDisk.total);
+        applySections(monthsFromDisk.months, Math.max(0, monthsFromDisk.total - datedOf(monthsFromDisk)));
+        pages.set({});
+        loadedQuery = queryKey;
+        loadedSort = sort;
+        countCached.set(true);
+        painted = true;
+      }
+    }
+    if (!painted) {
+      sections.set([]);
+      rows.set([]);
+      starts.set([]);
+      pages.set({});
+      total.set(0);
+      sticky.set("");
+      loadedQuery = queryKey;
+      loadedSort = sort;
+      countCached.set(false);
+    }
+    loading.set(false);
+    firstLoadPending = false;
+    searching.set(false);
+    pendingRestore = remembered ?? null;
+    void loadFacets();
+  }
+
   /** Folder and tag names for the bar; both are cheap and only needed once. */
   async function loadPickerOptions() {
+    // Offline from disk: no request until 重连; the tree loads when the panel opens again.
+    if (offlineMode) return;
     try {
       tags.set(await props.client().tags());
     } catch {
@@ -2807,8 +3469,10 @@ export function Library(props: {
    * The camera / lens / type options, painted from the last run's snapshot first and
    * then asked of the NAS. With a camera, the NAS narrows the lenses itself.
    */
-  async function loadFacets(cameraId?: number) {
+  async function loadFacets(cameraId?: number, forceCounts = false): Promise<boolean> {
     if (cameraId === undefined) await seedFacets();
+    // Offline from disk: the cached options are already here; no request until 重连.
+    if (offlineMode) return true;
     try {
       const result = await props.client().facets(cameraId);
       if (cameraId === undefined) {
@@ -2824,19 +3488,21 @@ export function Library(props: {
           void reload({ ...filter(), lensId: undefined });
         }
       }
-      void loadFacetCounts(cameraId);
+      void loadFacetCounts(cameraId, forceCounts);
+      return true;
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
-        return;
+        return false;
       }
       facetError.set(messageOf(error));
       console.error(`[facets] ${messageOf(error)}`);
+      return false;
     }
   }
 
   /** One count per option, three at a time; a count is the option used on its own. */
-  async function loadFacetCounts(cameraId?: number) {
+  async function loadFacetCounts(cameraId?: number, force = false) {
     const jobs: { key: string; filter: PhotoFilter }[] = [];
     for (const camera of cameras()) jobs.push({ key: cameraKey(camera.id), filter: { ...NO_FILTER, cameraId: camera.id } });
     for (const type of types()) jobs.push({ key: typeKey(type.id), filter: { ...NO_FILTER, itemType: type.id } });
@@ -2844,7 +3510,9 @@ export function Library(props: {
       jobs.push({ key: lensKey(lens.id, cameraId), filter: { ...NO_FILTER, cameraId, lensId: lens.id } });
     }
 
-    const queue = jobs.filter((job) => facetCounts()[job.key] === undefined && !countingFacets.has(job.key));
+    const queue = jobs.filter(
+      (job) => (force || facetCounts()[job.key] === undefined) && !countingFacets.has(job.key),
+    );
     const worker = async () => {
       for (;;) {
         const job = queue.shift();
@@ -2915,8 +3583,9 @@ export function Library(props: {
    * list that stopped before its last page is still the list: it stays on screen, and
    * the line above the grid says how far it got, with the retry beside it.
    */
-  async function loadAlbums() {
-    if (albumsLoaded() || albumsLoading()) return;
+  async function loadAlbums(): Promise<boolean> {
+    if (albumsLoaded()) return true;
+    if (albumsLoading()) return false;
     albumsLoading.set(true);
     albumError.set("");
     try {
@@ -2924,16 +3593,19 @@ export function Library(props: {
       albums.set(read.albums);
       if (read.stoppedBy === undefined) {
         albumsLoaded.set(true);
-      } else {
-        albumError.set(`相册只读到 ${read.albums.length} 个：${messageOf(read.stoppedBy)}`);
+        scheduleOfflineSave();
+        return true;
       }
+      albumError.set(`相册只读到 ${read.albums.length} 个：${messageOf(read.stoppedBy)}`);
+      return false;
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
-        return;
+        return false;
       }
       albumError.set(messageOf(error));
       console.error(`[albums] ${messageOf(error)}`);
+      return false;
     } finally {
       albumsLoading.set(false);
     }
@@ -2946,6 +3618,9 @@ export function Library(props: {
    */
   async function openAlbumAt(id: number, restoreScroll = 0) {
     const album = albums().find((entry) => entry.id === id);
+    const before = captureAlbum();
+    const hadPrevious = albumOpen() !== null && (before.albumPhotos.length > 0 || before.albumPhotosError === "");
+    clearRetry();
     // The album place says whose list this is; the filter stays on screen untouched.
     place.set({ kind: "albums", albumId: id, name: album?.name ?? "" });
     albumPhotos.set([]);
@@ -2968,7 +3643,53 @@ export function Library(props: {
     // A remembered place waits for its rows (the effect below); a pressed album starts
     // at the top.
     albumRestoreTo.set(restoreScroll);
+    if (hadPrevious) {
+      albumFallback = (error) => {
+        restoreAlbum(before);
+        failAction(error, () => {
+          void openAlbumAt(id, restoreScroll);
+        });
+      };
+    }
     await loadAlbumPhotos(0);
+    if (albumFallback !== null) {
+      albumFallback = null;
+      scheduleSave();
+    }
+  }
+
+  /** 重连 for the open album: reload its first page through the album retry path. */
+  async function refreshOpenAlbum(): Promise<boolean> {
+    const album = albumOpen();
+    if (album === null) return true;
+    const before = captureAlbum();
+    const hadPrevious = before.albumPhotos.length > 0 || before.albumPhotosError === "";
+    albumPhotosError.set("");
+    albumPhotos.set([]);
+    albumTotal.set(openAlbum()?.itemCount ?? albumTotal());
+    albumSticky.set("");
+    albumAxisPreview.set("");
+    pendingAlbumJump.set(null);
+    invalidateAlbumPage();
+    if (hadPrevious) {
+      albumFallback = (error) => {
+        restoreAlbum(before);
+        failAction(error, () => {
+          void refreshOpenAlbum();
+        });
+      };
+    }
+    const loaded = await loadAlbumPhotos(0);
+    if (albumFallback !== null) {
+      albumFallback = null;
+    }
+    if (loaded) {
+      errorText.set("");
+      clearRetry();
+      scheduleSave();
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -3031,11 +3752,12 @@ export function Library(props: {
    * One page of the open album, appended in order. A page already on the wire holds
    * the next one back, so a fast scroll asks the NAS once per page, never twice.
    */
-  async function loadAlbumPhotos(offset: number) {
+  async function loadAlbumPhotos(offset: number): Promise<boolean> {
+    if (offlineMode) return false;
     const album = albumOpen();
-    if (album === null || albumPhotosBusy()) return;
-    if (offset < albumPhotos().length) return;
-    if (albumPhotos().length >= albumTotal() && offset > 0) return;
+    if (album === null || albumPhotosBusy()) return false;
+    if (offset < albumPhotos().length) return false;
+    if (albumPhotos().length >= albumTotal() && offset > 0) return false;
     albumPhotosBusy.set(true);
     albumPhotosError.set("");
     const request = ++albumRequest;
@@ -3054,7 +3776,7 @@ export function Library(props: {
         openAlbumSort(),
         albumPassphrases.get(album),
       );
-      if (request !== albumRequest) return;
+      if (request !== albumRequest) return false;
       albumPhotos.update((list) => [...list, ...page]);
       if (page.length > 0) props.thumbs?.want(page, "m", 0);
       // A short page is the album's end, whatever the row's count said.
@@ -3065,12 +3787,13 @@ export function Library(props: {
         page.length > 0 &&
         albumPhotos().length < albumTotal() &&
         rowsNow * (albumTile() + GRID_GUTTER) + HEADER_HEIGHT < (albumViewHeight() > 0 ? albumViewHeight() : 600);
+      return true;
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         props.onSessionExpired();
-        return;
+        return false;
       }
-      if (request !== albumRequest) return;
+      if (request !== albumRequest) return false;
       if (error instanceof PassphraseError) {
         // The NAS asked, and only here does the app ask back. A passphrase already
         // typed is dropped, so a second press asks again instead of retrying it.
@@ -3079,7 +3802,15 @@ export function Library(props: {
         albumTotal.set(openAlbum()?.itemCount ?? albumTotal());
         albumPassphraseError.set(albumPassphrase() === "" ? "" : "口令不对，再试一次");
         albumLocked.set(true);
-        return;
+        return false;
+      }
+      // Switching or reordering an open album: a failure keeps the old grid and
+      // its order, and 重试 runs the intended album action again.
+      const fallback = albumFallback;
+      if (fallback !== null) {
+        albumFallback = null;
+        fallback(error);
+        return false;
       }
       if (error instanceof SynologyError && error.code !== undefined) {
         // The NAS answered and this grid cannot draw the answer (a conditional
@@ -3088,10 +3819,11 @@ export function Library(props: {
         console.error(`[albums] ${messageOf(error)}`);
         albumPhotos.set([]);
         albumTotal.set(0);
-        return;
+        return false;
       }
       albumPhotosError.set(messageOf(error));
       console.error(`[albums] ${messageOf(error)}`);
+      return false;
     } finally {
       release();
       if (albumPageDone === pageDone) {
@@ -3802,9 +4534,9 @@ export function Library(props: {
             }
           >
             <View style={{ width: 152, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <If when={!albumView() && total() > 0 && loadedCount() > 0}>
+              <If when={!albumView() && total() > 0 && (loadedCount() > 0 || countCached())}>
                 <Text testID="count-prefix" class="text-muted-foreground" style={type("muted")}>
-                  已载入
+                  {countCached() ? "缓存" : "已载入"}
                 </Text>
               </If>
               <If when={countLabel() !== ""}>
@@ -4295,7 +5027,16 @@ export function Library(props: {
           testID="offline-banner"
           textTestID="offline-reason"
           text={`离线 · ${errorText()}`}
-          action={{ label: "重连", testID: "reconnect", onPress: () => void refreshNow() }}
+          action={
+            retryable()
+              ? { label: "重试", testID: "retry", onPress: () => retryFailed() }
+              : { label: "重连", testID: "reconnect", onPress: () => void refreshNow() }
+          }
+          secondaryAction={
+            props.onSwitchAccount === undefined
+              ? undefined
+              : { label: "切换账号", testID: "offline-switch", onPress: props.onSwitchAccount }
+          }
         />
       </If>
 
@@ -5234,16 +5975,20 @@ export function Library(props: {
           </If>
 
           {/* One notice, one place, one next step (rule 7). */}
-          <If when={total() === 0 && !loading() && errorText() === ""}>
+          <If when={total() === 0 && !loading()}>
             <Notice
               testID="empty-hint"
               title={emptyNotice().title}
               detail={emptyNotice().detail}
-              action={{
-                label: hasConditions(filter()) ? "清空所有条件" : "刷新",
-                testID: "empty-clear",
-                onPress: () => (hasConditions(filter()) ? clearFilter() : void refreshNow()),
-              }}
+              action={
+                errorText() !== ""
+                  ? { label: "重连", testID: "empty-reconnect", onPress: () => void refreshNow() }
+                  : {
+                      label: hasConditions(filter()) ? "清空所有条件" : "刷新",
+                      testID: "empty-clear",
+                      onPress: () => (hasConditions(filter()) ? clearFilter() : void refreshNow()),
+                    }
+              }
               style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
             />
           </If>

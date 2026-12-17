@@ -82,15 +82,22 @@ test("a request that fails says why, keeps the filter, and can be retried", asyn
   const app = await signIn(network);
   await pickCamera(app);
 
-  // Never silent: the reason is on screen, with the way to try again.
+  // Never silent: the failure strip says why and offers 重试, not a blank grid.
   await app.waitFor("id:offline-banner", { timeout: 20_000 });
   expect(app.texts().join(" ")).toContain("离线");
-  expect(app.shows("id:reconnect")).toBe(true);
-  // The click did land: its chip is still there while the NAS is refusing.
-  expect(app.shows("id:chip-camera")).toBe(true);
+  expect(app.shows("id:retry")).toBe(true);
+  expect(app.texts()).toContain("重试");
+  // The previous filter and its grid are back, with the old count.
+  expect(app.shows("id:chip-camera")).toBe(false);
+  expect(app.shows("label:IMG_00001.jpg")).toBe(true);
+  expect(app.texts()).toContain("120 / 240 张");
+  expect(app.texts()).toContain("已载入");
 
+  // 重试 applies the intended query once the NAS answers.
   failing = false;
-  await app.press("id:reconnect");
+  await app.press("id:retry");
   await app.waitUntil(() => app.texts().includes("60 / 60 张"), { timeout: 20_000 });
   await app.waitUntil(() => !app.shows("id:offline-banner"), { timeout: 10_000 });
+  expect(app.shows("id:chip-camera")).toBe(true);
+  expect(app.texts().some((text) => text.includes("Canon EOS R6"))).toBe(true);
 });

@@ -118,6 +118,8 @@ export function InlineError(props: {
   textTestID?: string;
   text: string;
   action?: { label: string; testID: string; onPress: () => void; disabled?: boolean };
+  /** A second, quieter way out (for example 切换账号 beside 重连 on the offline strip). */
+  secondaryAction?: { label: string; testID: string; onPress: () => void; disabled?: boolean };
   style?: ViewStyle;
 }) {
   return (
@@ -129,7 +131,8 @@ export function InlineError(props: {
         gap: 8,
         height: 36,
         paddingHorizontal: 16,
-        backgroundColor: alpha(colors.destructive, 0.08),
+        // White card beneath the destructive text keeps 4.5:1; the red border names the state.
+        backgroundColor: colors.card,
         borderBottomWidth: 1,
         borderColor: alpha(colors.destructive, 0.25),
         ...props.style,
@@ -152,6 +155,17 @@ export function InlineError(props: {
           onPress={props.action.onPress}
         >
           {props.action.label}
+        </Button>
+      )}
+      {props.secondaryAction === undefined ? undefined : (
+        <Button
+          testID={props.secondaryAction.testID}
+          size="sm"
+          variant="ghost"
+          disabled={props.secondaryAction.disabled === true}
+          onPress={props.secondaryAction.onPress}
+        >
+          {props.secondaryAction.label}
         </Button>
       )}
     </View>

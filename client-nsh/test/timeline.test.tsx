@@ -68,6 +68,26 @@ test("the pointer anywhere in the grid opens the year rail, as in an album", asy
   await app.waitUntil(() => !app.shows("id:axis-2024"), { timeout: 5_000 });
 });
 
+test("the current-year mark is visible at the initial position with photos", async () => {
+  const app = await signIn();
+
+  // At the top, before any scroll: the rail names the top section's year and draws
+  // its own visible mark there.
+  expect(barMonth(app)).toBe("2024 年 6 月");
+  await app.waitUntil(() => app.shows("id:timeline-axis"), { timeout: 10_000 });
+  await app.waitUntil(() => app.shows("id:timeline-axis-year-line"), { timeout: 10_000 });
+  expect(app.accessibility("id:timeline-axis")?.label).toContain("2024");
+  const rail = app.layout("id:timeline-axis");
+  const mark = app.layout("id:timeline-axis-year-line");
+  expect(rail).not.toBeNull();
+  expect(mark).not.toBeNull();
+  if (rail !== null && mark !== null) {
+    expect(mark.height).toBeGreaterThan(4);
+    expect(mark.y).toBeGreaterThanOrEqual(rail.y);
+    expect(mark.y).toBeLessThan(rail.y + rail.height);
+  }
+});
+
 test("an empty library shows no empty year rail", async () => {
   const app = await open("../FixtureApp.tsx", {
     network: dsmRoutes({ auth: "no-otp", buckets: [], total: 0 }),

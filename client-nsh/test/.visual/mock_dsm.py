@@ -12,6 +12,7 @@ real app in a real window: only the network side is a fixture.
 import argparse
 import json
 import os
+import socket
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -288,10 +289,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def drop(self):
+        """Closes the connection with no answer: the app sees an unreachable NAS."""
+        self.close_connection = True
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.connection.close()
+        except OSError:
+            pass
+
     def do_GET(self):
         url = urlparse(self.path)
         params = parse_qs(url.query)
         api = (params.get("api") or [""])[0]
+        if self.scenario == "offline-start":
+            self.drop()
+            return
         if api == "SYNO.Foto.Thumbnail":
             unit = int((params.get("id") or ["0"])[0] or 0)
             sc = self.scenario
@@ -359,6 +375,20 @@ class Handler(BaseHTTPRequestHandler):
         method = first("method")
         sc = self.scenario
         STATE["scenario"] = sc
+
+        if sc == "offline-start":
+            self.drop()
+            return
+
+        # A filter request the NAS never answers: the app keeps the previous grid.
+        if sc == "filter-fail" and api in (
+            "SYNO.Foto.Browse.Timeline",
+            "SYNO.Foto.Browse.Item",
+            "SYNO.Foto.Search.Search",
+        ):
+            if parse_json_array(first("camera")):
+                self.drop()
+                return
 
         if api == "SYNO.API.Auth":
             if method == "logout":
