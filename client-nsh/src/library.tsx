@@ -90,7 +90,7 @@ import {
   visibleTreeRows,
 } from "./foldertree";
 import {
-  DENSITY_TILE,
+  densityColumns,
   itemAtRow,
   restoreRow,
   type Density,
@@ -141,7 +141,6 @@ import type { MonthBucket } from "./synology";
 
 const PAD = 16;
 const GAP = 8;
-const MAX_COLUMNS = 10;
 /** The year axis's width: the album grid gives it up before it lays out its tiles. */
 const AXIS_WIDTH = 56;
 const HEADER_HEIGHT = 34;
@@ -666,9 +665,7 @@ export function Library(props: {
   const sid = computed(() => props.client().sessionId);
   const pageSize = computed(() => props.client().pageSize);
   const gridInner = computed(() => Math.max(1, gridWidth() - GRID_LEFT - GRID_RIGHT));
-  const columns = computed(() =>
-    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((gridInner() + GRID_GUTTER) / (DENSITY_TILE[density()] + GRID_GUTTER)))),
-  );
+  const columns = computed(() => densityColumns(gridInner(), density()));
   const tileSize = computed(() => Math.max(1, Math.floor((gridInner() - (columns() - 1) * GRID_GUTTER) / columns())));
   /** Zero photos or a load in flight: the tools that act on the list have nothing to act on. */
   const toolbarIdle = computed(() => loading() || total() === 0);
@@ -695,9 +692,7 @@ export function Library(props: {
    * beside it is a sibling, so its AXIS_WIDTH is already out of this number.
    */
   const albumWidth = computed(() => Math.max(240, gridWidth()));
-  const albumColumns = computed(() =>
-    Math.max(2, Math.min(MAX_COLUMNS, Math.floor((Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT) + GRID_GUTTER) / (DENSITY_TILE[density()] + GRID_GUTTER)))),
-  );
+  const albumColumns = computed(() => densityColumns(Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT), density()));
   const albumTile = computed(() => Math.max(1, Math.floor((Math.max(1, albumWidth() - GRID_LEFT - GRID_RIGHT) - (albumColumns() - 1) * GRID_GUTTER) / albumColumns())));
   /**
    * The album's rows are built in one effect, like the timeline's: a new column count

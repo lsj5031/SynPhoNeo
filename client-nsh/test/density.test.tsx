@@ -71,3 +71,39 @@ test("小 / 中 / 大 change the tile size and keep the top photo", async () => 
   if (gridAgain !== null && medium !== null) expect(medium.y - gridAgain.y).toBeLessThanOrEqual(medium.height + 8);
   await app.waitUntil(() => savedView(app)?.density === "medium", { timeout: 20_000 });
 });
+
+test("宽窗口下小 / 中 / 大也给出不同的瓦片尺寸", async () => {
+  const app = await open("../FixtureRemember.tsx", { clock: {},
+    network: dsmRoutes({ auth: "no-otp" }),
+    width: 1920,
+    height: 1080,
+  });
+
+  await app.waitFor("id:tile", { timeout: 20_000 });
+  const anchor = tileLabels(app.accessibility("id:photo-grid"))[0];
+  expect(anchor).toBeDefined();
+  const label = `label:${anchor}`;
+  const large = app.layout(label);
+  expect(large).not.toBe(null);
+
+  await app.press("id:density-small");
+  await app.waitUntil(() => {
+    const tile = app.layout(label);
+    return tile !== null && large !== null && tile.height < large.height - 40;
+  }, { timeout: 20_000 });
+  const small = app.layout(label);
+
+  await app.press("id:density-medium");
+  await app.waitUntil(() => {
+    const tile = app.layout(label);
+    return tile !== null && small !== null && large !== null && tile.height > small.height + 20 && tile.height < large.height - 20;
+  }, { timeout: 20_000 });
+  const medium = app.layout(label);
+
+  expect(small).not.toBe(null);
+  expect(medium).not.toBe(null);
+  if (small !== null && medium !== null && large !== null) {
+    expect(small.height).toBeLessThan(medium.height);
+    expect(medium.height).toBeLessThan(large.height);
+  }
+});

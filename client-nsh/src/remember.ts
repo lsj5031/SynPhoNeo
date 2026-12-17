@@ -10,7 +10,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import process from "process";
 import type { Place } from "./filter";
 import { DEFAULT_SORT, isSortKey, type SortKey } from "./sort";
-import { firstPhotoRowOfSection, type TimelineRow, type TimelineSection } from "./timeline";
+import { firstPhotoRowOfSection, GRID_GUTTER, type TimelineRow, type TimelineSection } from "./timeline";
 
 export type Density = "small" | "medium" | "large";
 
@@ -20,6 +20,22 @@ export const DENSITY_TILE: Readonly<Record<Density, number>> = {
   medium: 168,
   large: 240,
 };
+
+/**
+ * How many columns a density gets in a grid's inner width. `large` aims at 240 pt,
+ * `medium` at 168 pt and `small` at 120 pt; each smaller density keeps at least one
+ * column more than the next larger one, so the three buttons always give different
+ * grids — on a wide window the plain aim counts would all hit the same cap. Two
+ * columns is the floor.
+ */
+export function densityColumns(inner: number, density: Density): number {
+  const fit = (tile: number) => Math.max(2, Math.floor((Math.max(1, inner) + GRID_GUTTER) / (tile + GRID_GUTTER)));
+  const large = fit(DENSITY_TILE.large);
+  if (density === "large") return large;
+  const medium = Math.max(large + 1, fit(DENSITY_TILE.medium));
+  if (density === "medium") return medium;
+  return Math.max(medium + 1, fit(DENSITY_TILE.small));
+}
 
 export function isDensity(value: unknown): value is Density {
   return value === "small" || value === "medium" || value === "large";
