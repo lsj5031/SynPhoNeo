@@ -6,7 +6,7 @@ Logout timer。这份清单是唯一能把 `docs/parity.md` 里的「已做未�
 
 ## 0. 准备
 
-- 装好 `nsh`（`nsh --version` 有输出即可，0.9.0 起）。
+- 装好 `nsh`（`nsh --version` 有输出即可，0.10.0 起）。
 - 知道 NAS 地址（带 `http://` 或 `https://` 和端口）与 DSM 账号。
 - 账号开了两步验证的话，手机上的认证器能用。
 

@@ -13,7 +13,7 @@
 
 | 验证项 | 结果 |
 | --- | --- |
-| NSH 能装在这台 Windows 上 | ✅ 机器上原本是 0.6.1，`nsh update` 升到 0.8.1（当时的最新稳定版；现在是 0.9.0） |
+| NSH 能装在这台 Windows 上 | ✅ 机器上原本是 0.6.1，`nsh update` 升到 0.8.1（当时的最新稳定版；现在是 0.10.0） |
 | 能起一个真实窗口 | ✅ `nsh run client-nsh` 打开原生窗口（进程 `nsh-windows-host.exe`，标题 SynPhoNeo），不是 WebView、不是 Electron |
 | 能加载 shadcn-nsh 组件 | ✅ `npx shadcn-nsh@0.16.1 init/add` 把源码拷进项目，`Button` / `Card` / `Skeleton` 在窗口里正常渲染 |
 
@@ -34,7 +34,7 @@
 
 ## 跑起来
 
-前置：`nsh` 0.9.0 在 PATH 上（`nsh --version`）。
+前置：`nsh` 0.10.0 在 PATH 上（`nsh --version`）。
 
 ```bash
 cd client-nsh

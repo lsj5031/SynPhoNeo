@@ -88,8 +88,8 @@ case "$os" in
     package=dist/SynPhoNeo/SynPhoNeo.exe
     ;;
   macos)
-    # Ad hoc signed without `--sign`: Gatekeeper needs right-click → Open the first time.
-    nsh package --target macos --out dist --name SynPhoNeo
+    # `--sign -` keeps the ad hoc signature: Gatekeeper needs right-click → Open the first time.
+    nsh package --target macos --sign - --out dist --name SynPhoNeo
     rm -f dist/*.iss
     # `ditto` keeps the bundle's modes, symlinks and extended attributes; plain `zip`
     # does not, and an unzipped `.app` can lose the executable bit.
