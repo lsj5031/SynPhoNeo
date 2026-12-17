@@ -158,7 +158,7 @@ cp nas.config.example.json nas.config.json
 - **记住这台 NAS 的密码**（`id:remember-password`，role=checkbox）就是这个账号的密码进系统密钥库的开关：
   勾着才存，取消勾选就把密钥库里那条删掉（`docs/credentials.md`）。切换账号表单共用同一个勾选和同一份
   密钥库条目。
-- 登录中按钮变「登录中…」并禁用（`busy`），重试（`id:login-retry`）、切换并登录（`id:switch-submit`）、
+- 登录中按钮变「登录中…」并禁用（`busy`），重试（`id:login-retry`）、切换并登录（`id:switch-submit`，会话过期后的重新登录表单同一按钮写「登录」）、
   刷新（`id:refresh`）同理，按住不放或连点都只会发一次。
 
 **真 NAS 上的验证（2026-12-08）：登录与首屏已通。** 用户自己在真机上完成了密码（和需要时的 6 位码）

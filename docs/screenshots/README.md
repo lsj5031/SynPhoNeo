@@ -59,6 +59,8 @@ set above and 8 stayed byte-identical (`08-setup`, `09-setup-error`, `46-startup
 The switch-account flow signs out the real NAS; after that a confirming `01` rerun stops
 at the two-step verification page, so the next real session needs the OTP by hand.
 
+The full set was shot again after the eighth-round review (2026-12): all 73 flows passed across batches (01–06, 13–21, 23–30, 32–39, 31-switch-account last among real-library flows, then 07–12, 22, 41–46, 47–65, 66–75; `22-filter-tags` passed on a solo retake). All 146 files were rewritten with unique SHA-256 hashes; 106 differ from the set above and 40 stayed byte-identical where the changed controls do not appear.
+
 The seven `01`–`07` pictures are the ones the top-level README shows.
 
 Most states are shot on the real library. States that library cannot show (empty
