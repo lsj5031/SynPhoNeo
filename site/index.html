@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SynPhoNeo — a fast native desktop viewer for Synology Photos</title>
+  <meta name="description" content="Browse your Synology Photos library from the desktop with a native NSH client. Fast, read-only, and private to your own network.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#12576A" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#072B35" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/brand/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top" aria-label="SynPhoNeo home">
+        <picture>
+          <source srcset="assets/brand/lockup-horizontal-dark.svg" media="(prefers-color-scheme: dark)">
+          <img src="assets/brand/lockup-horizontal.svg" alt="SynPhoNeo" width="172" height="32">
+        </picture>
+      </a>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#run">How to run</a>
+        <a href="#shortcuts">Shortcuts</a>
+        <a href="https://github.com/lsj5031/SynPhoNeo">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          <picture class="hero-lockup">
+            <img src="assets/brand/lockup-horizontal-dark.svg" alt="SynPhoNeo" width="343" height="64">
+          </picture>
+          <h1>Browse your Synology Photos library from the desktop with a native NSH client.</h1>
+          <p class="lede">A fast, read-only window onto the photos on your NAS. Thumbnails stay on your PC, the app opens where you left off, and your photos never leave your own network.</p>
+          <div class="actions">
+            <a class="btn btn-primary" href="https://github.com/lsj5031/SynPhoNeo/releases/latest/download/SynPhoNeo-windows.zip">
+              Download for Windows <span class="btn-meta">portable zip</span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/lsj5031/SynPhoNeo">View on GitHub</a>
+          </div>
+          <p class="hero-note">Windows 10 or 11, 64-bit · No installer, no admin rights · Free and open source (MIT)</p>
+        </div>
+        <figure class="hero-shot">
+          <img src="assets/screenshots/library-grid.webp" width="1800" height="1209" alt="SynPhoNeo timeline: one month of photos in a grid, with the toolbar above and the year rail on the right." fetchpriority="high">
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <h2>What you get</h2>
+        <p class="section-intro">A native desktop window that reads the same library as the Synology Photos web page, without the browser.</p>
+        <div class="cards">
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+            </span>
+            <h3>Native desktop app</h3>
+            <p>A real Win32 window with Direct2D drawing, not a browser tab or an Electron shell. Photos are drawn as you reach them, so a library of tens of thousands of photos does not stall the window.</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            </span>
+            <h3>Photos, albums and folders</h3>
+            <p>The whole timeline, your albums grouped by month, and a folder tree that loads one level at a time. Sort by shooting time or file name, and filter by camera, lens, type or tag.</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            </span>
+            <h3>Search by file name</h3>
+            <p>Press <kbd>/</kbd> and type part of a file name. Search looks at the name the camera or phone gave the photo, not at what is in the picture.</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+            </span>
+            <h3>Light and dark</h3>
+            <p>Follows your system's appearance. The same layout, controls and contrast in both light and dark mode.</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 8.8-8.8M16 7l2.5 2.5M13.5 9.5 16 12"/></svg>
+            </span>
+            <h3>Password in your OS key store</h3>
+            <p>Your DSM password goes into Windows Credential Manager, macOS Keychain or Linux Secret Service. The NAS session is kept encrypted on disk, so a restart goes straight to your photos.</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M3 3l18 18"/></svg>
+            </span>
+            <h3>No server or gateway to deploy</h3>
+            <p>The app talks to your NAS and to nothing else. There is nothing to install on the NAS, no gateway to run and no cloud account. It only reads: nothing in the library is renamed, moved or deleted.</p>
+          </article>
+        </div>
+        <p class="limits"><strong>Plain limits:</strong> this version cannot skip a certificate check, so a NAS with a self-signed certificate needs <code>http://</code> on your LAN or a certificate your PC trusts; and it does not show the NAS shared space (<code>SYNO.FotoTeam</code>), only your account's own library.</p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="screenshots">
+      <div class="wrap">
+        <h2>A look inside</h2>
+        <p class="section-intro">Real screenshots from the app, on a sample library of freely licensed photos.</p>
+        <div class="shots">
+          <figure class="shot">
+            <img src="assets/screenshots/library-grid.webp" width="1800" height="1209" decoding="async" alt="The timeline: one month of photos under its header, with the year rail on the right.">
+            <figcaption><strong>Library grid</strong> One month of photos under its header, with the year rail on the right.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="assets/screenshots/album.webp" width="1800" height="1209" decoding="async" alt="An album grouped by month: the month header stays under the toolbar while the grid scrolls.">
+            <figcaption><strong>Album</strong> An album grouped by month, with the month header staying under the toolbar while the grid scrolls.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="assets/screenshots/lightbox.webp" width="1800" height="1209" decoding="async" alt="The lightbox: one photo large, with its place in the grid and the controls.">
+            <figcaption><strong>Lightbox</strong> One photo large, with its place in the grid, zoom controls and the details line.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="assets/screenshots/dark-mode.webp" width="1800" height="1209" decoding="async" alt="Dark mode: the timeline in the dark appearance, with the same grid and toolbar.">
+            <figcaption><strong>Dark mode</strong> The same timeline when your system uses a dark appearance.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="run">
+      <div class="wrap">
+        <h2>How to run</h2>
+        <p class="section-intro">One zip and no installer. Unzip it anywhere and start the app.</p>
+        <ol class="steps">
+          <li>
+            <span class="step-num" aria-hidden="true">1</span>
+            <div>
+              <h3>Download the zip</h3>
+              <p>Get the portable Windows zip from the <a href="https://github.com/lsj5031/SynPhoNeo/releases/latest">latest release</a>.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">2</span>
+            <div>
+              <h3>Unzip it</h3>
+              <p>Put the folder anywhere: the Desktop, a folder on your PC, or a USB stick. The whole app is inside that folder.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">3</span>
+            <div>
+              <h3>Run SynPhoNeo.exe</h3>
+              <p>Double-click <code>SynPhoNeo.exe</code>. It opens a window with no console and needs no Administrator rights.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">4</span>
+            <div>
+              <h3>Sign in</h3>
+              <p>Type your NAS address and DSM account, then your password. On a first run a short form asks for the address and account first; the login form opens with both filled in.</p>
+            </div>
+          </li>
+        </ol>
+        <p class="requirements"><strong>Requirements:</strong> Windows 10 or 11, 64-bit, and a Synology NAS on the same network with Synology Photos installed. No Node, .NET, browser or Administrator rights needed. macOS and Linux zips are on the <a href="https://github.com/lsj5031/SynPhoNeo/releases/latest">Releases page</a>.</p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="shortcuts">
+      <div class="wrap">
+        <h2>Keyboard shortcuts</h2>
+        <p class="section-intro">The keyboard works like a photo app.</p>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only">Keyboard shortcuts</caption>
+            <thead>
+              <tr>
+                <th scope="col">Key</th>
+                <th scope="col">Does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td><td>Command palette — every action, by name</td></tr>
+              <tr><td><kbd>?</kbd></td><td>This list, in the window</td></tr>
+              <tr><td><kbd>/</kbd></td><td>Search box</td></tr>
+              <tr><td><kbd>M</kbd></td><td>Jump to a month</td></tr>
+              <tr><td><kbd>R</kbd></td><td>Refresh the grid</td></tr>
+              <tr><td><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>Move the selection</td></tr>
+              <tr><td><kbd>Enter</kbd></td><td>Open the selected photo</td></tr>
+              <tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td>First photo / last tile</td></tr>
+              <tr><td><kbd>PageUp</kbd> / <kbd>PageDown</kbd></td><td>Up or down one screen</td></tr>
+              <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous / next photo, in the lightbox</td></tr>
+              <tr><td><kbd>+</kbd> <kbd>−</kbd> / <kbd>0</kbd></td><td>Zoom in or out / back to 1:1</td></tr>
+              <tr><td><kbd>I</kbd></td><td>Shooting details, in the lightbox</td></tr>
+              <tr><td><kbd>Esc</kbd></td><td>Back one step — close the lightbox, the panel, the menu</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <img src="assets/brand/lockup-horizontal-dark.svg" alt="SynPhoNeo" width="172" height="32">
+        <p>A fast, read-only desktop window onto your Synology Photos library.</p>
+      </div>
+      <nav class="footer-links" aria-label="Project links">
+        <a href="https://github.com/lsj5031/SynPhoNeo">Repository</a>
+        <a href="https://github.com/lsj5031/SynPhoNeo/releases">Releases</a>
+        <a href="https://github.com/lsj5031/SynPhoNeo/issues">Issues</a>
+        <a href="https://github.com/lsj5031/SynPhoNeo/blob/main/LICENSE">MIT License</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
