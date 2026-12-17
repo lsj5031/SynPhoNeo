@@ -8,6 +8,7 @@ import {
   effect,
   Image,
   keymap,
+  lifecycle,
   openUrl,
   Scroll,
   signal,
@@ -1768,6 +1769,8 @@ export function Library(props: {
    */
   function closeViewer(instant = false) {
     if (viewer() === null) return;
+    // The video stops with the close, not when the exit move lands.
+    stopVideo();
     if (instant) {
       // Esc, Enter and the arrow keys are keyboard actions: they do not animate.
       viewerClosing.set(false);
@@ -1808,6 +1811,7 @@ export function Library(props: {
 
   /** A close that is not an arrival anywhere: a new album, a new place, a new session. */
   function shutViewer() {
+    stopVideo();
     viewerClosing.set(false);
     viewer.set(null);
   }
@@ -1817,6 +1821,7 @@ export function Library(props: {
     if (index === null || viewerClosing()) return;
     const next = index + delta;
     if (next < 0 || next >= viewerTotal()) return;
+    stopVideo();
     viewer.set(next);
     ensureViewerItems(next);
 
@@ -2692,6 +2697,14 @@ export function Library(props: {
     videoLength.set(item === undefined || item.type !== "video" ? 0 : lengthOf(item));
   });
 
+  // The app leaving the front (another window or app has the focus, the window is
+  // hidden, the app goes to the background) stops the video at once: no sound without
+  // eyes. The effect's cleanup stops it too when the window goes away.
+  effect(() => {
+    if (lifecycle() !== "active") stopVideo();
+    return stopVideo;
+  });
+
   // The picture the viewer opens: the big thumbnail asked for first, the two beside it
   // at the back of the queue, so a step either way is already here when it is needed.
   effect(() => {
@@ -2769,6 +2782,16 @@ export function Library(props: {
     facetExpanded.set(false);
   });
 
+  /**
+   * Stops the lightbox's video the moment it stops being what is on screen: a close
+   * that starts (not when its exit move lands), a step to another photo, the app
+   * leaving the front, the window going away. The platform's `paused` follows in the
+   * same update, so the sound stops with the picture.
+   */
+  function stopVideo() {
+    videoPlaying.set(false);
+  }
+
   function togglePlay() {
     const item = viewerItem();
     if (item === undefined || item.type !== "video") return;
@@ -2799,8 +2822,10 @@ export function Library(props: {
     }
   }
 
-  /** The zoom the lightbox wants: 1 shows the whole photo, MAX_ZOOM the most it goes. */
+  /** The zoom the lightbox wants: 1 shows the whole photo, MAX_ZOOM the most it goes.
+   *  A video has nothing to zoom: the keys, the wheel and a double click do nothing. */
   function setZoom(value: number) {
+    if (viewerIsVideo()) return;
     const clamped = Math.min(MAX_ZOOM, Math.max(1, value));
     viewerZoom.set(Math.round(clamped * 100) / 100);
   }
@@ -6343,73 +6368,76 @@ export function Library(props: {
                   </Button>
                 </If>
               </View>
-              {/* Zoom is one segmented pill; the arrows only move between photos. */}
-              <View
-                testID="zoom-stepper"
-                style={{
-                  height: VIEWER_CONTROL,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 2,
-                  padding: 2,
-                  borderRadius: 999,
-                  backgroundColor: VIEWER_SURFACE,
-                  borderWidth: 1,
-                  borderColor: VIEWER_BORDER,
-                }}
-              >
-                <Button
-                  testID="zoom-out"
-                  variant="ghost"
-                  size="sm"
-                  disabled={viewerControlsOff()}
-                  foreground={colors.onMedia}
-                  style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
-                  onPress={() => setZoom(viewerZoom() - 0.25)}
+              {/* Zoom is one segmented pill for photos; a video has nothing to zoom,
+                  so the group is left out for it. */}
+              <If when={!viewerIsVideo()}>
+                <View
+                  testID="zoom-stepper"
+                  style={{
+                    height: VIEWER_CONTROL,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 2,
+                    padding: 2,
+                    borderRadius: 999,
+                    backgroundColor: VIEWER_SURFACE,
+                    borderWidth: 1,
+                    borderColor: VIEWER_BORDER,
+                  }}
                 >
-                  −
-                </Button>
-                <View style={{ width: 46, alignItems: "center", justifyContent: "center" }}>
-                  <If when={viewerZoom() > 1.05}>
-                    <Text testID="zoom-level" class="text-on-media" style={type("num", { textAlign: "center" })}>
-                      {`${Math.round(viewerZoom() * 100)}%`}
-                    </Text>
-                  </If>
+                  <Button
+                    testID="zoom-out"
+                    variant="ghost"
+                    size="sm"
+                    disabled={viewerControlsOff()}
+                    foreground={colors.onMedia}
+                    style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
+                    onPress={() => setZoom(viewerZoom() - 0.25)}
+                  >
+                    −
+                  </Button>
+                  <View style={{ width: 46, alignItems: "center", justifyContent: "center" }}>
+                    <If when={viewerZoom() > 1.05}>
+                      <Text testID="zoom-level" class="text-on-media" style={type("num", { textAlign: "center" })}>
+                        {`${Math.round(viewerZoom() * 100)}%`}
+                      </Text>
+                    </If>
+                  </View>
+                  <Button
+                    testID="zoom-in"
+                    variant="ghost"
+                    size="sm"
+                    disabled={viewerControlsOff()}
+                    foreground={colors.onMedia}
+                    style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
+                    onPress={() => setZoom(viewerZoom() + 0.25)}
+                  >
+                    +
+                  </Button>
+                  <Button
+                    testID="zoom-actual"
+                    variant="ghost"
+                    size="sm"
+                    disabled={viewerControlsOff()}
+                    foreground={colors.onMedia}
+                    style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
+                    onPress={() => setZoom(1)}
+                  >
+                    1:1
+                  </Button>
+                  <Button
+                    testID="zoom-fit"
+                    variant="ghost"
+                    size="sm"
+                    disabled={viewerControlsOff()}
+                    foreground={colors.onMedia}
+                    style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
+                    onPress={() => setZoom(1)}
+                  >
+                    适应
+                  </Button>
                 </View>
-                <Button
-                  testID="zoom-in"
-                  variant="ghost"
-                  size="sm"
-                  disabled={viewerControlsOff()}
-                  foreground={colors.onMedia}
-                  style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
-                  onPress={() => setZoom(viewerZoom() + 0.25)}
-                >
-                  +
-                </Button>
-                <Button
-                  testID="zoom-actual"
-                  variant="ghost"
-                  size="sm"
-                  disabled={viewerControlsOff()}
-                  foreground={colors.onMedia}
-                  style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
-                  onPress={() => setZoom(1)}
-                >
-                  1:1
-                </Button>
-                <Button
-                  testID="zoom-fit"
-                  variant="ghost"
-                  size="sm"
-                  disabled={viewerControlsOff()}
-                  foreground={colors.onMedia}
-                  style={{ height: 26, borderRadius: 999, paddingHorizontal: 8 }}
-                  onPress={() => setZoom(1)}
-                >
-                  适应
-                </Button>
-              </View>
+              </If>
               <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end" }}>
                 <IconButton
                   testID="viewer-next"

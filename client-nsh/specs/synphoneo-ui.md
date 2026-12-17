@@ -594,7 +594,9 @@ sticky 月份头随滚动换名、跳到第二页的月份、轴的年份随页�
 - **宽窗口密度**：`densityColumns` 在 `remember.ts`，时间线与相册共用；按 大 240 / 中 168 / 小 120 拟合后保证 中 ≥ 大+1、小 ≥ 中+1（每档至少 2 列），去掉 10 列上限。之前 1920 宽时小/中（2560 宽时三档）同列数，按小/中只变高亮；现在任何宽度严格 小 > 中 > 大。1280/960 列数不变，截图无需重拍。
 - **主题 token**：`theme.json` 浅色 `faint` → `oklch(0.54 0.00939 264.505)`，`success` → `oklch(0.52 0.1232 159.355)`，`warning` → `oklch(0.54 0.13245 65.117)`；深色 `faint` → `oklch(0.65 0.01194 261.771)`。全部 ≥4.5:1，色相/彩度与层级不变。
 
-**怎么验**：`nsh test .` 272/272（约 25 s；去时钟后前 268 条连续 10 次全绿）；`test/density-columns.test.ts` 覆盖 2600…1 多个内宽，`test/density.test.tsx` 覆盖 1920 宽窗口瓦片尺寸；`nsh-devtools lint` 离线 fixture 0 errors / 0 warnings（余 1 条 `sibling-overlap` info，为滚动裁掉的首月头被按包围盒误判为离线条子节点，非真实重叠）。截图套件已整套重拍：75 个流程通过（1387 s），150 张 PNG 全部重写且 SHA-256 唯一；24 张与第九轮不同（登录错误/忙碌/验证码/重登条、搜索空态、筛选芯片、文件夹树/错误/加载、撤销 toast、时间线/相册/灯箱加载），126 张字节相同。
+- **视频灯箱**：`stopVideo()` 在关闭开始（`closeViewer`/`shutViewer`）、翻页（`step`）、`lifecycle()` 非 `active`（失焦/后台/隐藏）和卸载时立即把 `videoPlaying` 置假，平台 `Video` 的 `paused` 同一帧生效；重开灯箱仍从暂停、0 秒开始。视频显示时隐藏整个 `zoom-stepper`，`setZoom` 对视频直接返回（+ − 0、滚轮、双击缩放均空操作）；照片不变。
+
+**怎么验**：`nsh test .` 277/277（约 27 s；去时钟后前 268 条连续 10 次全绿）；`test/density-columns.test.ts` 覆盖 2600…1 多个内宽，`test/density.test.tsx` 覆盖 1920 宽窗口瓦片尺寸；`test/video.test.tsx` 覆盖视频关闭/翻页/失焦暂停与视频无缩放控件；`nsh-devtools lint` 离线 fixture 0 errors / 0 warnings（余 1 条 `sibling-overlap` info，为滚动裁掉的首月头被按包围盒误判为离线条子节点，非真实重叠）。截图套件已整套重拍：75 个流程通过（1387 s），150 张 PNG 全部重写且 SHA-256 唯一；24 张与第九轮不同（登录错误/忙碌/验证码/重登条、搜索空态、筛选芯片、文件夹树/错误/加载、撤销 toast、时间线/相册/灯箱加载），126 张字节相同。
 
 ## 没做到的，以及为什么
 
