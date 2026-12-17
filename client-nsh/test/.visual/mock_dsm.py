@@ -8,6 +8,9 @@ cropped from the real README pictures under mock/thumbs/. The app under test is 
 real app in a real window: only the network side is a fixture.
 
     python test/.visual/mock_dsm.py --port 8795 --scenario otp
+
+`--thumbs DIR` serves another folder of t0.jpg..t59.jpg, e.g. the promo's real
+sample photos (tools/promo/fetch_photos.py).
 """
 import argparse
 import json
@@ -644,10 +647,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global THUMBS
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8795)
     parser.add_argument("--scenario", default="normal")
+    # A different folder of t0.jpg..t59.jpg, e.g. the promo's real sample photos.
+    parser.add_argument("--thumbs", default=None)
     args = parser.parse_args()
+    if args.thumbs:
+        THUMBS = os.path.abspath(args.thumbs)
     Handler.scenario = args.scenario
     Handler.port = args.port
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)

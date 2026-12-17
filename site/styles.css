@@ -342,6 +342,25 @@ code {
   font-size: 1.02rem;
 }
 
+/* Promo video */
+
+.promo {
+  margin: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--teal-deep);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.promo video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: var(--teal-deep);
+}
+
 /* Feature cards */
 
 .cards {
