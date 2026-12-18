@@ -1,8 +1,8 @@
 {
   "name": "SynPhoNeo",
   "id": "io.github.lsj5031.synphoneo",
-  "version": "0.2.1",
-  "build": 4,
+  "version": "0.2.2",
+  "build": 5,
   "icon": "icon.png",
   "theme": "./theme.json",
   "resolve": {
