@@ -16,7 +16,7 @@
       <rect x="292" y="282" width="440" height="460" rx="28"/>
     </clipPath>
   </defs>
-  <rect id="tile" width="1024" height="1024" rx="228" fill="url(#tile)"/>
+  <rect width="1024" height="1024" rx="228" fill="url(#tile)"/>
   <rect id="frame" x="252" y="196" width="520" height="632" rx="72" fill="#F5F0E4"/>
   <g id="perforations" fill="#0B3A46">
     <rect x="292" y="222" width="44" height="30" rx="10"/>
