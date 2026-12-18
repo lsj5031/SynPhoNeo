@@ -69,9 +69,11 @@ jobs:
           pkg-config --modversion gtk4
 
       # The install script puts `nsh` in ~/.local/bin; the next steps need it on PATH.
+      # This app is built for nsh 0.10.0, so install that release, not the latest.
       - name: Install nsh (Linux and macOS)
         if: matrix.target != 'windows'
         run: |
+          export NSH_VERSION=v0.10.0
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -79,6 +81,7 @@ jobs:
         if: matrix.target == 'windows'
         shell: pwsh
         run: |
+          $env:NSH_VERSION = 'v0.10.0'
           irm https://nsh.dev/install.ps1 | iex
           "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
